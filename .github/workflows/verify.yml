@@ -1,0 +1,64 @@
+name: Verify Milestone A
+on: [push, pull_request]
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Rust tests and build
+        run: |
+          rustup update stable
+          rustup target add wasm32-unknown-unknown
+          cargo test --workspace
+          cargo build --workspace
+      - name: Map tests
+        run: python3 tests/test_map.py
+      - name: Client build
+        working-directory: client
+        run: |
+          npm install
+          npm run build
+          node ../tests/wasm_smoke.mjs
+      - name: Protocol integration test
+        env:
+          HEAVENS_OBSERVER_TOKEN: ci-observer-token
+        run: |
+          target/debug/heavens-server &
+          server_pid=$!
+          trap 'kill "$server_pid" 2>/dev/null || true' EXIT
+          for i in {1..30}; do
+            if curl -fs http://127.0.0.1:3000/health; then break; fi
+            sleep 1
+          done
+          node tests/smoke.mjs
+
+  docker:
+    runs-on: ubuntu-latest
+    env:
+      HEAVENS_OBSERVER_TOKEN: ci-observer-token
+      HEAVENS_HTTP_URL: http://127.0.0.1:5173
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Build and start containers
+        run: docker compose up --build --wait --wait-timeout 90
+      - name: Verify static assets and health through Nginx
+        run: |
+          curl -fsS "$HEAVENS_HTTP_URL/" -o /tmp/heavens-index.html
+          grep -q 'Heavens' /tmp/heavens-index.html
+          curl -fsS "$HEAVENS_HTTP_URL/maps/test_world/test_world.json" | cmp - maps/test_world/test_world.json
+          curl -fsS "$HEAVENS_HTTP_URL/maps/test_world/test_world.glb" | cmp - maps/test_world/test_world.glb
+      - name: Protocol integration through Nginx
+        run: node tests/smoke.mjs
+      - name: Container logs on failure
+        if: failure()
+        run: docker compose logs --no-color
+      - name: Stop containers
+        if: always()
+        run: docker compose down

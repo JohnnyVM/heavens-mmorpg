@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Heavens MMORPG | Milestone A</title>
+</head>
+<body>
+    <main id="viewport" aria-label="3D world"></main>
+    <section id="connect" class="panel">
+        <p class="eyebrow">HEAVENS MMORPG / MILESTONE A</p>
+        <h1>Live world</h1>
+        <p>Connect to the local Rust simulation.</p>
+        <button id="player" disabled>Join as player</button>
+        <form id="observer-form">
+            <label for="token">Developer observer token</label>
+            <input id="token" type="password" autocomplete="off" required>
+            <button type="submit" disabled>Join as observer</button>
+        </form>
+        <p id="status" role="status">Checking WebGPU support…</p>
+    </section>
+    <section id="hud" class="panel" hidden>
+        <p class="eyebrow">INSTANCE 001</p>
+        <h2 id="mode">Player</h2>
+        <p id="metrics"></p>
+        <p id="controls"></p>
+        <button id="camera" hidden>Third person (C)</button>
+        <div id="debug" hidden>
+            <label><input id="geometry" type="checkbox" checked> Collision / zones / patrol</label>
+            <label><input id="markers" type="checkbox" checked> Entity markers</label>
+            <pre id="entities"></pre>
+        </div>
+        <button id="disconnect">Disconnect</button>
+    </section>
+    <div id="crosshair" hidden>+</div>
+    <div id="notice" role="status" hidden></div>
+    <script type="module" src="/src/main.ts"></script>
+</body>
+</html>

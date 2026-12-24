@@ -1,0 +1,32 @@
+services:
+  server:
+    build:
+      context: .
+      dockerfile: server/Dockerfile
+    environment:
+      HEAVENS_BIND_ADDR: '0.0.0.0:3000'
+      HEAVENS_BROWSER_PORT: '${HEAVENS_PORT:-5173}'
+      HEAVENS_OBSERVER_TOKEN: '${HEAVENS_OBSERVER_TOKEN:-}'
+    healthcheck:
+      test: ['CMD', 'curl', '--fail', '--silent', 'http://127.0.0.1:3000/health']
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      start_period: 5s
+
+  client:
+    build:
+      context: .
+      dockerfile: client/Dockerfile
+    depends_on:
+      server:
+        condition: service_healthy
+        restart: true
+    ports:
+      - '127.0.0.1:${HEAVENS_PORT:-5173}:80'
+    healthcheck:
+      test: ['CMD', 'wget', '-q', '-O', '/dev/null', 'http://127.0.0.1/health']
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      start_period: 5s

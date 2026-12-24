@@ -1,0 +1,12 @@
+.git
+.github
+.env
+.env.*
+target
+client/node_modules
+client/dist
+**/__pycache__
+*.log
+.DS_Store
+
+client/public/world-display.wasm

@@ -1,0 +1,3 @@
+[workspace]
+members = ["server", "world-display"]
+resolver = "2"

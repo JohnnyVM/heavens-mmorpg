@@ -1,0 +1,11 @@
+/target/
+/client/node_modules/
+/client/dist/
+*.log
+.env
+.DS_Store
+
+/browser-smoke-failure.png
+__pycache__/
+
+/client/public/world-display.wasm
