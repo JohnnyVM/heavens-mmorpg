@@ -1,6 +1,18 @@
-# Heavens MMORPG — Milestone A
+# Heavens MMORPG — Milestone 5
+
+From the Village spawn, hold W to cross the Meadow and walk between the two stone pillars into the Dungeon Entrance. Hold S to return. The HUD shows your current zone and whether you are in the blue safe plaza. The three areas share one continuous map.
+
+## Try the Meadow encounter
+
+Walk forward until the HUD shows a Z position near 5. Face the first monster and press R. Its companion can join the fight. Stop moving, hold G, move the mouse straight up and release G to cast Bolt. Draw a V from left to right with the same controls to heal yourself. Press F for melee when close. Retreat to the blue plaza to break pursuit. The HUD shows health, stamina, mana and nearby monster behavior. The [game design](docs/GAME_DESIGN.md) lists the provisional rules.
 
 A minimal live-world implementation: one custom Rust server, one custom JSON/WebSocket protocol, and one TypeScript browser client using Rust WebAssembly for entity display transforms and Three.js with WebGPU only. It is a local development foundation, not a production MMO.
+
+## Test levels and combat
+
+The HUD displays player and monster levels. Set `HEAVENS_PLAYER_LEVEL` to a positive integer before starting the server to change the starting level for all players. At level 6, the level 1 Meadow guards flee. The default is 1.
+
+Run `node tests/scenarios/run.mjs` with Rust and Node 22.12+ to test different levels, immobilization, damage and respawns automatically. The [scenario guide](docs/SCENARIO_TESTING.md) explains how to set individual levels.
 
 ## Start with Docker (recommended)
 
@@ -92,6 +104,9 @@ The client uses a same-origin WebSocket via the Vite development proxy. The serv
 | Mouse | Look / orbit (drag when unlocked) | Look (drag when unlocked) |
 | WASD | Move on ground | Fly |
 | C | Toggle first/third person in safe zone | — |
+| F or left click while locked | Melee | — |
+| R | Ranged attack | — |
+| Hold G, draw, release G | Upward stroke for Bolt, V for Mend | — |
 | Q / E | — | Descend / ascend |
 | Left Shift | — | Fly faster |
 | Esc | Release mouse | Release mouse |
@@ -145,8 +160,8 @@ The placeholder GLB is checked in and requires no Blender installation. To regen
 
 ## Known limitations
 
-- Development-only authorization, no production authentication, persistence, TLS deployment, account system, combat, or spell mechanics.
-- Flat XZ movement, conservative rectangular collisions, no entity/entity collision or physics engine. Players may overlap. One patrol mob and one active instance; entity IDs are session-local and a maximum of 32 players is allowed.
+- Development-only authorization, no production authentication, persistence, TLS deployment or account system. Combat uses provisional values and horizontal aiming.
+- Flat XZ movement, conservative rectangular collisions, no entity/entity collision or physics engine. Players may overlap. One patrol and two guards share one active instance. Entity IDs are session-local and a maximum of 32 players is allowed.
 - Whole-instance snapshots, no interest management, movement prediction, replay, or lag compensation. The client uses simple frame-rate-independent smoothing; visual position can lag the server slightly.
 - Safe-zone camera eligibility is calculated by the server, but enforcement in the official client cannot prevent a modified browser client from rendering other views. Full-map static assets are public in this loopback development setup.
 - No WebGL render path is maintained. Three.js may internally attempt a fallback during initialization; the application rejects it before starting rendering or networking.

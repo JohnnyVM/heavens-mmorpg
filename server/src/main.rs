@@ -1,12 +1,14 @@
 mod network;
 mod protocol;
 mod runtime;
+#[cfg(feature = "scenarios")]
+mod scenario;
 mod world;
 
 use axum::{http::header, routing::get, Router};
 use network::AppState;
 use runtime::Runtime;
-use std::sync::Arc;
+use std::{num::NonZeroU32, sync::Arc};
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -20,11 +22,20 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let browser_port = std::env::var("HEAVENS_BROWSER_PORT")
         .unwrap_or_else(|_| "5173".to_owned())
         .parse::<u16>()?;
+    let player_level = match std::env::var("HEAVENS_PLAYER_LEVEL") {
+        Ok(value) => value
+            .parse::<NonZeroU32>()
+            .map_err(|_| "HEAVENS_PLAYER_LEVEL must be a positive integer")?,
+        Err(std::env::VarError::NotPresent) => NonZeroU32::MIN,
+        Err(error) => return Err(error.into()),
+    };
     let state = AppState {
-        runtime: Runtime::start(),
+        runtime: Runtime::start(player_level),
         observer_token,
         browser_port,
     };
+    #[cfg(feature = "scenarios")]
+    let commands = state.runtime.commands.clone();
     let app = Router::new()
         .route("/health", get(|| async { "ok" }))
         .route("/ws", get(network::upgrade))
@@ -47,14 +58,26 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             }),
         )
         .with_state(state);
+    #[cfg(not(feature = "scenarios"))]
     let bind_addr =
         std::env::var("HEAVENS_BIND_ADDR").unwrap_or_else(|_| "127.0.0.1:3000".to_owned());
+    #[cfg(feature = "scenarios")]
+    let bind_addr = "127.0.0.1:0";
     let listener = tokio::net::TcpListener::bind(&bind_addr).await?;
+    #[cfg(feature = "scenarios")]
+    let control = scenario::start(commands, listener.local_addr()?);
+    #[cfg(not(feature = "scenarios"))]
     println!(
         "Heavens server: http://{} ({} Hz, instance_001)",
         listener.local_addr()?,
         world::TICK_HZ
     );
+    #[cfg(not(feature = "scenarios"))]
     axum::serve(listener, app).await?;
+    #[cfg(feature = "scenarios")]
+    tokio::select! {
+        result = axum::serve(listener, app) => result?,
+        result = control => result??,
+    }
     Ok(())
 }

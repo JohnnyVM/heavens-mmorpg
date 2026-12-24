@@ -1,8 +1,9 @@
-import { INSTANCE_ID, VERSION, type ClientMessage, type Role, type ServerMessage } from './protocol';
+import { INSTANCE_ID, VERSION, type ClientMessage, type CombatInput, type Role, type ServerMessage } from './protocol';
 
 export class Connection {
     private readonly socket: WebSocket;
     private sequence = 0;
+    private actionSequence = 0;
     private joined = false;
 
     constructor(role: Role, token: string, onMessage: (message: ServerMessage) => void, onClose: () => void, onError: (message: string) => void) {
@@ -64,6 +65,11 @@ export class Connection {
     move(forward: number, strafe: number, yaw: number): void {
         if (!this.joined || this.socket.bufferedAmount > 8192) return;
         this.send({ type: 'move_input', sequence: ++this.sequence, forward, strafe, yaw });
+    }
+
+    act(input: CombatInput): void {
+        if (!this.joined || this.socket.bufferedAmount > 8192) return;
+        this.send({ ...input, sequence: ++this.actionSequence });
     }
 
     close(): void { this.socket.close(); }

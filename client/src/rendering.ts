@@ -21,6 +21,8 @@ export class WorldRenderer {
     private readonly markerGeometry = new THREE.RingGeometry(0.46, 0.54, 24);
     private readonly playerMaterial = new THREE.MeshStandardMaterial({ color: 0x5089c8 });
     private readonly mobMaterial = new THREE.MeshStandardMaterial({ color: 0xc48143 });
+    private readonly hostile = new THREE.MeshStandardMaterial({ color: 0xcc5242 });
+    private readonly wounded = new THREE.MeshStandardMaterial({ color: 0xffe6a1 });
     private readonly headMaterial = new THREE.MeshStandardMaterial({ color: 0xd7b395 });
     private readonly markerMaterial = new THREE.MeshBasicMaterial({ color: 0xffe6a1, side: THREE.DoubleSide });
     private showMarkers = false;
@@ -108,6 +110,14 @@ export class WorldRenderer {
             }
             visual.target.set(...state.position);
             visual.yaw = state.yaw;
+            const hit = state.last_hit_tick !== null && snapshot.tick - state.last_hit_tick < 3;
+            const material = hit ? this.wounded : state.mob?.target_id ? this.hostile
+                : state.mob ? this.mobMaterial : this.playerMaterial;
+            (visual.body.children[0] as THREE.Mesh).material = material;
+            visual.root.visible = state.hp > 0;
+            if (state.hp === 0 || (state.last_hit_tick === null && visual.root.position.distanceTo(visual.target) > 8)) {
+                visual.root.position.copy(visual.target);
+            }
         }
         for (const [id, visual] of this.entities) {
             if (!live.has(id)) { this.scene.remove(visual.root); this.entities.delete(id); }
@@ -142,6 +152,7 @@ export class WorldRenderer {
             this.overlay.add(new THREE.LineLoop(geometry, new THREE.LineBasicMaterial({ color, depthTest: false })));
         };
         outline(this.definition.bounds, 0xffffff);
+        for (const zone of this.definition.zones) outline(zone, 0xffd36b);
         outline(this.definition.safe_zone, 0x55e3ff);
         for (const obstacle of this.definition.obstacles) outline(obstacle, 0xff6666, 0.12);
         const patrol = this.definition.patrol.map(([x,z]) => new THREE.Vector3(x, 0.12, z));

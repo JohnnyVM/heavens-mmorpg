@@ -1,46 +1,11 @@
 // Run against the local server or Docker gateway with Node.js 22+.
 import assert from 'node:assert/strict';
+import { sessions, entity } from './sessions.mjs';
 
 const token = process.env.HEAVENS_OBSERVER_TOKEN;
 assert.ok(token, 'Set HEAVENS_OBSERVER_TOKEN to the same value as the server.');
 const baseUrl = new URL(process.env.HEAVENS_HTTP_URL || 'http://127.0.0.1:3000');
-const socketUrl = new URL('/ws', baseUrl);
-socketUrl.protocol = baseUrl.protocol === 'https:' ? 'wss:' : 'ws:';
-const url = socketUrl.toString();
-const connections = [];
-
-function connect() {
-    const socket = new WebSocket(url);
-    connections.push(socket);
-    const messages = [];
-    socket.addEventListener('message', event => messages.push(JSON.parse(event.data)));
-    async function waitFor(predicate, timeoutMs = 6000) {
-        const deadline = Date.now() + timeoutMs;
-        while (Date.now() < deadline) {
-            const index = messages.findIndex(predicate);
-            if (index >= 0) return messages.splice(index, 1)[0];
-            await new Promise(resolve => setTimeout(resolve, 20));
-        }
-        throw new Error('Timed out waiting for a matching server message.');
-    }
-    const ready = new Promise((resolve, reject) => {
-        socket.addEventListener('open', resolve, { once: true });
-        socket.addEventListener('error', reject, { once: true });
-    });
-    return { socket, ready, waitFor, send: message => socket.send(JSON.stringify(message)) };
-}
-
-async function join(role, observerToken) {
-    const client = connect();
-    await client.ready;
-    client.send({ type: 'hello', version: 1, role, ...(observerToken ? { token: observerToken } : {}) });
-    const welcome = await client.waitFor(m => m.type === 'welcome');
-    assert.equal(welcome.tick_hz, 10);
-    client.send({ type: 'join_instance', instance_id: 'instance_001' });
-    const joined = await client.waitFor(m => m.type === 'joined');
-    return { ...client, id: joined.player_id };
-}
-const entity = (snapshot, id) => snapshot.entities.find(e => e.id === id);
+const { connect, join, close } = sessions(baseUrl);
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 
 try {
@@ -58,6 +23,10 @@ try {
     assert.notDeepEqual(entity(initial, 1).position, entity(later, 1).position);
     observer.send({ type: 'move_input', sequence: 1, forward: 1, strafe: 0, yaw: 0 });
     assert.equal((await observer.waitFor(m => m.type === 'error')).code, 'read_only');
+    observer.send({ type: 'attack', sequence: 1, kind: 'melee', yaw: 0 });
+    assert.equal((await observer.waitFor(m => m.type === 'error')).code, 'read_only');
+    observer.send({ type: 'gesture_start', sequence: 2 });
+    assert.equal((await observer.waitFor(m => m.type === 'error')).code, 'read_only');
     const player = await join('player');
     assert.ok(player.id > 1);
     const secondPlayer = await join('player');
@@ -66,6 +35,22 @@ try {
     const start = await player.waitFor(m => m.type === 'snapshot' && entity(m, player.id));
     assert.equal(start.debug, undefined);
     assert.equal(entity(start, player.id).safe_zone, true);
+    assert.equal(entity(start, player.id).zone, 'Village');
+    assert.equal(entity(start, player.id).hp, 100);
+    assert.equal(entity(start, player.id).level, Number(process.env.HEAVENS_PLAYER_LEVEL || 1));
+    assert.equal(entity(start, 2).level, 1);
+    player.send({ type: 'player', id: player.id, level: 99, immobilized: true });
+    assert.equal((await player.waitFor(m => m.type === 'error')).code, 'unexpected_message');
+    assert.equal(entity(start, player.id).player.stamina, 100);
+    assert.equal(entity(start, 2).mob.state, 'guard');
+    player.send({ type: 'attack', sequence: 1, kind: 'ranged', yaw: 0, damage: 999 });
+    assert.equal((await player.waitFor(m => m.type === 'error')).code, 'unexpected_message');
+    player.send({ type: 'gesture_finish', sequence: 2, yaw: 0, points: [[0, 0], [0, -2]] });
+    assert.equal((await player.waitFor(m => m.type === 'error')).code, 'invalid_input');
+    player.send({ type: 'attack', sequence: 3, kind: 'ranged', yaw: 0 });
+    const protectedFrame = await player.waitFor(m => m.type === 'snapshot' && entity(m, player.id)?.player.last_action?.result === 'protected');
+    assert.equal(entity(protectedFrame, player.id).player.stamina, 100);
+    assert.equal(entity(start, 1).zone, entity(start, 1).position[2] < -8 ? 'Dungeon Entrance' : 'Meadow');
     const observed = await observer.waitFor(m => m.type === 'snapshot' && m.tick >= start.tick && entity(m, player.id));
     assert.deepEqual(entity(observed, player.id).position, entity(start, player.id).position);
     player.send({ type: 'move_input', sequence: 1, forward: 2, strafe: 0, yaw: 0 });
@@ -77,6 +62,8 @@ try {
         assert.ok(entity(outside, player.id).position[2] < entity(start, player.id).position[2]);
         const seenBySecond = await secondPlayer.waitFor(m => m.type === 'snapshot' && m.tick >= outside.tick && entity(m, player.id)?.safe_zone === false);
         assert.ok(entity(seenBySecond, player.id).position[2] < entity(start, player.id).position[2]);
+        assert.equal(entity(seenBySecond, player.id).zone, 'Meadow');
+        assert.equal(entity(seenBySecond, secondPlayer.id).zone, 'Village');
     } finally { clearInterval(interval); }
     player.send({ type: 'move_input', sequence: ++sequence, forward: 0, strafe: 0, yaw: 0 });
     await sleep(600);
@@ -88,5 +75,5 @@ try {
     await secondPlayer.waitFor(m => m.type === 'snapshot' && m.tick > afterStop.tick && !entity(m, player.id));
     console.log('PASS: autonomous world, observer authorization, read-only sessions, player movement, safe zone, shared snapshots, disconnect cleanup.');
 } finally {
-    for (const socket of connections) socket.close();
+    close();
 }

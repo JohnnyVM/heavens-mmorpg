@@ -17,6 +17,8 @@ jobs:
           cargo build --workspace
       - name: Map tests
         run: python3 tests/test_map.py
+      - name: Deterministic encounter scenarios
+        run: node tests/scenarios/run.mjs
       - name: Client build
         working-directory: client
         run: |

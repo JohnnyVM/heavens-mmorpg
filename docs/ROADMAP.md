@@ -18,7 +18,7 @@ The established `milestone-a.md` defines the current foundation. The following l
 - Scope: Zones and exploration.
 - Exclusions: Full combat and progression.
 - Acceptance: Players can explore connected areas.
-- Status: Not started.
+- Status: Provisional acceptance verified locally in two Chrome clients. See project status.
 
 ## Milestone 3: Entities and basic physical combat
 
@@ -27,7 +27,7 @@ The established `milestone-a.md` defines the current foundation. The following l
 - Scope: Basic attacks and entities.
 - Exclusions: Advanced AI and magic.
 - Acceptance: Physical combat is playable and validated.
-- Status: Not started.
+- Status: Provisional acceptance verified locally with melee and ranged attacks.
 
 ## Milestone 4: Gesture-based magic
 
@@ -36,7 +36,7 @@ The established `milestone-a.md` defines the current foundation. The following l
 - Scope: Gesture input and provisional spells.
 - Exclusions: Final spell balance.
 - Acceptance: Gestures cast tested abilities.
-- Status: Not started.
+- Status: Provisional acceptance verified locally with Bolt and Mend.
 
 ## Milestone 5: Monster AI and coordinated encounters
 
@@ -45,7 +45,7 @@ The established `milestone-a.md` defines the current foundation. The following l
 - Scope: Threat and group behavior.
 - Exclusions: Final balance.
 - Acceptance: Monsters make observable tactical decisions.
-- Status: Not started.
+- Status: Provisional acceptance verified locally with threat selection, assistance, pursuit, retreat and recovery.
 
 ## Milestone 6: Loot, inventory and crafting
 

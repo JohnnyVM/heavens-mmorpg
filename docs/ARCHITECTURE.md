@@ -12,10 +12,22 @@ The Vite TypeScript browser app initializes the Rust `world-display` WebAssembly
 
 HTTP status and stderr/startup messages give basic errors; socket protocol errors are returned to clients. Fatal bind/configuration errors propagate. Map assets are compiled in, so invalid built-in metadata is a startup programming error. Unit, map, protocol smoke and browser smoke tests are present; see status for actual execution. Local-only origin checks and observer token are development controls, not production security.
 
+## Connected zones
+
+The server validates that the ordered zone rectangles cover the map from south to north without gaps or interior overlaps. Each snapshot derives zone membership from the entity's current position. The client displays the server's zone name in the HUD and observer entity list. Map generation uses the same rectangles for terrain and the observer overlay reads them from metadata. See [ADR 0003](adr/0003-connected-zones.md).
+
+## Combat and encounters
+
+The simulation owner validates sequenced actions and resolves hits against authoritative positions. `world/combat.rs` owns resources, cooldowns and gesture recognition. `world/monsters.rs` selects targets before moving any monster, shares eligible targets with nearby allies and resolves attacks. Both use the map's segment intersection check. The browser draws strokes and displays snapshot results. See [ADR 0004](adr/0004-authoritative-combat.md).
+
+## Encounter verification
+
+The optional `scenarios` build binds to a private loopback port and accepts typed setup and tick requests through the parent process's pipes. The world owner validates edits and advances the same simulation used by normal sessions. The runner sends gameplay input over WebSockets and compares snapshots across clients. See [ADR 0005](adr/0005-scenario-control.md) and the [scenario guide](SCENARIO_TESTING.md).
+
 ## Proposed evolution
 
 Continue server-authoritative gameplay, simulation/presentation separation, explicit versioned messages, independent rendering frequency, testable simulation and extensible entities. Improve interpolation as needed. Persistent world state, storage, schema and recovery need design and validation. No storage implementation or production trust boundary is implied. Assess authentication, rate limiting, secure transport and resource limits before external deployment. Existing one-process instance ownership is sufficient for the current milestone; do not assume distributed infrastructure.
 
 ## Limitations
 
-No durable persistence, production security, interest management, client prediction or authoritative combat. WebAssembly handles presentation transforms, not the entire rendering engine. Entire-instance snapshots and local IDs are provisional. Browser/GPU and multiplayer behavior must be validated on the target machine. See `milestone-a.md` for the established milestone and `PROJECT_STATUS.md` for current evidence.
+No durable persistence, production security, interest management or client prediction. Monsters pursue along direct paths with a clear route back to their starting point. WebAssembly handles presentation transforms, not the entire rendering engine. Entire-instance snapshots and local IDs are provisional. Browser/GPU and multiplayer behavior must be validated on the target machine. See `milestone-a.md` for the established milestone and `PROJECT_STATUS.md` for current evidence.

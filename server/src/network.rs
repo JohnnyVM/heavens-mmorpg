@@ -1,7 +1,7 @@
 use crate::{
     protocol::{ClientMessage, Role, ServerMessage, INSTANCE_ID, VERSION},
     runtime::{Command, Runtime},
-    world::{MoveInput, TICK_HZ},
+    world::{Action, MoveInput, TICK_HZ},
 };
 use axum::{
     extract::{
@@ -181,19 +181,39 @@ async fn stream(socket: &mut WebSocket, runtime: &Runtime, role: Role, player_id
             }
             incoming = socket.recv() => match incoming {
                 Some(Ok(Message::Text(text))) => {
-                    match serde_json::from_str::<ClientMessage>(&text) {
+                    let Some(id) = player_id else {
+                        if !error(socket, "read_only", "Observers cannot submit gameplay input.").await { break; }
+                        continue;
+                    };
+                    let command = match serde_json::from_str::<ClientMessage>(&text) {
                         Ok(ClientMessage::MoveInput { sequence, forward, strafe, yaw }) => {
-                            let Some(id) = player_id else {
-                                if !error(socket, "read_only", "Observers cannot submit movement.").await { break; }
-                                continue;
-                            };
                             let input = MoveInput { sequence, forward, strafe, yaw };
                             if !input.valid() {
                                 if !error(socket, "invalid_input", "Movement input is outside allowed ranges.").await { break; }
-                            } else if runtime.commands.send(Command::Move(id, input)).await.is_err() { break; }
+                                continue;
+                            }
+                            Command::Move(id, input)
                         }
-                        _ => if !error(socket, "unexpected_message", "Only move_input is accepted after joining.").await { break; },
+                        Ok(ClientMessage::Attack { sequence, kind, yaw }) =>
+                            Command::Act(id, sequence, Action::Attack(kind, yaw)),
+                        Ok(ClientMessage::GestureStart { sequence }) =>
+                            Command::Act(id, sequence, Action::Start),
+                        Ok(ClientMessage::GestureFinish { sequence, yaw, points }) =>
+                            Command::Act(id, sequence, Action::Finish(yaw, points)),
+                        _ => {
+                            if !error(socket, "unexpected_message", "Expected movement, attack or gesture input.").await { break; }
+                            continue;
+                        }
+                    };
+                    if let Command::Act(_, _, action) = &command {
+                        if !action.valid() {
+                            if !error(socket, "invalid_input", "Invalid aim or gesture samples.").await { break; }
+                            continue;
+                        }
                     }
+                    if runtime.commands.send(command).await.is_err() { break; }
+                    #[cfg(feature = "scenarios")]
+                    if !send(socket, ServerMessage::InputQueued).await { break; }
                 }
                 Some(Ok(Message::Ping(_) | Message::Pong(_))) => {},
                 Some(Ok(Message::Binary(_))) => { error(socket, "invalid_encoding", "Use JSON text messages.").await; break; }

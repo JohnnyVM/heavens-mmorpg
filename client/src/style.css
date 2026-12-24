@@ -20,3 +20,14 @@ pre { font-size: 11px; white-space: pre-wrap; overflow-wrap: anywhere; }
 [hidden] { display: none !important; }
 
 #viewport canvas:focus { outline: none; }
+#controls { white-space: pre-line; }
+.resources { display: flex; gap: 12px; }
+.resources label { flex: 1; margin: 0; font-variant-numeric: tabular-nums; }
+.resources meter { display: block; width: 100%; height: 12px; }
+#health { --fill: #ef7670; }
+#stamina { --fill: #a6cf83; }
+#mana { --fill: #77b9ff; }
+meter::-webkit-meter-optimum-value { background: var(--fill); }
+#encounter, #feedback { margin: 8px 0; white-space: pre-line; }
+#feedback { color: #ffda91; }
+#gesture { position: absolute; inset: 0; margin: auto; width: min(360px, 85vmin); height: auto; pointer-events: none; background: #102331b8; border: 1px solid #8fc5e4; border-radius: 12px; }

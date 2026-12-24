@@ -25,12 +25,20 @@ class MapTest(unittest.TestCase):
             self.assertEqual(view["byteOffset"] % 4, 0)
             self.assertLessEqual(view["byteOffset"] + view["byteLength"], binary_length)
         nodes = {n["name"]: n for n in gltf["nodes"]}
-        for i, rect in enumerate(metadata["obstacles"]):
-            mesh = gltf["meshes"][nodes[f"Obstacle {i+1}"]["mesh"]]
+        def check_rect(name, rect):
+            mesh = gltf["meshes"][nodes[name]["mesh"]]
             positions = gltf["accessors"][mesh["primitives"][0]["attributes"]["POSITION"]]
             self.assertEqual([positions["min"][0], positions["min"][2]], rect["min"])
             self.assertEqual([positions["max"][0], positions["max"][2]], rect["max"])
-        self.assertEqual(len(nodes), len(metadata["obstacles"]) + 6)
+            return mesh["primitives"][0]["material"]
+
+        for i, rect in enumerate(metadata["obstacles"]):
+            check_rect(f"Obstacle {i+1}", rect)
+        check_rect("Safe zone", metadata["safe_zone"])
+        for zone in metadata["zones"]:
+            material = gltf["materials"][check_rect(zone["name"], zone)]
+            self.assertEqual(material["pbrMetallicRoughness"]["baseColorFactor"], [*zone["color"], 1])
+        self.assertEqual(len(nodes), len(metadata["obstacles"]) + len(metadata["zones"]) + 5)
 
     def test_spawn_and_patrol_are_walkable(self):
         metadata = json.loads((MAP / "test_world.json").read_text())
@@ -40,6 +48,9 @@ class MapTest(unittest.TestCase):
             return contains(metadata["bounds"], p, 0.35) and not any(contains(r, p, -0.35) for r in metadata["obstacles"])
         self.assertTrue(walkable(metadata["spawn"]))
         self.assertTrue(contains(metadata["safe_zone"], metadata["spawn"]))
+        for guard in metadata["guards"]:
+            self.assertTrue(walkable(guard))
+            self.assertFalse(contains(metadata["safe_zone"], guard))
         patrol = metadata["patrol"]
         for i, start in enumerate(patrol):
             end = patrol[(i+1) % len(patrol)]

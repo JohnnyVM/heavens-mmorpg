@@ -3,12 +3,12 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Heavens MMORPG | Milestone A</title>
+    <title>Heavens MMORPG | Milestone 5</title>
 </head>
 <body>
     <main id="viewport" aria-label="3D world"></main>
     <section id="connect" class="panel">
-        <p class="eyebrow">HEAVENS MMORPG / MILESTONE A</p>
+        <p class="eyebrow">HEAVENS MMORPG</p>
         <h1>Live world</h1>
         <p>Connect to the local Rust simulation.</p>
         <button id="player" disabled>Join as player</button>
@@ -23,6 +23,15 @@
         <p class="eyebrow">INSTANCE 001</p>
         <h2 id="mode">Player</h2>
         <p id="metrics"></p>
+        <div id="combat" hidden>
+            <div class="resources">
+                <label>Health <span id="health-value"></span><meter id="health" max="100"></meter></label>
+                <label>Stamina <span id="stamina-value"></span><meter id="stamina" max="100"></meter></label>
+                <label>Mana <span id="mana-value"></span><meter id="mana" max="100"></meter></label>
+            </div>
+            <p id="encounter"></p>
+            <p id="feedback" role="status"></p>
+        </div>
         <p id="controls"></p>
         <button id="camera" hidden>Third person (C)</button>
         <div id="debug" hidden>
@@ -33,6 +42,7 @@
         <button id="disconnect">Disconnect</button>
     </section>
     <div id="crosshair" hidden>+</div>
+    <canvas id="gesture" width="360" height="360" hidden></canvas>
     <div id="notice" role="status" hidden></div>
     <script type="module" src="/src/main.ts"></script>
 </body>

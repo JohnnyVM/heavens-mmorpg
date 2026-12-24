@@ -6,6 +6,7 @@ services:
     environment:
       HEAVENS_BIND_ADDR: '0.0.0.0:3000'
       HEAVENS_BROWSER_PORT: '${HEAVENS_PORT:-5173}'
+      HEAVENS_PLAYER_LEVEL: '${HEAVENS_PLAYER_LEVEL:-1}'
       HEAVENS_OBSERVER_TOKEN: '${HEAVENS_OBSERVER_TOKEN:-}'
     healthcheck:
       test: ['CMD', 'curl', '--fail', '--silent', 'http://127.0.0.1:3000/health']

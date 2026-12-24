@@ -3,6 +3,9 @@ name = "heavens-server"
 version = "0.1.0"
 edition = "2021"
 
+[features]
+scenarios = []
+
 [dependencies]
 axum = { version = "0.8", features = ["ws"] }
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "sync", "time", "signal"] }

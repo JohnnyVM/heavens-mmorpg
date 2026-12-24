@@ -56,13 +56,13 @@ def generate():
         document["scenes"][0]["nodes"].append(len(document["nodes"]))
         document["nodes"].append({"name": name, "mesh": mesh})
 
-    ground = material("Grass", [0.20,0.33,0.19])
     safe = material("Safe zone stone", [0.28,0.48,0.52])
     stone = material("Obstacle stone", [0.55,0.48,0.36])
     border = material("Boundary", [0.24,0.29,0.32])
     def rect(name, r, bottom, top, mat):
         box(name, r["min"][0], r["max"][0], bottom, top, r["min"][1], r["max"][1], mat)
-    rect("Ground", data["bounds"], -0.2, 0, ground)
+    for zone in data["zones"]:
+        rect(zone["name"], zone, -0.2, 0, material(zone["name"], zone["color"]))
     rect("Safe zone", data["safe_zone"], 0, 0.015, safe)
     for i, obstacle in enumerate(data["obstacles"]):
         rect(f"Obstacle {i+1}", obstacle, 0, 2.8, stone)

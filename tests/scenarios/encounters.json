@@ -1,0 +1,78 @@
+[
+  {
+    "name": "A healthy guard pursues an equal-level player",
+    "players": { "hero": { "level": 1, "position": [-20, -1], "immobilized": true } },
+    "monsters": { "guard": { "spawn": [-20, -5], "level": 1 } },
+    "steps": [
+      { "advance": 3 },
+      { "expect": "hero", "level": 1, "hp": 100 },
+      { "expect": "guard", "level": 1, "hp": 60, "state": "chase", "target": "hero", "distance_from": "hero", "max_distance": 3.5 }
+    ]
+  },
+  {
+    "name": "A healthy guard flees from a player five levels higher",
+    "players": { "hero": { "level": 6, "position": [-20, -1], "immobilized": true } },
+    "monsters": { "guard": { "spawn": [-20, -5], "level": 1 } },
+    "steps": [
+      { "advance": 3 },
+      { "expect": "hero", "level": 6, "hp": 100 },
+      { "expect": "guard", "level": 1, "hp": 60, "state": "flee", "target": "hero", "distance_from": "hero", "min_distance": 4.5 },
+      { "set": "guard", "level": 2 },
+      { "advance": 1 },
+      { "expect": "guard", "level": 2, "state": "chase", "target": "hero" }
+    ]
+  },
+  {
+    "name": "A wounded guard retreats from an immobilized player",
+    "players": { "hero": { "position": [-20, -1], "immobilized": true } },
+    "monsters": { "guard": { "spawn": [-20, -5], "hp": 15 } },
+    "steps": [
+      { "move": "hero", "forward": 1, "strafe": 0, "yaw": 0 },
+      { "advance": 3 },
+      { "expect": "hero", "position": [-20, -1], "hp": 100 },
+      { "expect": "guard", "hp": 15, "state": "flee", "target": "hero", "distance_from": "hero", "min_distance": 4.5 },
+      { "set": "hero", "immobilized": false },
+      { "advance": 1 },
+      { "expect": "hero", "position": [-20, -1] },
+      { "move": "hero", "forward": 1, "strafe": 0, "yaw": 0 },
+      { "advance": 1 },
+      { "expect": "hero", "position": [-20, -1.45] }
+    ]
+  },
+  {
+    "name": "A guard strikes once during its cooldown",
+    "players": { "hero": { "position": [-21.5, -5], "immobilized": true } },
+    "monsters": { "guard": { "spawn": [-20, -5] } },
+    "steps": [
+      { "advance": 1 },
+      { "expect": "guard", "state": "attack", "target": "hero" },
+      { "expect": "hero", "hp": 91 },
+      { "advance": 11 },
+      { "expect": "hero", "hp": 91 },
+      { "advance": 1 },
+      { "expect": "hero", "hp": 82 }
+    ]
+  },
+  {
+    "name": "Two clients see a ranged hit and a gesture defeat the guard",
+    "players": {
+      "hero": { "position": [-20, 5], "immobilized": true },
+      "witness": { "position": [-20, 16] }
+    },
+    "monsters": { "guard": { "spawn": [-20, -5], "hp": 45, "level": 3 } },
+    "steps": [
+      { "attack": "hero", "kind": "ranged", "yaw": 0 },
+      { "advance": 1 },
+      { "expect": "guard", "hp": 30, "state": "chase", "target": "hero" },
+      { "expect": "hero", "stamina": 82 },
+      { "advance": 5 },
+      { "gesture_start": "hero" },
+      { "gesture_finish": "hero", "yaw": 0, "points": [[0, 0], [0, -0.5]] },
+      { "advance": 1 },
+      { "expect": "hero", "mana": 75 },
+      { "expect": "guard", "hp": 0, "state": "defeated", "respawn_ticks": 99 },
+      { "advance": 99 },
+      { "expect": "guard", "hp": 60, "level": 3, "state": "guard" }
+    ]
+  }
+]

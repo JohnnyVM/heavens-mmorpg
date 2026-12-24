@@ -27,6 +27,62 @@ pub enum ClientMessage {
         strafe: f32,
         yaw: f32,
     },
+    Attack {
+        sequence: u32,
+        kind: AttackKind,
+        yaw: f32,
+    },
+    GestureStart {
+        sequence: u32,
+    },
+    GestureFinish {
+        sequence: u32,
+        yaw: f32,
+        points: Vec<[f32; 2]>,
+    },
+}
+
+#[derive(Clone, Copy, Debug, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AttackKind {
+    Melee,
+    Ranged,
+}
+
+#[derive(Clone, Copy, Debug, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum MobState {
+    Patrol,
+    Guard,
+    Chase,
+    Attack,
+    Flee,
+    Return,
+    Defeated,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct ActionResult {
+    pub tick: u64,
+    pub action: &'static str,
+    pub result: &'static str,
+    pub target_id: Option<u32>,
+    pub amount: u32,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct PlayerStatus {
+    pub stamina: u32,
+    pub mana: u32,
+    pub cooldown_ticks: u64,
+    pub drawing: bool,
+    pub last_action: Option<ActionResult>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct MobStatus {
+    pub state: MobState,
+    pub target_id: Option<u32>,
 }
 
 #[derive(Clone, Copy, Debug, Serialize, PartialEq, Eq)]
@@ -39,11 +95,21 @@ pub enum EntityKind {
 #[derive(Clone, Debug, Serialize)]
 pub struct EntityState {
     pub id: u32,
+    pub level: std::num::NonZeroU32,
     #[serde(rename = "type")]
     pub kind: EntityKind,
     pub position: [f32; 3],
     pub yaw: f32,
+    pub zone: String,
     pub safe_zone: bool,
+    pub hp: u32,
+    pub max_hp: u32,
+    pub respawn_ticks: u64,
+    pub last_hit_tick: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub player: Option<PlayerStatus>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mob: Option<MobStatus>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -57,7 +123,7 @@ pub struct Snapshot {
 
 #[derive(Clone, Debug, Serialize)]
 pub struct DebugState {
-    pub mob_state: &'static str,
+    pub mob_state: MobState,
     pub patrol_target: usize,
     pub tick_ms: f64,
 }
@@ -65,6 +131,8 @@ pub struct DebugState {
 #[derive(Debug, Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ServerMessage<'a> {
+    #[cfg(feature = "scenarios")]
+    InputQueued,
     Welcome {
         version: u32,
         role: Role,
