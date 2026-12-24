@@ -1,5 +1,7 @@
 # Delivery verification
 
+This document is a chronological record. Earlier entries describe their original environments and are superseded where later entries report newer results; see `PROJECT_STATUS.md` for current status. In particular, both dependency lockfiles are now committed.
+
 Checks actually executed in the authoring environment:
 
 | Check | Result |

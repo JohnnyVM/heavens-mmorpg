@@ -13,8 +13,11 @@ jobs:
         run: |
           rustup update stable
           rustup target add wasm32-unknown-unknown
-          cargo test --workspace
-          cargo build --workspace
+          rustup component add rustfmt clippy
+          cargo fmt --all -- --check
+          cargo clippy --workspace --all-targets --locked -- -D warnings
+          cargo test --workspace --locked
+          cargo build --workspace --locked
       - name: Map tests
         run: python3 tests/test_map.py
       - name: Deterministic encounter scenarios
@@ -22,7 +25,7 @@ jobs:
       - name: Client build
         working-directory: client
         run: |
-          npm install
+          npm ci
           npm run build
           node ../tests/wasm_smoke.mjs
       - name: Protocol integration test

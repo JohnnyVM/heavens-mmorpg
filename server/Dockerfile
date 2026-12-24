@@ -4,11 +4,7 @@ COPY Cargo.* ./
 COPY server/ ./server/
 COPY world-display/ ./world-display/
 COPY maps/ ./maps/
-RUN if [ -f Cargo.lock ]; then \
-        cargo build --release --locked -p heavens-server; \
-    else \
-        cargo build --release -p heavens-server; \
-    fi
+RUN cargo build --release --locked -p heavens-server
 
 FROM debian:bookworm-slim
 RUN apt-get update \

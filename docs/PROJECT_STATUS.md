@@ -54,3 +54,7 @@ Map revision 2 connects the Village, Meadow and Dungeon Entrance. The server rep
 | Status and significant decisions documented | Updated |
 
 Known debt: no durable persistence, production security, interest management, prediction or complete gameplay. World state is lost on restart. WebAssembly currently handles transform interpolation, not the entire rendering engine. The original 20 Hz default was superseded by the 10 Hz requirement. The established Milestone A checklist still has manual observer, collision, mouse and unsupported-WebGPU checks. Open game-design decisions remain in `OPEN_QUESTIONS.md`.
+
+Maintenance: CI checks Rust formatting and Clippy and uses locked Rust and JavaScript dependencies. Docker builds also require the committed lockfiles. The verification log is historical; this status page summarizes current evidence.
+
+Further maintenance candidates: the browser trusts the shape and order of server messages and map metadata rather than validating them at runtime; renderer initialization can leave GPU resources allocated if asset loading fails; and CI does not exercise the real browser/WebGPU acceptance tests. These are separate from the gameplay and deployment limitations above and have not yet been addressed.

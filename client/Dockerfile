@@ -9,7 +9,7 @@ RUN cargo build --locked --release --target wasm32-unknown-unknown -p heavens-wo
 FROM node:22-bookworm-slim AS build
 WORKDIR /app
 COPY client/package*.json ./
-RUN if [ -f package-lock.json ]; then npm ci; else npm install; fi
+RUN npm ci
 COPY client/ ./
 COPY --from=wasm-build /app/target/wasm32-unknown-unknown/release/heavens_world_display.wasm ./public/world-display.wasm
 RUN npx tsc --noEmit && npx vite build

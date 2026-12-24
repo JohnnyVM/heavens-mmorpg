@@ -6,6 +6,8 @@ If the default toolchain is older, install a current stable toolchain with `rust
 
 Validate with `cargo fmt --all -- --check`, `cargo test --workspace`, `python tests/test_map.py`, and, in `client/`, `npm run build` followed by `node ../tests/wasm_smoke.mjs`. The npm dev and build scripts compile Rust WASM into ignored `client/public/world-display.wasm`; rerun them after changing the Rust module. With a running server and Node 22+, set the same observer token and run `node tests/smoke.mjs`. `python tests/browser_smoke.py --channel chrome` and `python tests/browser_multiplayer.py --channel chrome` require Playwright, Chrome and a running game. Format Rust using `cargo fmt --all`. No separate client formatter or lint script is configured.
 
+CI and Docker builds require the committed `Cargo.lock` and `client/package-lock.json`; use `cargo ... --locked` and `npm ci` to reproduce those dependency selections. CI also checks Rust formatting and Clippy warnings. Update the appropriate lockfile intentionally when changing dependencies.
+
 For exploration changes, edit `maps/test_world/test_world.json`, increment its revision and run `python tools/generate_map.py`. Rebuild the server to embed both files. Run `python tests/test_map.py` to check geometry and materials. The Chrome multiplayer test walks through all three zones and back, checking the moving player's HUD and the other player's snapshots.
 
 Run `python tests/browser_combat.py --channel chrome` with a fresh level 1 world and no other players. The test drives two Chrome clients through the Meadow encounter, checks remote damage and pursuit, then draws both gestures and lands a melee strike. Use `--url` for a custom port. Allow the guards to return and recover before repeating the test.
