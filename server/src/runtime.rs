@@ -1,68 +1,167 @@
-use crate::world::{Action, Frame, MoveInput, World, TICK_HZ};
-use std::{num::NonZeroU32, sync::Arc, time::Duration};
+use crate::{
+    command::{ClockAction, Command, Result, TimeArgs},
+    protocol::{DebugState, Snapshot},
+    world::{Controller, Instance, TICK_HZ},
+};
+use serde_json::{json, Value};
+use std::{
+    sync::Arc,
+    time::{Duration, Instant},
+};
 use tokio::{
     sync::{mpsc, oneshot, watch},
     time::{interval, MissedTickBehavior},
 };
 
-pub enum Command {
-    Join(oneshot::Sender<Option<u32>>),
-    Leave(u32),
-    Move(u32, MoveInput),
-    Act(u32, u32, Action),
-    #[cfg(feature = "scenarios")]
-    Scenario(
-        crate::scenario::Request,
-        oneshot::Sender<Result<u64, &'static str>>,
-    ),
+pub struct Frame {
+    pub snapshot: Snapshot,
+    pub debug: DebugState,
+    pub controlled: std::collections::BTreeMap<u32, u32>,
 }
 
 #[derive(Clone)]
 pub struct Runtime {
-    pub commands: mpsc::Sender<Command>,
+    tx: mpsc::Sender<Request>,
     pub frames: watch::Receiver<Arc<Frame>>,
 }
 
+enum Request {
+    Execute(Box<Command>, Controller, oneshot::Sender<Result<Value>>),
+    Login(oneshot::Sender<Result<u32>>),
+    Logout(u32),
+}
+
+struct State {
+    instance: Instance,
+    alias: String,
+    paused: bool,
+    revision: u64,
+    tick_ms: f64,
+}
+
+impl State {
+    fn frame(&self) -> Arc<Frame> {
+        let snapshot = self
+            .instance
+            .snapshot(&self.alias, self.paused, self.revision);
+        let controlled = self.instance.controllers().collect();
+        Arc::new(Frame {
+            snapshot,
+            debug: self.instance.debug(self.tick_ms),
+            controlled,
+        })
+    }
+
+    fn step(&mut self) {
+        let start = Instant::now();
+        self.instance.step();
+        self.tick_ms = start.elapsed().as_secs_f64() * 1000.;
+    }
+
+    fn publish(&mut self, publisher: &watch::Sender<Arc<Frame>>) {
+        self.revision += 1;
+        publisher.send_replace(self.frame());
+    }
+
+    fn time(&mut self, args: TimeArgs) -> Result<Value> {
+        match (args.args, args.ticks) {
+            (ClockAction::Stop, None) => self.paused = true,
+            (ClockAction::Resume, None) => self.paused = false,
+            (ClockAction::Advance, Some(ticks @ 1..=1000)) if self.paused => {
+                for _ in 0..ticks {
+                    self.step();
+                }
+            }
+            _ => return Err("advance requires a paused instance and 1 through 1000 ticks".into()),
+        }
+        Ok(json!({"tick":self.instance.tick(),"paused":self.paused}))
+    }
+}
+
 impl Runtime {
-    pub fn start(player_level: NonZeroU32) -> Self {
-        let mut world = World::new(player_level);
-        let (commands, mut receiver) = mpsc::channel(256);
-        let (publisher, frames) = watch::channel(Arc::new(world.frame()));
+    pub fn start(alias: String, instance: Instance) -> Self {
+        let mut state = State {
+            instance,
+            alias,
+            paused: true,
+            revision: 0,
+            tick_ms: 0.,
+        };
+        let (tx, mut rx) = mpsc::channel(256);
+        let (publisher, frames) = watch::channel(state.frame());
         tokio::spawn(async move {
             let mut clock = interval(Duration::from_millis(1000 / TICK_HZ as u64));
             clock.set_missed_tick_behavior(MissedTickBehavior::Delay);
             loop {
-                tokio::select! {
+                let request = tokio::select! {
                     biased;
-                    _ = clock.tick(), if !cfg!(feature = "scenarios") => {
-                        world.step();
-                        publisher.send_replace(Arc::new(world.frame()));
+                    _ = clock.tick(), if !state.paused => {
+                        state.step();
+                        state.publish(&publisher);
+                        continue;
                     }
-                    command = receiver.recv() => match command {
-                        Some(Command::Join(reply)) => {
-                            let id = world.join();
-                            if reply.send(id).is_err() {
-                                if let Some(id) = id { world.leave(id); }
-                            }
+                    request = rx.recv() => request,
+                };
+                match request {
+                    None => break,
+                    Some(Request::Login(sender)) => {
+                        if sender.is_closed() {
+                            continue;
                         }
-                        Some(Command::Leave(id)) => world.leave(id),
-                        Some(Command::Move(id, input)) => world.apply_input(id, input),
-                        Some(Command::Act(id, sequence, action)) => world.apply_action(id, sequence, action),
-                        #[cfg(feature = "scenarios")]
-                        Some(Command::Scenario(request, reply)) => {
-                            let result = world.scenario(request).map(|publish| {
-                                if publish {
-                                    publisher.send_replace(Arc::new(world.frame()));
+                        let result = state.instance.login();
+                        if result.is_ok() {
+                            state.publish(&publisher);
+                        }
+                        if let Err(Ok(id)) = sender.send(result) {
+                            state.instance.logout(id);
+                            state.publish(&publisher);
+                        }
+                    }
+                    Some(Request::Logout(id)) => {
+                        state.instance.logout(id);
+                        state.publish(&publisher);
+                    }
+                    Some(Request::Execute(command, controller, sender)) => {
+                        let result = match *command {
+                            Command::Time(args) => {
+                                let was_paused = state.paused;
+                                let result = state.time(args);
+                                if was_paused && !state.paused {
+                                    clock.reset();
                                 }
-                                world.tick()
-                            });
-                            let _ = reply.send(result);
-                        }
-                        None => break,
+                                result.map(|value| (value, true))
+                            }
+                            command => state.instance.execute(command, controller, state.paused),
+                        };
+                        let _ = sender.send(result.map(|(value, changed)| {
+                            if changed {
+                                state.publish(&publisher);
+                            }
+                            value
+                        }));
                     }
                 }
             }
         });
-        Self { commands, frames }
+        Self { tx, frames }
+    }
+    pub async fn execute(&self, command: Command, controller: Controller) -> Result<Value> {
+        let (tx, rx) = oneshot::channel();
+        self.tx
+            .send(Request::Execute(Box::new(command), controller, tx))
+            .await
+            .map_err(|_| "instance closed")?;
+        rx.await.map_err(|_| "instance closed")?
+    }
+    pub async fn login(&self) -> Result<u32> {
+        let (tx, rx) = oneshot::channel();
+        self.tx
+            .send(Request::Login(tx))
+            .await
+            .map_err(|_| "instance closed")?;
+        rx.await.map_err(|_| "instance closed")?
+    }
+    pub async fn logout(&self, id: u32) {
+        let _ = self.tx.send(Request::Logout(id)).await;
     }
 }

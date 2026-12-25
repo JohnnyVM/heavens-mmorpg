@@ -18,13 +18,8 @@ export class CameraManager {
         this.input.reset(0, -0.5);
     }
     startPlayer(): void { this.mode = 'first_person'; this.input.reset(); }
-    toggle(safeZone: boolean): void {
-        if (safeZone && this.mode !== 'free') {
-            this.mode = this.mode === 'first_person' ? 'third_person' : 'first_person';
-        }
-    }
-    enforceZone(safeZone: boolean): void {
-        if (!safeZone && this.mode === 'third_person') this.mode = 'first_person';
+    toggle(): void {
+        this.mode = this.mode === 'first_person' ? 'third_person' : 'first_person';
     }
     update(dt: number, position?: Vector3): void {
         const camera = this.camera;

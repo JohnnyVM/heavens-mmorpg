@@ -1,0 +1,138 @@
+import * as THREE from 'three/webgpu';
+import type { EntityState } from './protocol';
+import { adventurerModel, hands, slimeModel } from './models';
+
+const shadow = new THREE.MeshBasicMaterial({
+    color: 0x1e2b27, transparent: true, opacity: 0.26, depthWrite: false,
+});
+const circle = new THREE.CircleGeometry(1, 32);
+const sides = [-1, 1];
+
+export class Actor {
+    readonly root = new THREE.Group();
+    readonly target: THREE.Vector3;
+    yaw: number;
+    readonly body: THREE.Group;
+    private readonly shade = new THREE.Mesh(circle, shadow);
+    private readonly torso?: THREE.Object3D;
+    private readonly arms: THREE.Object3D[] = [];
+    private readonly elbows: THREE.Object3D[] = [];
+    private readonly knees: THREE.Object3D[] = [];
+    private readonly legs: THREE.Object3D[] = [];
+    private readonly gel?: THREE.Mesh<THREE.BufferGeometry, THREE.MeshPhysicalMaterial>;
+    private readonly core?: THREE.Object3D;
+    private actionTick = -1;
+    private hitTick = -1;
+    private punchTime = 1;
+    private hitTime = 1;
+    private side = -1;
+    private stride = 0;
+    private pace = 0;
+    private elapsed = 0;
+    private chasing = false;
+    private attacking = false;
+
+    constructor(state: EntityState) {
+        this.target = new THREE.Vector3(...state.position);
+        this.root.position.copy(this.target);
+        this.root.rotation.y = this.yaw = state.yaw;
+        this.body = (state.mob ? slimeModel : adventurerModel).clone();
+        this.shade.rotation.x = -Math.PI / 2;
+        this.shade.position.y = 0.023;
+        this.shade.scale.set(state.mob ? 0.35 : 0.41, state.mob ? 0.35 : 0.32, 1);
+        this.root.add(this.shade, this.body);
+        if (state.mob) {
+            this.gel = this.body.getObjectByName('gel') as THREE.Mesh<THREE.BufferGeometry, THREE.MeshPhysicalMaterial>;
+            this.gel.material = this.gel.material.clone();
+            this.core = this.body.getObjectByName('core')!;
+            this.stride = state.id * 2.4;
+        } else {
+            this.torso = this.body.getObjectByName('torso')!;
+            this.arms = sides.map(side => this.torso!.getObjectByName('arm' + side)!);
+            this.legs = sides.map(side => this.body.getObjectByName('leg' + side)!);
+            this.elbows = this.arms.map(arm => arm.getObjectByName('elbow')!);
+            this.knees = this.legs.map(leg => leg.getObjectByName('knee')!);
+        }
+    }
+
+    get isAdventurer() { return !!this.torso; }
+
+    apply(state: EntityState, tick: number) {
+        this.target.set(...state.position);
+        this.yaw = state.yaw;
+        this.root.visible = state.hp > 0;
+        this.chasing = !!state.mob?.target_id;
+        this.attacking = state.mob?.state === 'attack';
+        if (state.last_hit_tick !== null && this.hitTick !== state.last_hit_tick) {
+            this.hitTick = state.last_hit_tick;
+            if (tick - this.hitTick < 3) this.hitTime = 0;
+        }
+        const action = state.adventurer?.last_action;
+        if (action && action.tick !== this.actionTick) {
+            this.actionTick = action.tick;
+            if (action.action === 'melee' && tick - action.tick < 4 &&
+                ['hit', 'miss', 'protected'].includes(action.result)) {
+                this.side *= -1;
+                this.punchTime = 0;
+            }
+        }
+        if (!this.root.visible || (state.last_hit_tick === null && this.root.position.distanceTo(this.target) > 8)) {
+            this.root.position.copy(this.target);
+            this.punchTime = this.hitTime = 1;
+        }
+    }
+
+    animate(dt: number, speed: number, firstPerson: boolean) {
+        this.body.visible = !firstPerson || this.isAdventurer;
+        this.shade.visible = !firstPerson;
+        this.elapsed += dt;
+        this.punchTime += dt;
+        this.hitTime += dt;
+        this.pace += (Math.min(1, speed / 3) - this.pace) * (1 - Math.exp(-dt * 10));
+        this.stride += dt * (5 + this.pace * 6);
+        if (this.gel) {
+            const phase = (this.stride / (2 * Math.PI)) % 1;
+            const lift = 4 * phase * (1 - phase);
+            const hurt = Math.max(0, 1 - this.hitTime / 0.28);
+            const squash = 0.78 + 0.3 * lift - 0.18 * hurt;
+            this.body.scale.set(1 / Math.sqrt(squash), squash, 1 / Math.sqrt(squash));
+            this.body.position.y = lift * (0.08 + 0.22 * this.pace);
+            this.core!.rotation.y = this.elapsed * 1.7;
+            this.core!.position.y = 0.235 - 0.03 * Math.sin(phase * 2 * Math.PI);
+            this.gel.material.emissive.setHex(this.chasing ? 0xff2351 : 0x94104b);
+            this.gel.material.emissiveIntensity = 0.3 + 1.8 * hurt + (this.attacking ? 0.55 : 0);
+            return;
+        }
+
+        const swing = Math.sin(this.stride) * this.pace;
+        const bob = 0.014 * Math.sin(this.elapsed * 3) + 0.04 * Math.abs(swing);
+        const t = this.punchTime;
+        const reach = t < 0.13 ? 1 - (1 - t / 0.13) ** 3 : Math.max(0, 1 - (t - 0.13) / 0.32) ** 2;
+        const twist = this.side * reach;
+        this.torso!.visible = !firstPerson;
+        this.torso!.position.y = 0.92 + bob;
+
+        this.torso!.rotation.y = twist * 0.39;
+        this.torso!.rotation.x = reach * 0.1;
+        for (const [i, side] of sides.entries()) {
+            const punch = side === this.side ? reach : 0;
+            const step = side * swing;
+            this.legs[i].rotation.x = step * 0.45 + (firstPerson ? 0.12 : 0);
+            this.knees[i].rotation.x = -Math.max(0, step) * 0.58 - (firstPerson ? 0.12 : 0);
+            const arm = this.arms[i];
+            arm.rotation.set(0.08 - 0.3 * step + 1.35 * punch, -side * 0.1 * punch, side * 0.06);
+            this.elbows[i].rotation.x = 0.34 * (1 - punch) + 0.1 * Math.abs(step);
+            if (firstPerson) {
+                const hand = hands[i];
+                hand.position.set(side * (0.29 - 0.21 * punch), -0.32 + 0.16 * punch + bob * 0.42,
+                    -0.55 - 0.37 * punch + side * swing * 0.017);
+                hand.rotation.set(0.39 + 0.08 * punch, side * (0.33 + 0.04 * punch), side * (0.34 + 0.47 * punch));
+            }
+        }
+    }
+
+    dispose() {
+        this.gel?.material.dispose();
+        this.root.removeFromParent();
+    }
+}

@@ -1,0 +1,229 @@
+/world {"resource":"test","alias":"test"}
+/instance {"args":"list","world":"test"}
+
+# A healthy guard pursues an equal-level player
+/create {"world":"test","instance":"chase","alias":"hero","item":"adventurer","position":[-20,-1],"level":1}
+/set {"world":"test","instance":"chase","alias":"hero","immobilized":true}
+/create {"world":"test","instance":"chase","alias":"guard","item":"guard","position":[-20,-5],"level":1}
+/time {"world":"test","instance":"chase","args":"advance","ticks":3}
+/verify {"world":"test","instance":"chase","alias":"hero","level":1,"hp":100}
+/verify {"world":"test","instance":"chase","alias":"guard","level":1,"hp":60,"state":"chase","target":"hero","distance_from":"hero","max_distance":3.5}
+
+# A healthy guard flees from a player five levels higher
+/create {"world":"test","instance":"flee","alias":"hero","item":"adventurer","position":[-20,-1],"level":6}
+/set {"world":"test","instance":"flee","alias":"hero","immobilized":true}
+/create {"world":"test","instance":"flee","alias":"guard","item":"guard","position":[-20,-5],"level":1}
+/time {"world":"test","instance":"flee","args":"advance","ticks":3}
+/verify {"world":"test","instance":"flee","alias":"hero","level":6,"hp":100}
+/verify {"world":"test","instance":"flee","alias":"guard","level":1,"hp":60,"state":"flee","target":"hero","distance_from":"hero","min_distance":4.5}
+/set {"world":"test","instance":"flee","alias":"guard","level":2}
+/time {"world":"test","instance":"flee","args":"advance","ticks":1}
+/verify {"world":"test","instance":"flee","alias":"guard","level":2,"state":"chase","target":"hero"}
+
+# A wounded guard retreats from an immobilized player
+/create {"world":"test","instance":"wounded","alias":"hero","item":"adventurer","position":[-20,-1]}
+/set {"world":"test","instance":"wounded","alias":"hero","immobilized":true}
+/create {"world":"test","instance":"wounded","alias":"guard","item":"guard","position":[-20,-5]}
+/set {"world":"test","instance":"wounded","alias":"guard","hp":15}
+/move {"world":"test","instance":"wounded","alias":"hero","forward":1,"strafe":0}
+/time {"world":"test","instance":"wounded","args":"advance","ticks":3}
+/verify {"world":"test","instance":"wounded","alias":"hero","position":[-20,-1],"hp":100}
+/verify {"world":"test","instance":"wounded","alias":"guard","hp":15,"state":"flee","target":"hero","distance_from":"hero","min_distance":4.5}
+/set {"world":"test","instance":"wounded","alias":"hero","immobilized":false}
+/time {"world":"test","instance":"wounded","args":"advance","ticks":1}
+/verify {"world":"test","instance":"wounded","alias":"hero","position":[-20,-1]}
+/move {"world":"test","instance":"wounded","alias":"hero","forward":1,"strafe":0}
+/time {"world":"test","instance":"wounded","args":"advance","ticks":1}
+/verify {"world":"test","instance":"wounded","alias":"hero","position":[-20,-1.45]}
+
+# A guard strikes once during its cooldown
+/create {"world":"test","instance":"cooldown","alias":"hero","item":"adventurer","position":[-21.5,-5]}
+/set {"world":"test","instance":"cooldown","alias":"hero","immobilized":true}
+/create {"world":"test","instance":"cooldown","alias":"guard","item":"guard","position":[-20,-5]}
+/time {"world":"test","instance":"cooldown","args":"advance","ticks":1}
+/verify {"world":"test","instance":"cooldown","alias":"guard","state":"attack","target":"hero"}
+/verify {"world":"test","instance":"cooldown","alias":"hero","hp":91}
+/time {"world":"test","instance":"cooldown","args":"advance","ticks":11}
+/verify {"world":"test","instance":"cooldown","alias":"hero","hp":91}
+/time {"world":"test","instance":"cooldown","args":"advance","ticks":1}
+/verify {"world":"test","instance":"cooldown","alias":"hero","hp":82}
+
+# A ranged hit and a gesture defeat the guard
+/create {"world":"test","instance":"combat","alias":"hero","item":"adventurer","position":[-20,5]}
+/set {"world":"test","instance":"combat","alias":"hero","immobilized":true}
+/create {"world":"test","instance":"combat","alias":"witness","item":"adventurer","position":[-20,16]}
+/create {"world":"test","instance":"combat","alias":"guard","item":"guard","position":[-20,-5],"level":3}
+/set {"world":"test","instance":"combat","alias":"guard","hp":45}
+/attack {"world":"test","instance":"combat","alias":"hero","kind":"ranged"}
+/time {"world":"test","instance":"combat","args":"advance","ticks":1}
+/verify {"world":"test","instance":"combat","alias":"guard","hp":30,"state":"chase","target":"hero"}
+/verify {"world":"test","instance":"combat","alias":"hero","stamina":82}
+/time {"world":"test","instance":"combat","args":"advance","ticks":5}
+/gesture_start {"world":"test","instance":"combat","alias":"hero"}
+/gesture_finish {"world":"test","instance":"combat","alias":"hero","points":[[0,0],[0,-0.5]]}
+/time {"world":"test","instance":"combat","args":"advance","ticks":1}
+/verify {"world":"test","instance":"combat","alias":"hero","mana":75}
+/verify {"world":"test","instance":"combat","alias":"guard","hp":0,"state":"defeated","respawn_ticks":99}
+/time {"world":"test","instance":"combat","args":"advance","ticks":99}
+/verify {"world":"test","instance":"combat","alias":"guard","hp":60,"level":3,"state":"guard"}
+
+# Independent clocks and equivalent placement from commands
+/create {"world":"test","instance":"arena","item":"patrol","alias":"patrol","position":[8,-15],"route":[[8,-15],[18,-15],[18,5],[8,5]]}
+/verify {"world":"test","instance":"arena","alias":"patrol","position":[8,-15],"state":"patrol","tick":0,"paused":true}
+/verify {"world":"test","instance":"village","alias":"patrol","position":[8,-15],"state":"patrol","tick":0,"paused":true}
+/create {"world":"test","instance":"arena","item":"guard","alias":"west","position":[-20,-5]}
+/verify {"world":"test","instance":"arena","alias":"west","position":[-20,-5],"state":"guard","tick":0,"paused":true}
+/verify {"world":"test","instance":"village","alias":"west","position":[-20,-5],"state":"guard","tick":0,"paused":true}
+/create {"world":"test","instance":"arena","item":"guard","alias":"east","position":[-16,-5]}
+/verify {"world":"test","instance":"arena","alias":"east","position":[-16,-5],"state":"guard","tick":0,"paused":true}
+/verify {"world":"test","instance":"village","alias":"east","position":[-16,-5],"state":"guard","tick":0,"paused":true}
+/time {"world":"test","instance":"arena","args":"advance","ticks":5}
+/verify {"world":"test","instance":"village","tick":0,"paused":true}
+/verify {"world":"test","instance":"arena","tick":5}
+/remove {"world":"test","instance":"arena","alias":"west"}
+/verify {"world":"test","instance":"arena","alias":"west","exists":false}
+/verify {"world":"test","instance":"village","alias":"west","exists":true}
+
+# Shared NPC commands and exclusive control
+/create {"world":"test","instance":"arena","alias":"hero","item":"adventurer","position":[-16,-4]}
+/control {"world":"test","instance":"arena","alias":"east","args":"take"}
+/aim {"world":"test","instance":"arena","alias":"east","angle":3.14159265}
+/attack {"world":"test","instance":"arena","alias":"east","kind":"melee"}
+/time {"world":"test","instance":"arena","args":"advance","ticks":1}
+/verify {"world":"test","instance":"arena","alias":"hero","hp":91}
+/verify {"world":"test","instance":"arena","alias":"east","state":"controlled"}
+/control {"world":"test","instance":"arena","alias":"east","args":"release"}
+/time {"world":"test","instance":"arena","args":"advance","ticks":1}
+/verify {"world":"test","instance":"arena","alias":"hero","hp":91}
+/verify {"world":"test","instance":"arena","alias":"east","state":"attack","target":"hero"}
+
+# Facing another NPC from beyond conversation range
+/create {"world":"test","instance":"distant","item":"adventurer","alias":"visitor","position":[-20,16]}
+/create {"world":"test","instance":"distant","item":"adventurer","alias":"host","position":[-20,10]}
+/talk {"world":"test","instance":"distant","alias":"visitor"}
+/time {"world":"test","instance":"distant","args":"advance","ticks":1}
+/verify {"world":"test","instance":"distant","alias":"visitor","action":"talk","result":"out_of_reach","options":[]}
+
+# A single conversation reserves both participants, even while idle
+/create {"world":"test","instance":"near","item":"adventurer","alias":"visitor","position":[-20,16]}
+/create {"world":"test","instance":"near","item":"adventurer","alias":"host","position":[-20,14.5]}
+/create {"world":"test","instance":"near","item":"adventurer","alias":"waiting","position":[-21.2,15.5],"angle":-0.88}
+/talk {"world":"test","instance":"near","alias":"visitor"}
+/talk {"world":"test","instance":"near","alias":"waiting"}
+/move {"world":"test","instance":"near","alias":"visitor","forward":1,"strafe":0}
+/time {"world":"test","instance":"near","args":"advance","ticks":301}
+/verify {"world":"test","instance":"near","alias":"visitor","position":[-20,16],"talking_to":"host","options":["information","exit"]}
+/verify {"world":"test","instance":"near","alias":"waiting","result":"busy","options":[]}
+/choose {"world":"test","instance":"near","alias":"visitor","choice":"information"}
+/time {"world":"test","instance":"near","args":"advance","ticks":1}
+/verify {"world":"test","instance":"near","alias":"visitor","result":"information","reply":"The blue plaza is safe. Beyond it, keep an eye out for monsters.","options":["again","exit"]}
+/choose {"world":"test","instance":"near","alias":"visitor","choice":"exit"}
+/talk {"world":"test","instance":"near","alias":"waiting"}
+/time {"world":"test","instance":"near","args":"advance","ticks":1}
+/verify {"world":"test","instance":"near","alias":"visitor","result":"exited","options":[]}
+/verify {"world":"test","instance":"near","alias":"waiting","talking_to":"host","options":["information","exit"]}
+/remove {"world":"test","instance":"near","alias":"host"}
+/verify {"world":"test","instance":"near","alias":"waiting","options":[]}
+
+# A second monster must use a free position in the small spawn zone
+/spawn {"world":"test","instance":"spawn","item":"guard","alias":"first","position":[-20,-1]}
+/spawn {"world":"test","instance":"spawn","item":"guard","alias":"second","position":[-20,-1]}
+/verify {"world":"test","instance":"spawn","alias":"first","position":[-20,-1]}
+/verify {"world":"test","instance":"spawn","alias":"second","distance_from":"first","min_distance":0.7,"max_distance":0.8}
+
+# Fill the zone, then allow an overlapping arrival to move apart.
+/remove {"world":"test","instance":"spawn","alias":"second"}
+/create {"world":"test","instance":"spawn","item":"guard","alias":"north","position":[-20,-1.8]}
+/create {"world":"test","instance":"spawn","item":"guard","alias":"south","position":[-20,-0.2]}
+/create {"world":"test","instance":"spawn","item":"guard","alias":"west","position":[-20.8,-1]}
+/create {"world":"test","instance":"spawn","item":"guard","alias":"east","position":[-19.2,-1]}
+/create {"world":"test","instance":"spawn","item":"guard","alias":"nw","position":[-20.8,-1.8]}
+/create {"world":"test","instance":"spawn","item":"guard","alias":"ne","position":[-19.2,-1.8]}
+/create {"world":"test","instance":"spawn","item":"guard","alias":"sw","position":[-20.8,-0.2]}
+/create {"world":"test","instance":"spawn","item":"guard","alias":"se","position":[-19.2,-0.2]}
+/spawn {"world":"test","instance":"spawn","item":"guard","alias":"overflow","position":[-20,-1]}
+/verify {"world":"test","instance":"spawn","alias":"overflow","position":[-20,-1]}
+/remove {"world":"test","instance":"spawn","alias":"north"}
+/control {"world":"test","instance":"spawn","alias":"overflow","args":"take"}
+/move {"world":"test","instance":"spawn","alias":"overflow","forward":1,"strafe":0}
+/time {"world":"test","instance":"spawn","args":"advance","ticks":4}
+/move {"world":"test","instance":"spawn","alias":"overflow","forward":-1,"strafe":0}
+/time {"world":"test","instance":"spawn","args":"advance","ticks":2}
+/verify {"world":"test","instance":"spawn","alias":"overflow","distance_from":"first","min_distance":0.7,"max_distance":0.81}
+
+# A solid actor stops forward movement and permits sliding sideways
+/create {"world":"test","instance":"near","item":"adventurer","alias":"blocker","position":[-20,14.5]}
+/move {"world":"test","instance":"near","alias":"visitor","forward":1,"strafe":0}
+/time {"world":"test","instance":"near","args":"advance","ticks":4}
+/verify {"world":"test","instance":"near","alias":"visitor","position":[-20,15.55],"distance_from":"blocker","min_distance":0.7}
+/move {"world":"test","instance":"near","alias":"visitor","forward":1,"strafe":1}
+/time {"world":"test","instance":"near","args":"advance","ticks":1}
+/verify {"world":"test","instance":"near","alias":"visitor","position":[-19.682,15.232]}
+
+# The pen blocks movement and ranged attacks. Its opening permits entry.
+/create {"world":"test","instance":"farm","item":"adventurer","alias":"farmer","position":[-18,1],"angle":-1.5707963}
+/attack {"world":"test","instance":"farm","alias":"farmer","kind":"ranged"}
+/move {"world":"test","instance":"farm","alias":"farmer","forward":1,"strafe":0}
+/time {"world":"test","instance":"farm","args":"advance","ticks":4}
+/verify {"world":"test","instance":"farm","alias":"farmer","position":[-17.55,1],"result":"miss"}
+/verify {"world":"test","instance":"farm","alias":"east","hp":60,"state":"guard"}
+/set {"world":"test","instance":"farm","alias":"farmer","position":[-18,4]}
+/move {"world":"test","instance":"farm","alias":"farmer","forward":1,"strafe":0}
+/time {"world":"test","instance":"farm","args":"advance","ticks":3}
+/verify {"world":"test","instance":"farm","alias":"farmer","position":[-16.65,4]}
+/verify {"world":"test","instance":"farm","alias":"west","target":"farmer","state":"chase"}
+/set {"world":"test","instance":"farm","alias":"farmer","position":[-18,4]}
+/time {"world":"test","instance":"farm","args":"advance","ticks":3}
+/verify {"world":"test","instance":"farm","alias":"west","position":[-15,4],"state":"guard"}
+
+# Cross the Meadow room through four peaceful Porings.
+/create {"world":"test","instance":"crossing","item":"adventurer","alias":"runner","position":[-20,6]}
+/create {"world":"test","instance":"crossing","item":"guard","alias":"poring1","position":[-20,4],"peaceful":true}
+/create {"world":"test","instance":"crossing","item":"guard","alias":"poring2","position":[-20,2],"peaceful":true}
+/create {"world":"test","instance":"crossing","item":"guard","alias":"poring3","position":[-20,0],"peaceful":true}
+/create {"world":"test","instance":"crossing","item":"guard","alias":"poring4","position":[-20,-2],"peaceful":true}
+/verify {"world":"test","instance":"crossing","alias":"runner","stats":{"strength":1,"agility":1,"intelligence":1,"luck":1,"resistance":1}}
+# Equal strength and zero strength both leave the first Poring in place.
+/move {"world":"test","instance":"crossing","alias":"runner","forward":1,"strafe":0}
+/time {"world":"test","instance":"crossing","args":"advance","ticks":5}
+/verify {"world":"test","instance":"crossing","alias":"runner","position":[-20,5.1],"hp":100}
+/verify {"world":"test","instance":"crossing","alias":"poring1","position":[-20,4],"state":"guard"}
+/set {"world":"test","instance":"crossing","alias":"runner","stats":{"strength":0}}
+/move {"world":"test","instance":"crossing","alias":"runner","forward":1,"strafe":0}
+/time {"world":"test","instance":"crossing","args":"advance","ticks":2}
+/verify {"world":"test","instance":"crossing","alias":"poring1","position":[-20,4]}
+/verify {"world":"test","instance":"crossing","alias":"runner","position":[-20,5.1],"hp":100}
+# Compare the displacement from one tick of contact at two strengths.
+/set {"world":"test","instance":"crossing","alias":"runner","stats":{"strength":2},"position":[-20,4.9]}
+/set {"world":"test","instance":"crossing","alias":"poring1","position":[-20,4]}
+/move {"world":"test","instance":"crossing","alias":"runner","forward":1,"strafe":0}
+/time {"world":"test","instance":"crossing","args":"advance","ticks":1}
+/verify {"world":"test","instance":"crossing","alias":"poring1","position":[-20,3.775]}
+/set {"world":"test","instance":"crossing","alias":"runner","stats":{"strength":4},"position":[-20,4.9]}
+/set {"world":"test","instance":"crossing","alias":"poring1","position":[-20,4]}
+/move {"world":"test","instance":"crossing","alias":"runner","forward":1,"strafe":0}
+/time {"world":"test","instance":"crossing","args":"advance","ticks":1}
+/verify {"world":"test","instance":"crossing","alias":"poring1","position":[-20,3.6625]}
+# From the starting line, reach the opposite side in 3.5 seconds.
+/set {"world":"test","instance":"crossing","alias":"runner","position":[-20,6]}
+/set {"world":"test","instance":"crossing","alias":"poring1","position":[-20,4]}
+/move {"world":"test","instance":"crossing","alias":"runner","forward":1,"strafe":0}
+/time {"world":"test","instance":"crossing","args":"advance","ticks":5}
+/move {"world":"test","instance":"crossing","alias":"runner","forward":1,"strafe":0}
+/time {"world":"test","instance":"crossing","args":"advance","ticks":5}
+/move {"world":"test","instance":"crossing","alias":"runner","forward":1,"strafe":0}
+/time {"world":"test","instance":"crossing","args":"advance","ticks":5}
+/move {"world":"test","instance":"crossing","alias":"runner","forward":1,"strafe":0}
+/time {"world":"test","instance":"crossing","args":"advance","ticks":5}
+/move {"world":"test","instance":"crossing","alias":"runner","forward":1,"strafe":0}
+/time {"world":"test","instance":"crossing","args":"advance","ticks":5}
+/move {"world":"test","instance":"crossing","alias":"runner","forward":1,"strafe":0}
+/time {"world":"test","instance":"crossing","args":"advance","ticks":5}
+/move {"world":"test","instance":"crossing","alias":"runner","forward":1,"strafe":0}
+/time {"world":"test","instance":"crossing","args":"advance","ticks":5}
+/verify {"world":"test","instance":"crossing","alias":"runner","hp":100,"position":[-20,-6.0375]}
+/verify {"world":"test","instance":"crossing","alias":"poring1","state":"guard","hp":60,"distance_from":"runner","min_distance":0.7}
+/verify {"world":"test","instance":"crossing","alias":"poring2","state":"guard","hp":60,"distance_from":"poring1","min_distance":0.7}
+/verify {"world":"test","instance":"crossing","alias":"poring3","state":"guard","hp":60,"distance_from":"poring2","min_distance":0.7}
+/verify {"world":"test","instance":"crossing","alias":"poring4","state":"guard","hp":60,"distance_from":"poring3","min_distance":0.7}
+/verify {"world":"test","instance":"crossing","alias":"poring4","position":[-20,-10.1]}

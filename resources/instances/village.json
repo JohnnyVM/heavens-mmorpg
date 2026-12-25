@@ -1,0 +1,74 @@
+{
+  "map": "village",
+  "spawn": [
+    -20,
+    16
+  ],
+  "elements": [
+    {
+      "item": "patrol",
+      "alias": "patrol",
+      "position": [
+        -11,
+        1
+      ],
+      "route": [
+        [
+          -11,
+          1
+        ],
+        [
+          -11,
+          5
+        ],
+        [
+          -13,
+          5
+        ],
+        [
+          -13,
+          1
+        ]
+      ]
+    },
+    {
+      "item": "guard",
+      "alias": "west",
+      "position": [
+        -15,
+        4
+      ]
+    },
+    {
+      "item": "guard",
+      "alias": "east",
+      "position": [
+        -14,
+        1
+      ]
+    },
+    {
+      "item": "adventurer",
+      "alias": "guide",
+      "position": [
+        -19,
+        14.5
+      ],
+      "dialogue": "guide",
+      "route": [
+        [
+          -19,
+          14.5
+        ],
+        [
+          -19.05,
+          13.85
+        ],
+        [
+          -19.05,
+          15.2
+        ]
+      ]
+    }
+  ]
+}

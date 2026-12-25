@@ -1,11 +1,11 @@
-"""Validate the built-in GLB container, geometry, and matching map revision."""
+"""Validate the map GLB container, geometry, and matching map revision."""
 import json
 import struct
 import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-MAP = ROOT / "maps" / "test_world"
+MAP = ROOT / "resources" / "maps" / "test_world"
 
 
 class MapTest(unittest.TestCase):
@@ -34,7 +34,7 @@ class MapTest(unittest.TestCase):
 
         for i, rect in enumerate(metadata["obstacles"]):
             check_rect(f"Obstacle {i+1}", rect)
-        check_rect("Safe zone", metadata["safe_zone"])
+        check_rect("Safe zone", next(a for a in metadata["areas"] if a["kind"] == "safe"))
         for zone in metadata["zones"]:
             material = gltf["materials"][check_rect(zone["name"], zone)]
             self.assertEqual(material["pbrMetallicRoughness"]["baseColorFactor"], [*zone["color"], 1])
@@ -46,12 +46,17 @@ class MapTest(unittest.TestCase):
             return all(rect["min"][i]+margin <= p[i] <= rect["max"][i]-margin for i in range(2))
         def walkable(p):
             return contains(metadata["bounds"], p, 0.35) and not any(contains(r, p, -0.35) for r in metadata["obstacles"])
-        self.assertTrue(walkable(metadata["spawn"]))
-        self.assertTrue(contains(metadata["safe_zone"], metadata["spawn"]))
-        for guard in metadata["guards"]:
+        instance = json.loads((ROOT / "resources/instances/encounter.json").read_text())
+        self.assertEqual(instance["map"], metadata["id"])
+        self.assertFalse({"spawn", "guards", "patrol"} & metadata.keys())
+        self.assertTrue(walkable(instance["spawn"]))
+        safe = next(a for a in metadata["areas"] if a["kind"] == "safe")
+        self.assertTrue(contains(safe, instance["spawn"]))
+        for element in instance["elements"]:
+            guard = element["position"]
             self.assertTrue(walkable(guard))
-            self.assertFalse(contains(metadata["safe_zone"], guard))
-        patrol = metadata["patrol"]
+            self.assertFalse(contains(safe, guard))
+        patrol = next(e["route"] for e in instance["elements"] if e["item"] == "patrol")
         for i, start in enumerate(patrol):
             end = patrol[(i+1) % len(patrol)]
             for n in range(201):

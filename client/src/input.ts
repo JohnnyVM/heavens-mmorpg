@@ -32,6 +32,7 @@ export class Input {
             if (this.forward || this.strafe) this.clearDrawing();
             if (event.code === 'KeyC') onCameraToggle();
             if (!this.combatEnabled || this.drawing) return;
+            if (event.code === 'KeyE') this.act({ type: 'talk', yaw: this.yaw });
             if (event.code === 'KeyF' || event.code === 'KeyR') {
                 this.act({ type: 'attack', kind: event.code === 'KeyF' ? 'melee' : 'ranged', yaw: this.yaw });
             }

@@ -1,9 +1,9 @@
-import { INSTANCE_ID, VERSION, type ClientMessage, type CombatInput, type Role, type ServerMessage } from './protocol';
+import { VERSION, type ClientMessage, type CombatInput, type Role, type ServerMessage } from './protocol';
 
 export class Connection {
     private readonly socket: WebSocket;
-    private sequence = 0;
-    private actionSequence = 0;
+    private moving = false;
+    private angle = 0;
     private joined = false;
 
     constructor(role: Role, token: string, onMessage: (message: ServerMessage) => void, onClose: () => void, onError: (message: string) => void) {
@@ -22,7 +22,7 @@ export class Connection {
             }
         }, 12000);
         this.socket.addEventListener('open', () => {
-            this.send({ type: 'hello', version: VERSION, role, ...(role === 'observer' ? { token } : {}) });
+            this.send({ type: 'hello', version: VERSION, role, ...(role !== 'player' ? { token } : {}) });
         });
         this.socket.addEventListener('message', event => {
             try {
@@ -30,11 +30,11 @@ export class Connection {
                 const message = JSON.parse(event.data) as ServerMessage;
                 if (message.type === 'welcome') {
                     if (message.version !== VERSION || message.role !== role) {
-                        reportError('Server protocol version or session role does not match the client. Rebuild both containers.');
+                        reportError('Server protocol version or session role does not match the client. Rebuild the client and server.');
                         this.close();
                         return;
                     }
-                    this.send({ type: 'join_instance', instance_id: INSTANCE_ID });
+                    this.send({ type: 'join_instance' });
                 }
                 if (message.type === 'joined') {
                     this.joined = true;
@@ -62,14 +62,43 @@ export class Connection {
         if (this.socket.readyState === WebSocket.OPEN) this.socket.send(JSON.stringify(message));
     }
 
+    resetInput(angle: number): void {
+        this.angle = angle;
+        this.moving = false;
+    }
+
+    command(line: string): void {
+        if (this.joined) this.send({ type: 'command', line });
+    }
+
+    private aim(angle: number): void {
+        if (angle !== this.angle) {
+            this.command('/aim ' + JSON.stringify({ angle }));
+            this.angle = angle;
+        }
+    }
+
     move(forward: number, strafe: number, yaw: number): void {
         if (!this.joined || this.socket.bufferedAmount > 8192) return;
-        this.send({ type: 'move_input', sequence: ++this.sequence, forward, strafe, yaw });
+        this.aim(yaw);
+        const moving = !!(forward || strafe);
+        if (moving || this.moving) this.command('/move ' + JSON.stringify({ forward, strafe }));
+        this.moving = moving;
     }
 
     act(input: CombatInput): void {
         if (!this.joined || this.socket.bufferedAmount > 8192) return;
-        this.send({ ...input, sequence: ++this.actionSequence });
+        if (input.type === 'gesture_start') {
+            this.command('/gesture_start');
+        } else {
+            this.aim(input.yaw);
+            if (input.type === 'talk') {
+                this.command('/talk');
+                return;
+            }
+            const args = input.type === 'attack' ? { kind: input.kind } : { points: input.points };
+            this.command('/' + input.type + ' ' + JSON.stringify(args));
+        }
     }
 
     close(): void { this.socket.close(); }

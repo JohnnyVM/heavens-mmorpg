@@ -1,0 +1,42 @@
+# Heavens Protocol v4
+
+[Architecture](architecture.md) · [Server](server.md) · [Client](client.md)
+
+Each portal serves a single world. `GET /portal` returns the world alias, entry instance and map ID. The browser loads the map JSON and GLB under `/maps/{map}/` and connects to `/ws` on the same origin. The [Rust](server/src/protocol.rs) and [TypeScript](client/src/protocol.ts) types define the wire messages.
+
+## Handshake
+
+Send one JSON object per WebSocket text message. The server limits messages to 4096 bytes and allows 10 seconds for each handshake step.
+
+1. Send `{"type":"hello","version":4,"role":"player"}`. The roles `observer` and `superuser` require a matching `token` configured on the server.
+2. Receive `{"type":"welcome","version":4,"role":"player","tick_hz":10}`.
+3. Send `{"type":"join_instance"}` to enter the default instance. Superusers and observers may specify `instance_id` within this world.
+4. Receive `{"type":"joined","instance_id":"village","npc_id":5}`. Observers receive a null ID and have read-only access.
+5. The server sends the latest snapshot and streams updates from the selected instance.
+
+## Commands
+
+Each command uses the [same syntax as the terminal](server.md#commands-and-startup). The session supplies the world, instance and controlled NPC. The server rejects unauthorized targets. Examples of browser input follow.
+
+```json
+{"type":"command","line":"/aim {\"angle\":0.5}"}
+{"type":"command","line":"/move {\"forward\":1,\"strafe\":0}"}
+{"type":"command","line":"/attack {\"kind\":\"ranged\"}"}
+{"type":"command","line":"/talk"}
+{"type":"command","line":"/stats {\"strength\":4}"}
+{"type":"command","line":"/choose {\"choice\":\"information\"}"}
+{"type":"command","line":"/gesture_start"}
+{"type":"command","line":"/gesture_finish {\"points\":[[0,0],[0,-0.5]]}"}
+```
+
+A successful command returns `{"type":"command_result","result":{"queued":4}}` for gameplay input or a result specific to the command. Queued input executes on the next tick. An invalid command returns an `error` with a code and message. A failed handshake closes the connection.
+
+Forward and strafe accept values from −1 to 1. Angles are radians around Y in [−2π, 2π]. At yaw zero, forward means −Z and right means +X. Gesture points are 2–64 XY pairs in [−1, 1] with positive Y down. The server resolves [movement and combat](server.md#combat-and-gestures).
+
+## Snapshots
+
+Each snapshot replaces the instance's entity list. Match by ID and remove absent entities. `revision` increases on every published change, including joins, placements and control transfers while `tick` is paused. Slow clients can skip intermediate revisions. The `controlled_id` field identifies the NPC this session can command, or null during a takeover or observation.
+
+Coordinates are metres with Y up. `map_id` and `map_revision` must match the loaded assets. `safe_zone` indicates combat protection. Each entity has a `stats` object with unsigned `strength`, `agility`, `intelligence`, `luck` and `resistance` values. Each defaults to 1. Every entity has an alias, a type (`adventurer`, `guard` or `patrol`), level, position, yaw, zone, HP and respawn timing. A defeated NPC remains in the list with zero HP.
+
+Adventurers carry an `adventurer` block with stamina, mana, cooldown, drawing status and the latest action result. `can_talk` tells the client when E can start a conversation with the selected NPC. The initiator's `dialogue` is null outside a conversation. During a conversation it contains `partner_id`, nullable `question` and `reply` strings, and two `options`. The client sends the selected option via `/choose`. The first option is `information`, `another` or `again`. The second is always `exit`. A failed `/talk` reports `out_of_reach` or `busy` in `last_action`. Guards and patrols carry a `mob` block with behavior and current target ID. Observers additionally receive `debug` with patrol routes and simulation step duration.

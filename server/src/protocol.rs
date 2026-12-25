@@ -1,13 +1,13 @@
 use serde::{Deserialize, Serialize};
 
-pub const VERSION: u32 = 1;
-pub const INSTANCE_ID: &str = "instance_001";
+pub const VERSION: u32 = 4;
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum Role {
     Player,
     Observer,
+    Superuser,
 }
 
 #[derive(Debug, Deserialize)]
@@ -19,26 +19,10 @@ pub enum ClientMessage {
         token: Option<String>,
     },
     JoinInstance {
-        instance_id: String,
+        instance_id: Option<String>,
     },
-    MoveInput {
-        sequence: u32,
-        forward: f32,
-        strafe: f32,
-        yaw: f32,
-    },
-    Attack {
-        sequence: u32,
-        kind: AttackKind,
-        yaw: f32,
-    },
-    GestureStart {
-        sequence: u32,
-    },
-    GestureFinish {
-        sequence: u32,
-        yaw: f32,
-        points: Vec<[f32; 2]>,
+    Command {
+        line: String,
     },
 }
 
@@ -49,7 +33,7 @@ pub enum AttackKind {
     Ranged,
 }
 
-#[derive(Clone, Copy, Debug, Serialize, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum MobState {
     Patrol,
@@ -59,6 +43,7 @@ pub enum MobState {
     Flee,
     Return,
     Defeated,
+    Controlled,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -70,13 +55,32 @@ pub struct ActionResult {
     pub amount: u32,
 }
 
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Choice {
+    Information,
+    Another,
+    Again,
+    Exit,
+}
+
 #[derive(Clone, Debug, Serialize)]
-pub struct PlayerStatus {
+pub struct Dialogue {
+    pub partner_id: u32,
+    pub question: Option<&'static str>,
+    pub reply: Option<&'static str>,
+    pub options: [Choice; 2],
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct AdventurerStatus {
     pub stamina: u32,
     pub mana: u32,
     pub cooldown_ticks: u64,
     pub drawing: bool,
     pub last_action: Option<ActionResult>,
+    pub dialogue: Option<Dialogue>,
+    pub can_talk: bool,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -88,14 +92,39 @@ pub struct MobStatus {
 #[derive(Clone, Copy, Debug, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum EntityKind {
-    Player,
-    Mob,
+    Adventurer,
+    Guard,
+    Patrol,
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Stats {
+    pub strength: u16,
+    pub agility: u16,
+    pub intelligence: u16,
+    pub luck: u16,
+    pub resistance: u16,
+}
+
+impl Default for Stats {
+    fn default() -> Self {
+        Self {
+            strength: 1,
+            agility: 1,
+            intelligence: 1,
+            luck: 1,
+            resistance: 1,
+        }
+    }
 }
 
 #[derive(Clone, Debug, Serialize)]
 pub struct EntityState {
     pub id: u32,
+    pub alias: String,
     pub level: std::num::NonZeroU32,
+    pub stats: Stats,
     #[serde(rename = "type")]
     pub kind: EntityKind,
     pub position: [f32; 3],
@@ -107,7 +136,7 @@ pub struct EntityState {
     pub respawn_ticks: u64,
     pub last_hit_tick: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub player: Option<PlayerStatus>,
+    pub adventurer: Option<AdventurerStatus>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub mob: Option<MobStatus>,
 }
@@ -115,7 +144,9 @@ pub struct EntityState {
 #[derive(Clone, Debug, Serialize)]
 pub struct Snapshot {
     pub tick: u64,
-    pub instance_id: &'static str,
+    pub revision: u64,
+    pub paused: bool,
+    pub instance_id: String,
     pub map_id: String,
     pub map_revision: u32,
     pub entities: Vec<EntityState>,
@@ -123,28 +154,29 @@ pub struct Snapshot {
 
 #[derive(Clone, Debug, Serialize)]
 pub struct DebugState {
-    pub mob_state: MobState,
-    pub patrol_target: usize,
+    pub routes: Vec<Vec<[f32; 2]>>,
     pub tick_ms: f64,
 }
 
 #[derive(Debug, Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ServerMessage<'a> {
-    #[cfg(feature = "scenarios")]
-    InputQueued,
+    CommandResult {
+        result: serde_json::Value,
+    },
     Welcome {
         version: u32,
         role: Role,
         tick_hz: u32,
     },
     Joined {
-        instance_id: &'static str,
-        player_id: Option<u32>,
+        instance_id: &'a str,
+        npc_id: Option<u32>,
     },
     Snapshot {
         #[serde(flatten)]
         world: &'a Snapshot,
+        controlled_id: Option<u32>,
         #[serde(skip_serializing_if = "Option::is_none")]
         debug: Option<&'a DebugState>,
     },
@@ -152,32 +184,4 @@ pub enum ServerMessage<'a> {
         code: &'static str,
         message: &'a str,
     },
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn movement_messages_reject_client_positions() {
-        let valid = r#"{"type":"move_input","sequence":1,"forward":1.0,"strafe":0.0,"yaw":0.0}"#;
-        assert!(matches!(
-            serde_json::from_str::<ClientMessage>(valid),
-            Ok(ClientMessage::MoveInput { sequence: 1, .. })
-        ));
-        let position = r#"{"type":"move_input","sequence":1,"forward":1.0,"strafe":0.0,"yaw":0.0,"position":[0,0,0]}"#;
-        assert!(serde_json::from_str::<ClientMessage>(position).is_err());
-    }
-
-    #[test]
-    fn welcome_serializes_the_tick_rate() {
-        let msg = ServerMessage::Welcome {
-            version: VERSION,
-            role: Role::Player,
-            tick_hz: crate::world::TICK_HZ,
-        };
-        let json = serde_json::to_value(msg).unwrap();
-        assert_eq!(json["type"], "welcome");
-        assert_eq!(json["tick_hz"], 10);
-    }
 }

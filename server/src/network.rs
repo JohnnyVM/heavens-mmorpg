@@ -1,37 +1,170 @@
 use crate::{
-    protocol::{ClientMessage, Role, ServerMessage, INSTANCE_ID, VERSION},
-    runtime::{Command, Runtime},
-    world::{Action, MoveInput, TICK_HZ},
+    command::{Command, Privilege, Result},
+    protocol::{ClientMessage, Role, ServerMessage, VERSION},
+    runtime::Runtime,
+    server::World,
+    world::{Controller, TICK_HZ},
 };
 use axum::{
     extract::{
         ws::{Message, WebSocket, WebSocketUpgrade},
-        State,
+        Path, State,
     },
-    http::{HeaderMap, StatusCode},
+    http::{header, HeaderMap, StatusCode},
     response::{IntoResponse, Response},
+    routing::get,
+    Router,
 };
-use std::{sync::Arc, time::Duration};
-use tokio::{sync::oneshot, time::timeout};
+use serde_json::json;
+use std::{
+    net::SocketAddr,
+    path::PathBuf,
+    sync::{Arc, RwLock},
+    time::Duration,
+};
+use tokio::time::timeout;
 
 #[derive(Clone)]
-pub struct AppState {
-    pub runtime: Runtime,
-    pub observer_token: Option<Arc<str>>,
-    pub browser_port: u16,
+struct AppState {
+    alias: Arc<str>,
+    world: Arc<RwLock<World>>,
+    observer_token: Option<Arc<str>>,
+    superuser_token: Option<Arc<str>>,
+    browser_port: u16,
+    port: u16,
+    client: PathBuf,
 }
 
-pub async fn upgrade(
+fn token(key: &str) -> Option<Arc<str>> {
+    std::env::var(key)
+        .ok()
+        .filter(|s| !s.trim().is_empty())
+        .map(Arc::from)
+}
+
+pub async fn portal(
+    alias: String,
+    world: Arc<RwLock<World>>,
+    port: Option<u16>,
+) -> Result<SocketAddr> {
+    let bind = std::env::var("HEAVENS_BIND_ADDR").unwrap_or_else(|_| "127.0.0.1:3000".into());
+    let mut address = bind.parse::<SocketAddr>().map_err(|e| e.to_string())?;
+    if let Some(port) = port {
+        address.set_port(port);
+    }
+    let client =
+        PathBuf::from(std::env::var("HEAVENS_CLIENT_DIR").unwrap_or_else(|_| "client/dist".into()));
+    if !client.join("index.html").is_file() {
+        return Err(
+            "build the client with npm run build in client/ before opening a portal".into(),
+        );
+    }
+    let listener = tokio::net::TcpListener::bind(address)
+        .await
+        .map_err(|e| e.to_string())?;
+    let address = listener.local_addr().map_err(|e| e.to_string())?;
+    let state = AppState {
+        alias: alias.into(),
+        world,
+        observer_token: token("HEAVENS_OBSERVER_TOKEN"),
+        superuser_token: token("HEAVENS_SUPERUSER_TOKEN"),
+        browser_port: std::env::var("HEAVENS_BROWSER_PORT")
+            .ok()
+            .and_then(|s| s.parse().ok())
+            .unwrap_or(address.port()),
+        client,
+        port: address.port(),
+    };
+    let app = Router::new()
+        .route("/health", get(|| async { "ok" }))
+        .route("/ws", get(upgrade))
+        .route("/portal", get(info))
+        .route("/maps/{map}/{file}", get(map_file))
+        .route(
+            "/",
+            get(|State(s): State<AppState>| async move {
+                asset(s.client.join("index.html"), "text/html; charset=utf-8").await
+            }),
+        )
+        .route(
+            "/world-display.wasm",
+            get(|State(s): State<AppState>| async move {
+                asset(s.client.join("world-display.wasm"), "application/wasm").await
+            }),
+        )
+        .route("/assets/{file}", get(client_file))
+        .with_state(state);
+    tokio::spawn(async move {
+        if let Err(e) = axum::serve(listener, app).await {
+            eprintln!("portal {address}: {e}");
+        }
+    });
+    Ok(address)
+}
+
+async fn info(State(state): State<AppState>) -> axum::Json<serde_json::Value> {
+    let world = state.world.read().unwrap();
+    let entry = world.entry.as_ref().unwrap();
+    let frame = world.instances[entry].frames.borrow();
+    axum::Json(json!({"world":state.alias.as_ref(),"entry":entry,"map":frame.snapshot.map_id}))
+}
+
+async fn map_file(
+    State(state): State<AppState>,
+    Path((map, file)): Path<(String, String)>,
+) -> Response {
+    let world = state.world.read().unwrap();
+    let Some(files) = world.maps.get(&map) else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    match file.as_str() {
+        name if name == format!("{map}.json") => (
+            [(header::CONTENT_TYPE, "application/json")],
+            files.json.clone(),
+        )
+            .into_response(),
+        name if name == format!("{map}.glb") => (
+            [(header::CONTENT_TYPE, "model/gltf-binary")],
+            files.glb.clone(),
+        )
+            .into_response(),
+        _ => StatusCode::NOT_FOUND.into_response(),
+    }
+}
+
+async fn client_file(State(state): State<AppState>, Path(file): Path<String>) -> Response {
+    if !file
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b))
+    {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    let mime = if file.ends_with(".js") {
+        "text/javascript"
+    } else if file.ends_with(".css") {
+        "text/css"
+    } else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    asset(state.client.join("assets").join(file), mime).await
+}
+
+async fn asset(path: PathBuf, mime: &'static str) -> Response {
+    match tokio::fs::read(path).await {
+        Ok(data) => ([(header::CONTENT_TYPE, mime)], data).into_response(),
+        Err(_) => StatusCode::NOT_FOUND.into_response(),
+    }
+}
+
+async fn upgrade(
     State(state): State<AppState>,
     headers: HeaderMap,
     ws: WebSocketUpgrade,
 ) -> Response {
-    // The development server accepts only the local Vite application and local tools.
     if let Some(origin) = headers.get("origin") {
-        if !origin
-            .to_str()
-            .is_ok_and(|origin| allowed_origin(origin, state.browser_port))
-        {
+        if !origin.to_str().is_ok_and(|origin| {
+            allowed_origin(origin, state.browser_port) || allowed_origin(origin, state.port)
+        }) {
             return StatusCode::FORBIDDEN.into_response();
         }
     }
@@ -95,15 +228,16 @@ async fn session(mut socket: WebSocket, state: AppState) {
         .await;
         return;
     }
-    if role == Role::Observer
-        && (state.observer_token.is_none() || token.as_deref() != state.observer_token.as_deref())
+
+    let required = match role {
+        Role::Player => None,
+        Role::Observer => Some(&state.observer_token),
+        Role::Superuser => Some(&state.superuser_token),
+    };
+    if required
+        .is_some_and(|expected| expected.is_none() || token.as_deref() != expected.as_deref())
     {
-        error(
-            &mut socket,
-            "observer_denied",
-            "Observer access requires the development token.",
-        )
-        .await;
+        error(&mut socket, "access_denied", "Invalid session credentials.").await;
         return;
     }
     if !send(
@@ -118,106 +252,125 @@ async fn session(mut socket: WebSocket, state: AppState) {
     {
         return;
     }
-    match handshake_message(&mut socket).await {
-        Some(ClientMessage::JoinInstance { instance_id }) if instance_id == INSTANCE_ID => {}
-        _ => {
-            error(
-                &mut socket,
-                "invalid_instance",
-                "Join instance_001 after welcome.",
-            )
-            .await;
-            return;
+    let Some(ClientMessage::JoinInstance { instance_id }) = handshake_message(&mut socket).await
+    else {
+        error(&mut socket, "invalid_instance", "Expected join_instance.").await;
+        return;
+    };
+    let selected = {
+        let world = state.world.read().unwrap();
+        let entry = world.entry.as_ref().unwrap();
+        let alias = instance_id.as_ref().unwrap_or(entry);
+        if role == Role::Player && alias != entry {
+            None
+        } else {
+            world
+                .instances
+                .get(alias)
+                .cloned()
+                .map(|runtime| (alias.clone(), runtime))
         }
-    }
-    let player_id = if role == Role::Player {
-        let (reply, result) = oneshot::channel();
-        if state
-            .runtime
-            .commands
-            .send(Command::Join(reply))
-            .await
-            .is_err()
-        {
-            return;
-        }
-        match result.await {
-            Ok(Some(id)) => Some(id),
-            _ => {
-                error(&mut socket, "instance_full", "No player slots available.").await;
+    };
+    let Some((alias, runtime)) = selected else {
+        error(&mut socket, "invalid_instance", "Instance unavailable.").await;
+        return;
+    };
+    let user = if role == Role::Observer {
+        None
+    } else {
+        match runtime.login().await {
+            Ok(id) => Some(id),
+            Err(message) => {
+                error(&mut socket, "login_failed", &message).await;
                 return;
             }
         }
-    } else {
-        None
     };
-    let joined = send(
+    if send(
         &mut socket,
         ServerMessage::Joined {
-            instance_id: INSTANCE_ID,
-            player_id,
+            instance_id: &alias,
+            npc_id: user,
         },
     )
-    .await;
-    if joined {
-        stream(&mut socket, &state.runtime, role, player_id).await;
+    .await
+    {
+        stream(&mut socket, &state.alias, &alias, &runtime, role, user).await;
     }
-    if let Some(id) = player_id {
-        let _ = state.runtime.commands.send(Command::Leave(id)).await;
+    if let Some(user) = user {
+        runtime.logout(user).await;
     }
 }
 
-async fn stream(socket: &mut WebSocket, runtime: &Runtime, role: Role, player_id: Option<u32>) {
+async fn execute(
+    line: &str,
+    world: &str,
+    instance: &str,
+    runtime: &Runtime,
+    role: Role,
+    user: Option<u32>,
+) -> Result<serde_json::Value> {
+    let privilege = if role == Role::Superuser {
+        Privilege::Superuser
+    } else {
+        Privilege::Guest
+    };
+    if role == Role::Observer {
+        return Err("read only".into());
+    }
+    let command = Command::parse(line, privilege)?;
+    if matches!(command, Command::Help(_)) {
+        return Ok(json!(Command::help(privilege)));
+    }
+    let user = user.ok_or("read only")?;
+    let scope = command.scope().ok_or("permission denied")?;
+    if scope.world.as_deref().is_some_and(|w| w != world)
+        || scope.instance.as_deref().is_some_and(|i| i != instance)
+    {
+        return Err("target outside current instance".into());
+    }
+    runtime.execute(command, Controller::User(user)).await
+}
+
+async fn stream(
+    socket: &mut WebSocket,
+    world: &str,
+    instance: &str,
+    runtime: &Runtime,
+    role: Role,
+    user: Option<u32>,
+) {
     let mut frames = runtime.frames.clone();
     frames.mark_changed();
     loop {
         tokio::select! {
             result = frames.changed() => {
                 if result.is_err() { break; }
-                // Release the watch lock before network I/O; slow clients skip old frames.
                 let frame = frames.borrow_and_update().clone();
                 let debug = (role == Role::Observer).then_some(&frame.debug);
-                if !send(socket, ServerMessage::Snapshot { world: &frame.snapshot, debug }).await { break; }
+                let controlled_id = user.and_then(|id| frame.controlled.get(&id).copied());
+                let message = ServerMessage::Snapshot { world: &frame.snapshot, debug, controlled_id };
+                if !send(socket, message).await { break; }
             }
-            incoming = socket.recv() => match incoming {
-                Some(Ok(Message::Text(text))) => {
-                    let Some(id) = player_id else {
-                        if !error(socket, "read_only", "Observers cannot submit gameplay input.").await { break; }
-                        continue;
-                    };
-                    let command = match serde_json::from_str::<ClientMessage>(&text) {
-                        Ok(ClientMessage::MoveInput { sequence, forward, strafe, yaw }) => {
-                            let input = MoveInput { sequence, forward, strafe, yaw };
-                            if !input.valid() {
-                                if !error(socket, "invalid_input", "Movement input is outside allowed ranges.").await { break; }
-                                continue;
-                            }
-                            Command::Move(id, input)
-                        }
-                        Ok(ClientMessage::Attack { sequence, kind, yaw }) =>
-                            Command::Act(id, sequence, Action::Attack(kind, yaw)),
-                        Ok(ClientMessage::GestureStart { sequence }) =>
-                            Command::Act(id, sequence, Action::Start),
-                        Ok(ClientMessage::GestureFinish { sequence, yaw, points }) =>
-                            Command::Act(id, sequence, Action::Finish(yaw, points)),
-                        _ => {
-                            if !error(socket, "unexpected_message", "Expected movement, attack or gesture input.").await { break; }
-                            continue;
-                        }
-                    };
-                    if let Command::Act(_, _, action) = &command {
-                        if !action.valid() {
-                            if !error(socket, "invalid_input", "Invalid aim or gesture samples.").await { break; }
-                            continue;
-                        }
+            incoming = socket.recv() => {
+                let text = match incoming {
+                    Some(Ok(Message::Text(text))) => text,
+                    Some(Ok(Message::Ping(_) | Message::Pong(_))) => continue,
+                    Some(Ok(Message::Binary(_))) => {
+                        error(socket, "invalid_encoding", "Use JSON text messages.").await;
+                        break;
                     }
-                    if runtime.commands.send(command).await.is_err() { break; }
-                    #[cfg(feature = "scenarios")]
-                    if !send(socket, ServerMessage::InputQueued).await { break; }
-                }
-                Some(Ok(Message::Ping(_) | Message::Pong(_))) => {},
-                Some(Ok(Message::Binary(_))) => { error(socket, "invalid_encoding", "Use JSON text messages.").await; break; }
-                _ => break,
+                    _ => break,
+                };
+                let result = match serde_json::from_str::<ClientMessage>(&text) {
+                    Ok(ClientMessage::Command { line }) => execute(&line, world, instance, runtime, role, user).await,
+                    _ => Err("expected command".into()),
+                };
+                let sent = match result {
+                    Ok(result) => send(socket, ServerMessage::CommandResult { result }).await,
+                    Err(message) => error(socket, "command_failed", &message).await,
+                };
+                if !sent { break; }
             }
         }
     }

@@ -2,8 +2,9 @@
 <html lang="en">
 <head>
     <meta charset="UTF-8">
+    <link rel="icon" href="data:,">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Heavens MMORPG | Milestone 5</title>
+    <title>Heavens MMORPG</title>
 </head>
 <body>
     <main id="viewport" aria-label="3D world"></main>
@@ -13,25 +14,18 @@
         <p>Connect to the local Rust simulation.</p>
         <button id="player" disabled>Join as player</button>
         <form id="observer-form">
-            <label for="token">Developer observer token</label>
+            <label for="token">Observer or superuser token</label>
             <input id="token" type="password" autocomplete="off" required>
             <button type="submit" disabled>Join as observer</button>
+            <button type="submit" id="superuser" disabled>Join as superuser</button>
         </form>
         <p id="status" role="status">Checking WebGPU support…</p>
     </section>
     <section id="hud" class="panel" hidden>
-        <p class="eyebrow">INSTANCE 001</p>
+        <p class="eyebrow" id="instance"></p>
         <h2 id="mode">Player</h2>
         <p id="metrics"></p>
-        <div id="combat" hidden>
-            <div class="resources">
-                <label>Health <span id="health-value"></span><meter id="health" max="100"></meter></label>
-                <label>Stamina <span id="stamina-value"></span><meter id="stamina" max="100"></meter></label>
-                <label>Mana <span id="mana-value"></span><meter id="mana" max="100"></meter></label>
-            </div>
-            <p id="encounter"></p>
-            <p id="feedback" role="status"></p>
-        </div>
+        <p id="encounter"></p>
         <p id="controls"></p>
         <button id="camera" hidden>Third person (C)</button>
         <div id="debug" hidden>
@@ -39,9 +33,44 @@
             <label><input id="markers" type="checkbox" checked> Entity markers</label>
             <pre id="entities"></pre>
         </div>
+        <button id="resume">Resume</button>
         <button id="disconnect">Disconnect</button>
     </section>
+    <section id="combat" hidden>
+        <p id="feedback" role="status"></p>
+        <div class="resources panel">
+            <label>Health <meter id="health" max="100"></meter><span id="health-value"></span></label>
+            <label>Mana <meter id="mana" max="100"></meter><span id="mana-value"></span></label>
+            <label>Stamina <meter id="stamina" max="100"></meter><span id="stamina-value"></span></label>
+        </div>
+    </section>
+    <section id="dialogue" class="panel" role="dialog" aria-labelledby="partner" hidden>
+        <h2 id="partner"></h2>
+        <div aria-live="polite">
+            <p id="question"></p>
+            <p id="reply"></p>
+        </div>
+        <button id="ask"></button>
+        <button id="exit-conversation"><kbd>2</kbd> Exit conversation</button>
+    </section>
+    <form id="terminal" class="panel" hidden>
+        <pre id="output" role="log"></pre>
+        <input id="command" aria-label="Command" placeholder="/help" autocomplete="off" spellcheck="false">
+    </form>
     <div id="crosshair" hidden>+</div>
+    <div id="talk-prompt" hidden><kbd>E</kbd> Talk</div>
+    <aside id="performance" class="panel" hidden>
+        <div id="frame-rate"></div>
+        <div id="map-info"></div>
+        <div id="position-info"></div>
+        <dl id="character-stats" hidden>
+            <dt>Strength</dt><dd id="strength"></dd>
+            <dt>Agility</dt><dd id="agility"></dd>
+            <dt>Intelligence</dt><dd id="intelligence"></dd>
+            <dt>Luck</dt><dd id="luck"></dd>
+            <dt>Resistance</dt><dd id="resistance"></dd>
+        </dl>
+    </aside>
     <canvas id="gesture" width="360" height="360" hidden></canvas>
     <div id="notice" role="status" hidden></div>
     <script type="module" src="/src/main.ts"></script>

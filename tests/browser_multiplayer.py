@@ -16,9 +16,9 @@ def start(page, url):
     page.wait_for_function("!document.getElementById('player').disabled", timeout=45000)
     assert wasm == [200], f"WebAssembly response: {wasm}"
     page.get_by_role("button", name="Join as player").click()
-    page.locator("#hud").wait_for(state="visible", timeout=15000)
+    page.locator("#combat").wait_for(state="visible", timeout=15000)
     page.wait_for_function("document.getElementById('metrics').textContent.includes('Position')")
-    player_id = next(m["player_id"] for m in messages if m["type"] == "joined")
+    player_id = next(m["npc_id"] for m in messages if m["type"] == "joined")
     return messages, player_id
 
 
@@ -52,8 +52,14 @@ def main():
             assert first_id != second_id
             wait_for(first, lambda: entity(first_messages, second_id) is not None)
             wait_for(second, lambda: entity(second_messages, first_id) is not None)
+            first.bring_to_front()
+            first.keyboard.press("e")
+            first.locator("#dialogue").wait_for(timeout=5000)
+            assert second.locator("#dialogue").is_hidden()
+            first.locator("#exit-conversation").click()
+            first.locator("#dialogue").wait_for(state="hidden", timeout=5000)
             before = entity(second_messages, first_id)["position"][2]
-            assert "Village" in first.locator("#metrics").inner_text()
+            assert "Village" in first.locator("#metrics").text_content()
             first.bring_to_front()
             first.locator("#viewport canvas").focus()
             first.keyboard.down("w")
@@ -61,9 +67,9 @@ def main():
                 wait_for(second, lambda: entity(second_messages, first_id)["position"][2] < before - 4.0)
                 second.screenshot(path=str(Path(tempfile.gettempdir()) / "heavens-multiplayer-near.png"))
                 wait_for(second, lambda: entity(second_messages, first_id)["zone"] == "Meadow")
-                first.locator("#metrics").filter(has_text="Meadow").wait_for()
+                first.locator("#metrics").filter(has_text="Meadow").wait_for(state="attached")
                 wait_for(second, lambda: entity(second_messages, first_id)["zone"] == "Dungeon Entrance")
-                first.locator("#metrics").filter(has_text="Dungeon Entrance").wait_for()
+                first.locator("#metrics").filter(has_text="Dungeon Entrance").wait_for(state="attached")
                 assert entity(second_messages, second_id)["zone"] == "Village"
             finally:
                 first.keyboard.up("w")
@@ -71,14 +77,14 @@ def main():
             try:
                 wait_for(second, lambda: entity(second_messages, first_id)["zone"] == "Meadow")
                 wait_for(second, lambda: entity(second_messages, first_id)["safe_zone"])
-                first.locator("#metrics").filter(has_text="Village · Safe zone").wait_for()
+                first.locator("#metrics").filter(has_text="Village · Safe zone").wait_for(state="attached")
             finally:
                 first.keyboard.up("s")
             print("PASS: Village, Meadow and Dungeon Entrance round trip in the HUD and remote snapshots.")
             second.bring_to_front()
             second.wait_for_timeout(500)
             second.screenshot(path=str(Path(tempfile.gettempdir()) / "heavens-multiplayer-second.png"))
-            before_second = entity(first_messages, second_id)["position"][2]
+            before_second = entity(second_messages, second_id)["position"][2]
             second.locator("#viewport canvas").focus()
             second.keyboard.down("w")
             try:

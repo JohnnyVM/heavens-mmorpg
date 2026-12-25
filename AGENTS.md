@@ -1,9 +1,17 @@
 # Agent instructions
 
-Heavens is a browser-based first-person fantasy MMORPG. Read `README.md`, `docs/GAME_DESIGN.md`, `docs/ARCHITECTURE.md`, `docs/ROADMAP.md`, `docs/PROJECT_STATUS.md`, `docs/OPEN_QUESTIONS.md` and the relevant milestone and development documents before changing the project.
+Heavens is a browser-based first-person fantasy MMORPG. Read [architecture.md](architecture.md) and [README.md](README.md) before changing the project. Consult the relevant [server](server.md), [client](client.md) and [protocol](Protocol.md) guides.
 
-`server/` owns Rust simulation and networking; `client/` contains the browser client; `protocol/` defines messages; `maps/` holds shared assets; `tests/` and `tools/` contain validation and asset tooling.
+`server/` owns Rust simulation and networking. `client/` contains the browser client and `world-display/` provides its Rust WebAssembly transforms. `resources/maps/` holds shared assets. `tests/` and `tools/` contain validation and asset tooling.
 
-Use English for code, comments, documentation and identifiers. Preserve unrelated work and existing behavior. Keep simulation independent of rendering and network I/O; the server decides gameplay state. Validate untrusted input. Avoid unnecessary dependencies and speculative abstractions. Do not silently decide unresolved game design questions. Do not push without authorization.
+## Redesign priorities
 
-Follow `docs/DEVELOPMENT.md` for setup, formatting, builds and tests. A change is done when relevant checks pass or limitations are explicitly reported, behavior is documented, and unrelated changes remain intact. Update `docs/PROJECT_STATUS.md` for meaningful progress. Update the relevant design, architecture, protocol and development documents when behavior changes; record significant technical decisions using `docs/adr/README.md`. Preserve open decisions in `docs/OPEN_QUESTIONS.md` and obtain owner approval before irreversible game design decisions.
+- Make avoiding technical debt the top priority. Break backward compatibility when needed and remove obsolete code. Add compatibility layers only when explicitly requested.
+- Write or modify tests only when explicitly requested.
+- Add or update documentation only to explain a specific detail that needs clarification or to provide a relevant URL or link to external documentation.
+
+## Development
+
+Use English for code, comments, documentation and identifiers. Preserve unrelated work and behavior outside the requested scope. Keep simulation independent of rendering and network I/O; the server decides gameplay state. Validate untrusted input. Avoid unnecessary dependencies and speculative abstractions. Do not silently decide unresolved game design questions. Do not push without authorization.
+
+Follow the README for setup, formatting, builds and running existing tests. A change is done when relevant checks pass or limitations are explicitly reported and unrelated changes remain intact. Preserve the open decisions in architecture.md and obtain owner approval before irreversible game design decisions.

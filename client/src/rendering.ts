@@ -1,47 +1,36 @@
 import * as THREE from 'three/webgpu';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import type { EntityState, MapDefinition, Rect, Snapshot } from './protocol';
+import type { MapDefinition, Rect, Snapshot } from './protocol';
+import { Actor } from './actor';
+import { hands } from './models';
+import { decorate } from './terrain';
 import { loadWorldDisplay, type WorldDisplay } from './world-display';
 
-interface VisualEntity {
-    root: THREE.Group;
-    body: THREE.Group;
-    marker: THREE.Mesh;
-    target: THREE.Vector3;
-    yaw: number;
-}
+
 
 export class WorldRenderer {
     readonly scene = new THREE.Scene();
-    private readonly entities = new Map<number, VisualEntity>();
+    private readonly entities = new Map<number, Actor>();
     private readonly overlay = new THREE.Group();
-    private readonly bodyGeometry = new THREE.CapsuleGeometry(0.30, 0.9, 4, 8);
-    private readonly headGeometry = new THREE.SphereGeometry(0.23, 12, 8);
-    private readonly noseGeometry = new THREE.BoxGeometry(0.18, 0.12, 0.22);
+    private readonly markers = new Map<number, THREE.Mesh>();
     private readonly markerGeometry = new THREE.RingGeometry(0.46, 0.54, 24);
-    private readonly playerMaterial = new THREE.MeshStandardMaterial({ color: 0x5089c8 });
-    private readonly mobMaterial = new THREE.MeshStandardMaterial({ color: 0xc48143 });
-    private readonly hostile = new THREE.MeshStandardMaterial({ color: 0xcc5242 });
-    private readonly wounded = new THREE.MeshStandardMaterial({ color: 0xffe6a1 });
-    private readonly headMaterial = new THREE.MeshStandardMaterial({ color: 0xd7b395 });
     private readonly markerMaterial = new THREE.MeshBasicMaterial({ color: 0xffe6a1, side: THREE.DoubleSide });
     private showMarkers = false;
+    private readonly routes = new THREE.Group();
+    private readonly routeMaterial = new THREE.LineBasicMaterial({ color: 0xffd36b, depthTest: false });
+    private routeKey = '';
 
     private constructor(readonly renderer: THREE.WebGPURenderer, readonly map: THREE.Object3D,
         readonly definition: MapDefinition, private readonly display: WorldDisplay) {
-        this.scene.background = new THREE.Color(0x9bb7c8);
-        this.scene.fog = new THREE.Fog(0x9bb7c8, 55, 140);
-        this.scene.add(new THREE.HemisphereLight(0xfff3e4, 0x4b6357, 2));
-        const sun = new THREE.DirectionalLight(0xfff2d9, 2.4);
-        sun.position.set(-20, 40, 15);
-        this.scene.add(sun, map, this.overlay);
+        decorate(this.scene, map, definition);
+        this.scene.add(map, this.overlay);
         this.map.updateMatrixWorld(true);
         this.createOverlay();
         this.overlay.visible = false;
     }
 
     static async create(viewport: HTMLElement, report: (message: string) => void): Promise<WorldRenderer> {
-        report('Initializing WebAssembly world display?');
+        report('Initializing WebAssembly world display…');
         const display = await loadWorldDisplay();
         // WebGPU is mandatory. The backend check also rejects Three.js's internal fallback.
         report('Checking WebGPU support…');
@@ -58,13 +47,17 @@ export class WorldRenderer {
         }
         renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
         report('Loading map metadata from the Rust server…');
-        const response = await fetch('/maps/test_world/test_world.json', { cache: 'no-store', signal: AbortSignal.timeout(15000) });
+        const portal = await fetch('/portal', { cache: 'no-store', signal: AbortSignal.timeout(15000) });
+        if (!portal.ok) throw new Error('Cannot load the portal.');
+        const { map } = await portal.json() as { map: string };
+        const path = '/maps/' + encodeURIComponent(map) + '/';
+        const response = await fetch(path + map + '.json', { cache: 'no-store', signal: AbortSignal.timeout(15000) });
         if (!response.ok) throw new Error(`Cannot load map metadata (HTTP ${response.status}). Check /health and Docker logs.`);
         const definition = await response.json() as MapDefinition;
         report('Loading the 3D map…');
-        const asset = await fetch('/maps/test_world/test_world.glb', { cache: 'no-store', signal: AbortSignal.timeout(15000) });
+        const asset = await fetch(path + map + '.glb', { cache: 'no-store', signal: AbortSignal.timeout(15000) });
         if (!asset.ok) throw new Error(`Cannot load the 3D map (HTTP ${asset.status}). Check /health and Docker logs.`);
-        const gltf = await new GLTFLoader().parseAsync(await asset.arrayBuffer(), '/maps/test_world/');
+        const gltf = await new GLTFLoader().parseAsync(await asset.arrayBuffer(), path);
         const extras = gltf.parser.json.extras;
         if (extras?.map_id !== definition.id || extras?.revision !== definition.revision) {
             throw new Error('Map visual and simulation revisions do not match.');
@@ -73,71 +66,60 @@ export class WorldRenderer {
         return new WorldRenderer(renderer, gltf.scene, definition, display);
     }
 
-    private createEntity(state: EntityState): VisualEntity {
-        const root = new THREE.Group();
-        const body = new THREE.Group();
-        const material = state.type === 'mob' ? this.mobMaterial : this.playerMaterial;
-        const torso = new THREE.Mesh(this.bodyGeometry, material);
-        torso.position.y = 0.85;
-        const head = new THREE.Mesh(this.headGeometry, state.type === 'mob' ? material : this.headMaterial);
-        head.position.y = 1.65;
-        const nose = new THREE.Mesh(this.noseGeometry, this.headMaterial);
-        nose.position.set(0, 1.65, -0.23);
-        body.add(torso, head, nose);
-        const marker = new THREE.Mesh(this.markerGeometry, this.markerMaterial);
-        marker.rotation.x = -Math.PI / 2;
-        marker.position.y = 0.04;
-        marker.visible = this.showMarkers;
-        root.add(body, marker);
-        const target = new THREE.Vector3(...state.position);
-        root.position.copy(target);
-        root.rotation.y = state.yaw;
-        this.scene.add(root);
-        return { root, body, marker, target, yaw: state.yaw };
+    attachCamera(camera: THREE.PerspectiveCamera) {
+        this.scene.add(camera);
+        camera.add(...hands);
+        for (const hand of hands) hand.visible = false;
     }
 
     apply(snapshot: Snapshot): void {
         if (snapshot.map_id !== this.definition.id || snapshot.map_revision !== this.definition.revision) {
             throw new Error('Server map revision does not match the loaded map.');
         }
+        this.updateRoutes(snapshot.debug?.routes ?? []);
         const live = new Set<number>();
         for (const state of snapshot.entities) {
             live.add(state.id);
             let visual = this.entities.get(state.id);
             if (!visual) {
-                visual = this.createEntity(state);
+                visual = new Actor(state);
+                this.scene.add(visual.root);
                 this.entities.set(state.id, visual);
+                const marker = new THREE.Mesh(this.markerGeometry, this.markerMaterial);
+                marker.rotation.x = -Math.PI / 2;
+                marker.position.y = 0.04;
+                visual.root.add(marker);
+                this.markers.set(state.id, marker);
             }
-            visual.target.set(...state.position);
-            visual.yaw = state.yaw;
-            const hit = state.last_hit_tick !== null && snapshot.tick - state.last_hit_tick < 3;
-            const material = hit ? this.wounded : state.mob?.target_id ? this.hostile
-                : state.mob ? this.mobMaterial : this.playerMaterial;
-            (visual.body.children[0] as THREE.Mesh).material = material;
-            visual.root.visible = state.hp > 0;
-            if (state.hp === 0 || (state.last_hit_tick === null && visual.root.position.distanceTo(visual.target) > 8)) {
-                visual.root.position.copy(visual.target);
-            }
+            visual.apply(state, snapshot.tick);
         }
         for (const [id, visual] of this.entities) {
-            if (!live.has(id)) { this.scene.remove(visual.root); this.entities.delete(id); }
+            if (!live.has(id)) {
+                visual.dispose();
+                this.entities.delete(id);
+                this.markers.delete(id);
+            }
         }
     }
 
     update(dt: number, playerId: number | null, firstPerson: boolean): void {
-        // Smooth authoritative snapshot targets. No local physics or movement prediction.
         const blend = this.display.display_blend(dt);
+        let showHands = false;
         for (const [id, visual] of this.entities) {
             const position = visual.root.position;
+            const distance = position.distanceTo(visual.target);
             position.set(
                 this.display.display_position(position.x, visual.target.x, blend),
                 this.display.display_position(position.y, visual.target.y, blend),
                 this.display.display_position(position.z, visual.target.z, blend),
             );
             visual.root.rotation.y = this.display.display_yaw(visual.root.rotation.y, visual.yaw, blend);
-            visual.body.visible = !(firstPerson && id === playerId);
-            visual.marker.visible = this.showMarkers;
+            const local = firstPerson && id === playerId;
+            visual.animate(dt, distance * blend / Math.max(dt, 0.001), local);
+            if (local && visual.root.visible && visual.isAdventurer) showHands = true;
+            this.markers.get(id)!.visible = this.showMarkers;
         }
+        for (const hand of hands) hand.visible = showHands;
     }
 
     position(id: number | null): THREE.Vector3 | undefined {
@@ -153,11 +135,24 @@ export class WorldRenderer {
         };
         outline(this.definition.bounds, 0xffffff);
         for (const zone of this.definition.zones) outline(zone, 0xffd36b);
-        outline(this.definition.safe_zone, 0x55e3ff);
+        for (const area of this.definition.areas) {
+            outline(area, { safe: 0x55e3ff, spawn: 0xc98bff, pasture: 0x8feb87 }[area.kind]);
+        }
         for (const obstacle of this.definition.obstacles) outline(obstacle, 0xff6666, 0.12);
-        const patrol = this.definition.patrol.map(([x,z]) => new THREE.Vector3(x, 0.12, z));
-        this.overlay.add(new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints(patrol),
-            new THREE.LineBasicMaterial({ color: 0xffd36b, depthTest: false })));
+        this.overlay.add(this.routes);
+    }
+
+    private updateRoutes(routes: [number, number][][]): void {
+        const key = JSON.stringify(routes);
+        if (this.routeKey === key) return;
+        this.routeKey = key;
+        for (const route of this.routes.children) (route as THREE.LineLoop).geometry.dispose();
+        this.routes.clear();
+        for (const route of routes) {
+            const points = route.map(([x, z]) => new THREE.Vector3(x, 0.12, z));
+            const geometry = new THREE.BufferGeometry().setFromPoints(points);
+            this.routes.add(new THREE.LineLoop(geometry, this.routeMaterial));
+        }
     }
 
     debug(geometry: boolean, markers: boolean): void {
@@ -166,8 +161,11 @@ export class WorldRenderer {
     }
 
     clear(): void {
-        for (const visual of this.entities.values()) this.scene.remove(visual.root);
+        for (const visual of this.entities.values()) visual.dispose();
+        this.markers.clear();
+        for (const hand of hands) hand.visible = false;
         this.entities.clear();
+        this.updateRoutes([]);
         this.debug(false, false);
     }
 }

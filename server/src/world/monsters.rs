@@ -1,95 +1,235 @@
 use super::{
-    combat::{Health, MOB_HP},
-    Map, Player, World, DT, MOB_SPEED, RADIUS, TICK_HZ,
+    combat::{Strike, MOB_HP},
+    entity::{distance, Body, Entities, Entity, Target},
+    AreaKind, Controller, Input, Map, DT, MOB_SPEED, RADIUS,
 };
-use crate::protocol::{EntityKind, EntityState, MobState, MobStatus};
-use std::{collections::BTreeMap, num::NonZeroU32};
+use crate::{
+    command::Placement,
+    protocol::{AttackKind, EntityKind, EntityState, MobState, MobStatus},
+};
 
 const SIGHT: f32 = 6.0;
 const ASSIST: f32 = 7.0;
 const LEASH: f32 = 14.0;
 const REACH: f32 = 1.6;
 const FLEE_LEVEL_GAP: u32 = 5;
-const RESPAWN: u64 = 10 * TICK_HZ as u64;
 
-fn distance(a: [f32; 2], b: [f32; 2]) -> f32 {
-    (a[0] - b[0]).hypot(a[1] - b[1])
-}
-
-pub(super) struct Mob {
-    pub id: u32,
-    pub level: NonZeroU32,
-    pub position: [f32; 2],
-    pub health: Health,
-    pub state: MobState,
-    pub waypoint: Option<usize>,
-    spawn: [f32; 2],
-    home: [f32; 2],
-    yaw: f32,
+pub(super) struct Monster {
+    body: Body,
+    peaceful: bool,
+    state: MobState,
+    route: Vec<[f32; 2]>,
     target: Option<u32>,
-    threat: BTreeMap<u32, u32>,
-    ready_at: u64,
+    waypoint: usize,
+    home: [f32; 2],
+    idle_goal: Option<[f32; 2]>,
+    idle_until: u64,
+    threat: std::collections::BTreeMap<u32, u32>,
 }
 
-impl Mob {
-    pub fn new(id: u32, spawn: [f32; 2], waypoint: Option<usize>) -> Self {
+impl Monster {
+    pub fn new(placement: Placement, route: Vec<[f32; 2]>) -> Self {
         Self {
-            id,
-            level: NonZeroU32::MIN,
-            spawn,
-            home: spawn,
-            position: spawn,
-            waypoint,
-            state: if waypoint.is_some() {
-                MobState::Patrol
-            } else {
+            home: placement.position,
+            peaceful: placement.peaceful,
+            idle_goal: None,
+            idle_until: 10,
+            body: Body::new(placement, MOB_HP, MOB_SPEED, 100, false),
+            state: if route.is_empty() {
                 MobState::Guard
+            } else {
+                MobState::Patrol
             },
-            health: Health::new(MOB_HP),
-            yaw: 0.0,
+            route,
             target: None,
-            threat: BTreeMap::new(),
-            ready_at: 0,
+            waypoint: 1,
+            threat: Default::default(),
         }
     }
 
-    pub fn hit(&mut self, attacker: u32, damage: u32, tick: u64) -> u32 {
-        let amount = self.health.damage(damage, tick, RESPAWN);
-        if self.health.hp == 0 {
+    fn eligible(&self, map: &Map, entity: &dyn Entity) -> bool {
+        let target = entity.body();
+        self.can_target(entity)
+            && target.combat.health.hp > 0
+            && !map.safe(target.position)
+            && self.body.in_pasture(map, target.position)
+            && distance(self.home, target.position) <= LEASH
+            && map.clear_path(self.body.position, target.position, 0.0)
+    }
+
+    fn melee(&mut self, tick: u64) -> Option<Strike> {
+        if self.body.combat.ready_at > tick {
+            return None;
+        }
+        self.body.combat.ready_at = tick + 12;
+        Some(Strike::monster_melee())
+    }
+
+    fn walk(&mut self, map: &Map, others: &Entities, destination: [f32; 2], speed: f32) {
+        if self.body.immobilized {
+            return;
+        }
+        let dx = destination[0] - self.body.position[0];
+        let dz = destination[1] - self.body.position[1];
+        let length = dx.hypot(dz);
+        if length == 0.0 {
+            return;
+        }
+        self.body.yaw = (-dx).atan2(-dz);
+        let scale = (speed * DT / length).min(1.0);
+        let delta = if scale == 1. {
+            [dx, dz]
+        } else {
+            [dx * scale, dz * scale]
+        };
+        let next = self.body.move_by(map, others, delta);
+        // Keep a clear route back to the point where pursuit started.
+        if map.clear_path(next, self.home, RADIUS) {
+            self.body.position = next;
+        }
+    }
+
+    fn roam(&mut self, map: &Map, others: &Entities, tick: u64) {
+        if map.area(AreaKind::Pasture, self.home).is_none()
+            || tick < self.idle_until
+            || self.body.immobilized
+        {
+            return;
+        }
+        let destination = *self.idle_goal.get_or_insert_with(|| {
+            let angle = rand::random_range(0.0..std::f32::consts::TAU);
+            let length = rand::random_range(1.0..2.2);
+            [
+                self.body.spawn[0] + length * angle.cos(),
+                self.body.spawn[1] + length * angle.sin(),
+            ]
+        });
+        let before = self.body.position;
+        self.walk(map, others, destination, 0.95);
+        self.home = self.body.position;
+        if self.home == before || distance(self.home, destination) < 0.01 {
+            self.idle_goal = None;
+            self.idle_until = tick + rand::random_range(6..22);
+        }
+    }
+
+    fn wander(&mut self, map: &Map, others: &Entities, tick: u64) {
+        if self.peaceful {
+            self.state = MobState::Guard;
+            return;
+        }
+        if self.body.position != self.home {
+            self.state = MobState::Return;
+            self.walk(map, others, self.home, MOB_SPEED);
+            return;
+        }
+        self.body.combat.health.hp = MOB_HP;
+        self.threat.clear();
+        if self.route.is_empty() {
+            self.state = MobState::Guard;
+            self.roam(map, others, tick);
+            return;
+        }
+        self.state = MobState::Patrol;
+        let destination = self.route[self.waypoint];
+        self.walk(map, others, destination, MOB_SPEED);
+        self.home = self.body.position;
+        if distance(self.body.position, destination) < 0.001 {
+            self.waypoint = (self.waypoint + 1) % self.route.len();
+        }
+    }
+}
+
+impl Entity for Monster {
+    fn body(&self) -> &Body {
+        &self.body
+    }
+    fn body_mut(&mut self) -> &mut Body {
+        &mut self.body
+    }
+    fn kind(&self) -> EntityKind {
+        if self.route.is_empty() {
+            EntityKind::Guard
+        } else {
+            EntityKind::Patrol
+        }
+    }
+    fn default_controller(&self) -> Option<Controller> {
+        None
+    }
+    fn can_target(&self, other: &dyn Entity) -> bool {
+        !self.peaceful && other.kind() == EntityKind::Adventurer
+    }
+    fn accepts(&self, input: &Input) -> bool {
+        matches!(input, Input::Aim(_) | Input::Move(..))
+            || (!self.peaceful && matches!(input, Input::Attack(AttackKind::Melee)))
+    }
+    fn action(&mut self, input: Input, _map: &Map, tick: u64, _id: u32) -> Option<Strike> {
+        match input {
+            Input::Attack(AttackKind::Melee) => self.melee(tick),
+            _ => None,
+        }
+    }
+    fn snapshot(&self, id: u32, map: &Map, tick: u64) -> EntityState {
+        let mut snapshot = self.body.snapshot(self.kind(), id, map, tick);
+        snapshot.mob = Some(MobStatus {
+            state: self.state,
+            target_id: self.target,
+        });
+        snapshot
+    }
+    fn route(&self) -> Option<&[[f32; 2]]> {
+        (!self.route.is_empty()).then_some(self.route.as_slice())
+    }
+    fn on_control_change(&mut self) {
+        self.target = None;
+        self.idle_goal = None;
+        if self.body.combat.health.hp > 0 {
+            self.state = if self.body.controller.is_some() {
+                MobState::Controlled
+            } else if self.route.is_empty() {
+                MobState::Guard
+            } else {
+                MobState::Patrol
+            };
+        }
+    }
+    fn on_pushed(&mut self) {
+        if self.target.is_none() {
+            self.home = self.body.position;
+            self.idle_goal = None;
+        }
+    }
+    fn on_respawn(&mut self) {
+        self.waypoint = 1;
+        self.home = self.body.position;
+        self.threat.clear();
+        self.on_control_change();
+    }
+    fn on_damage(&mut self, attacker: u32, amount: u32) {
+        if self.body.combat.health.hp == 0 {
             self.state = MobState::Defeated;
             self.target = None;
             self.threat.clear();
         } else {
             *self.threat.entry(attacker).or_default() += amount;
         }
-        amount
     }
-
-    pub fn forget(&mut self, id: u32) {
+    fn forget(&mut self, id: u32) {
         self.threat.remove(&id);
         if self.target == Some(id) {
             self.target = None;
         }
     }
 
-    fn eligible(&self, map: &Map, player: &Player) -> bool {
-        player.combat.health.hp > 0
-            && !map.safe_zone.contains(player.position, 0.0)
-            && distance(self.home, player.position) <= LEASH
-            && map.clear_path(self.position, player.position, 0.0)
-    }
-
-    fn select_target(&self, map: &Map, players: &BTreeMap<u32, Player>) -> Option<u32> {
-        if self.health.hp == 0 {
-            return None;
-        }
-        players
+    fn select_target(&self, map: &Map, entities: &Entities) -> Option<u32> {
+        entities
             .iter()
-            .filter(|(id, player)| {
-                self.eligible(map, player)
+            .filter(|(id, entity)| {
+                self.eligible(map, entity.as_ref())
                     && (self.threat.contains_key(id)
                         || self.target == Some(**id)
-                        || distance(self.position, player.position) <= SIGHT)
+                        || distance(self.body.position, entity.body().position) <= SIGHT)
             })
             .max_by(|(a, first), (b, second)| {
                 self.threat
@@ -98,159 +238,49 @@ impl Mob {
                     .unwrap_or(0)
                     .cmp(&self.threat.get(b).copied().unwrap_or(0))
                     .then_with(|| {
-                        distance(self.position, second.position)
-                            .total_cmp(&distance(self.position, first.position))
+                        distance(self.body.position, second.body().position)
+                            .total_cmp(&distance(self.body.position, first.body().position))
                     })
                     .then_with(|| b.cmp(a))
             })
             .map(|(&id, _)| id)
     }
 
-    fn walk(&mut self, map: &Map, destination: [f32; 2], speed: f32) {
-        let dx = destination[0] - self.position[0];
-        let dz = destination[1] - self.position[1];
-        let length = dx.hypot(dz);
-        if length == 0.0 {
-            return;
-        }
-        self.yaw = (-dx).atan2(-dz);
-        let next = if length <= speed * DT && map.walkable(destination) {
-            destination
-        } else {
-            let scale = (speed * DT / length).min(1.0);
-            map.move_entity(self.position, [dx * scale, dz * scale])
-        };
-        // Keep a clear route back to the point where pursuit started.
-        if !map.safe_zone.contains(next, 0.0) && map.clear_path(next, self.home, RADIUS) {
-            self.position = next;
-        }
+    fn can_assist(&self, map: &Map, ally: &Body, target: &dyn Entity) -> bool {
+        distance(self.body.position, ally.position) <= ASSIST
+            && map.clear_path(self.body.position, ally.position, 0.)
+            && self.eligible(map, target)
     }
 
-    fn advance(
+    fn autonomous_turn(
         &mut self,
         map: &Map,
-        players: &mut BTreeMap<u32, Player>,
+        others: &Entities,
         tick: u64,
-        target: Option<u32>,
-    ) {
-        if self.health.hp == 0 {
-            if tick >= self.health.respawn_at {
-                *self = Self {
-                    level: self.level,
-                    ..Self::new(self.id, self.spawn, self.waypoint.map(|_| 1))
-                };
-            }
-            return;
-        }
-        self.threat.retain(|id, _| {
-            players.get(id).is_some_and(|p| {
-                p.combat.health.hp > 0
-                    && !map.safe_zone.contains(p.position, 0.0)
-                    && distance(self.home, p.position) <= LEASH
-            })
-        });
-        self.target = target;
-        if let Some(id) = target {
-            let player = players.get_mut(&id).unwrap();
-            let [x, z] = player.position;
-            let [mx, mz] = self.position;
-            let level_gap = player.level.get().saturating_sub(self.level.get());
-            if self.health.hp <= MOB_HP / 4 || level_gap >= FLEE_LEVEL_GAP {
-                self.state = MobState::Flee;
-                self.walk(map, [2.0 * mx - x, 2.0 * mz - z], 3.0);
-            } else if distance(self.position, player.position) > REACH {
-                self.state = MobState::Chase;
-                self.walk(map, player.position, 3.0);
-            } else {
-                self.state = MobState::Attack;
-                self.yaw = (mx - x).atan2(mz - z);
-                if tick >= self.ready_at {
-                    self.ready_at = tick + 12;
-                    player.combat.health.damage(9, tick, 5 * TICK_HZ as u64);
-                    if player.combat.health.hp == 0 {
-                        player.combat.cancel_drawing(tick);
-                        self.target = None;
-                    }
-                }
-            }
-        } else if self.position != self.home {
-            self.state = MobState::Return;
-            self.walk(map, self.home, MOB_SPEED);
+        target: Option<Target>,
+    ) -> Option<(u32, Strike)> {
+        self.target = target.as_ref().map(|t| t.id);
+        let Some(target) = target else {
+            self.wander(map, others, tick);
+            return None;
+        };
+        self.idle_goal = None;
+        self.idle_until = tick + 10;
+        let [x, z] = target.position;
+        let [mx, mz] = self.body.position;
+        if self.body.combat.health.hp <= MOB_HP / 4
+            || target.level.get().saturating_sub(self.body.level.get()) >= FLEE_LEVEL_GAP
+        {
+            self.state = MobState::Flee;
+            self.walk(map, others, [2. * mx - x, 2. * mz - z], 3.);
+        } else if distance(self.body.position, target.position) > REACH {
+            self.state = MobState::Chase;
+            self.walk(map, others, target.position, 3.);
         } else {
-            self.health.hp = MOB_HP;
-            self.threat.clear();
-            if let Some(index) = self.waypoint {
-                self.state = MobState::Patrol;
-                self.walk(map, map.patrol[index], MOB_SPEED);
-                self.home = self.position;
-                if distance(self.position, map.patrol[index]) < 0.001 {
-                    self.waypoint = Some((index + 1) % map.patrol.len());
-                }
-            } else {
-                self.state = MobState::Guard;
-            }
+            self.state = MobState::Attack;
+            self.body.yaw = (mx - x).atan2(mz - z);
+            return self.melee(tick).map(|strike| (target.id, strike));
         }
-    }
-
-    pub fn snapshot(&self, map: &Map, tick: u64) -> EntityState {
-        EntityState {
-            id: self.id,
-            level: self.level,
-            kind: EntityKind::Mob,
-            yaw: self.yaw,
-            position: [self.position[0], 0.0, self.position[1]],
-            zone: map.zone_at(self.position).to_owned(),
-            safe_zone: false,
-            hp: self.health.hp,
-            max_hp: MOB_HP,
-            last_hit_tick: self.health.last_hit,
-            respawn_ticks: self.health.respawn_at.saturating_sub(tick),
-            player: None,
-            mob: Some(MobStatus {
-                state: self.state,
-                target_id: self.target,
-            }),
-        }
-    }
-}
-
-impl World {
-    pub(super) fn advance_mobs(&mut self) {
-        // Read all decisions before moving anyone. Assistance travels one hop per tick.
-        let direct: Vec<_> = self
-            .mobs
-            .iter()
-            .map(|mob| mob.select_target(&self.map, &self.players))
-            .collect();
-        let targets: Vec<_> = self
-            .mobs
-            .iter()
-            .zip(&direct)
-            .map(|(mob, own)| {
-                own.or_else(|| {
-                    if mob.health.hp == 0 {
-                        return None;
-                    }
-                    self.mobs.iter().zip(&direct).find_map(|(ally, target)| {
-                        let id = (*target)?;
-                        (distance(mob.position, ally.position) <= ASSIST
-                            && self.map.clear_path(mob.position, ally.position, 0.0)
-                            && mob.eligible(&self.map, &self.players[&id]))
-                        .then_some(id)
-                    })
-                })
-            })
-            .collect();
-        for (mob, target) in self.mobs.iter_mut().zip(targets) {
-            let living = target.filter(|id| self.players[id].combat.health.hp > 0);
-            mob.advance(&self.map, &mut self.players, self.tick, living);
-        }
-        for mob in &mut self.mobs {
-            if let Some(id) = mob.target {
-                if self.players[&id].combat.health.hp == 0 {
-                    mob.forget(id);
-                }
-            }
-        }
+        None
     }
 }

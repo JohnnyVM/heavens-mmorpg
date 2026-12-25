@@ -2,7 +2,7 @@ import './style.css';
 import { CameraManager } from './camera';
 import { Input } from './input';
 import { Connection } from './network';
-import type { EntityState, Role, ServerMessage, Snapshot } from './protocol';
+import type { Choice, Dialogue, EntityState, Role, ServerMessage, Snapshot } from './protocol';
 import { WorldRenderer } from './rendering';
 
 function element<T extends HTMLElement>(id: string): T {
@@ -16,6 +16,10 @@ async function main(): Promise<void> {
     const playerButton = element<HTMLButtonElement>('player');
     const observerForm = element<HTMLFormElement>('observer-form');
     const observerButton = observerForm.querySelector('button')!;
+    const superuserButton = element<HTMLButtonElement>('superuser');
+    const terminal = element<HTMLFormElement>('terminal');
+    const command = element<HTMLInputElement>('command');
+    const output = element('output');
     const token = element<HTMLInputElement>('token');
     const connectPanel = element('connect');
     const hud = element('hud');
@@ -24,30 +28,43 @@ async function main(): Promise<void> {
     const controls = element('controls');
     const cameraButton = element<HTMLButtonElement>('camera');
     const crosshair = element('crosshair');
+    const prompt = element('talk-prompt');
+    const overlay = element('performance');
+    const frameRate = element('frame-rate');
+    const mapInfo = element('map-info');
+    const positionInfo = element('position-info');
+    const characterStats = element('character-stats');
+    const statNames = ['strength', 'agility', 'intelligence', 'luck', 'resistance'] as const;
     const debugPanel = element('debug');
     const geometry = element<HTMLInputElement>('geometry');
     const markers = element<HTMLInputElement>('markers');
     const entities = element('entities');
     const notice = element('notice');
     const combat = element('combat');
+    const dialogue = element('dialogue');
+    const ask = element<HTMLButtonElement>('ask');
+    const resume = element('resume');
+    const labels = { information: 'Get information', another: 'Ask another question', again: 'Ask again', exit: 'Exit conversation' };
+    let choice: Choice = 'information';
     const feedback = element('feedback');
     const encounter = element('encounter');
-    const meters = ['health', 'stamina', 'mana'].map(id => element<HTMLMeterElement>(id));
-    playerButton.disabled = observerButton.disabled = true;
+    const meters = ['health', 'mana', 'stamina'].map(id => element<HTMLMeterElement>(id));
+    playerButton.disabled = observerButton.disabled = superuserButton.disabled = true;
 
     const world = await WorldRenderer.create(element('viewport'), message => { status.textContent = message; });
     let connection: Connection | null = null;
     let role: Role | null = null;
+    let noviceId: number | null = null;
     let playerId: number | null = null;
     let snapshot: Snapshot | null = null;
     let joined = false;
     let lastError = '';
     let lastSnapshotTime = 0;
     let renderFailed = false;
-    const safeZone = () => snapshot?.entities.find(entity => entity.id === playerId)?.safe_zone ?? false;
     const input = new Input(world.renderer.domElement, toggleCamera,
         element<HTMLCanvasElement>('gesture'), action => connection?.act(action));
     const cameras = new CameraManager(input, world.map);
+    world.attachCamera(cameras.camera);
     cameras.startObserver();
 
     function updateDebug(): void {
@@ -55,19 +72,70 @@ async function main(): Promise<void> {
     }
     function updateHud(): void {
         mode.textContent = role === 'observer' ? 'Observer · Free camera' : cameras.mode === 'third_person' ? 'Player · Third person' : 'Player · First person';
-        cameraButton.hidden = role !== 'player' || !safeZone();
+        cameraButton.hidden = role !== 'superuser';
         cameraButton.textContent = cameras.mode === 'third_person' ? 'First person (C)' : 'Third person (C)';
-        crosshair.hidden = !joined || role !== 'player' || cameras.mode !== 'first_person';
+        crosshair.hidden = !joined || role === 'observer' || cameras.mode !== 'first_person' || !dialogue.hidden || !hud.hidden;
+        const player = snapshot?.entities.find(entity => entity.id === snapshot?.controlled_id);
+        prompt.hidden = !player?.adventurer?.can_talk || !dialogue.hidden || !terminal.hidden ||
+            (role === 'player' && !hud.hidden) || input.drawing;
         controls.textContent = role === 'observer'
             ? 'WASD fly · Q/E down/up · Shift boost · Click scene to lock mouse, or drag to look · Esc unlock'
-            : 'WASD move · Click to lock mouse or drag to look · C camera in safe zone · Esc unlock\n' +
-              'F melee · R ranged · Hold G and draw ↑ for Bolt or V to heal. Release to cast.';
+            : 'WASD move · Click to lock mouse or drag to look · Esc menu · E talk\n' +
+              'F punch · R ranged · Hold G and draw ↑ for Bolt or V to heal. Release to cast.';
+        if (role === 'superuser') controls.textContent += '\nC switch camera · ~ console';
     }
+    function releaseInput(): void {
+        if (document.pointerLockElement) document.exitPointerLock();
+        input.reset(input.yaw, input.pitch);
+    }
+
+    function showMenu(open: boolean): void {
+        hud.hidden = !open;
+        if (open) {
+            releaseInput();
+            resume.focus();
+        } else input.focus();
+        updateHud();
+    }
+
+    function showDialogue(state: Dialogue | null, frame: Snapshot): void {
+        if (!state) {
+            if (!dialogue.hidden) {
+                dialogue.hidden = true;
+                hud.hidden = role === 'player';
+                if (terminal.hidden) input.focus();
+            }
+            return;
+        }
+        if (dialogue.hidden) {
+            releaseInput();
+            hud.hidden = terminal.hidden = true;
+            dialogue.hidden = false;
+            ask.focus();
+        }
+        const partner = frame.entities.find(e => e.id === state.partner_id);
+        const text = (node: HTMLElement, value: string) => {
+            if (node.textContent !== value) node.textContent = value;
+        };
+        text(element('partner'), partner?.alias ?? '');
+        text(element('question'), state.question ?? '');
+        text(element('reply'), state.reply ?? '');
+        choice = state.options[0];
+        text(ask, '1    ' + labels[choice]);
+    }
+
+    function choose(option: Choice): void {
+        connection?.command('/choose ' + JSON.stringify({ choice: option }));
+    }
+
     function updateCombat(player: EntityState, frame: Snapshot): void {
-        const status = player.player!;
+        const status = player.adventurer;
         input.combatEnabled = player.hp > 0;
-        const values = [player.hp, status.stamina, status.mana];
+        showDialogue(frame.controlled_id === player.id ? status?.dialogue ?? null : null, frame);
+        meters[0].max = player.max_hp;
+        const values = [player.hp, status?.mana ?? 0, status?.stamina ?? 0];
         meters.forEach((meter, index) => {
+            meter.parentElement!.hidden = index > 0 && !status;
             meter.value = values[index];
             element(`${meter.id}-value`).textContent = String(meter.value);
         });
@@ -76,22 +144,36 @@ async function main(): Promise<void> {
         encounter.textContent = nearby.map(e => {
             const target = e.mob!.target_id;
             const focus = target === player.id ? ' you' : target ? ` #${target}` : '';
-            return `Monster #${e.id} · Lv ${e.level} · ${e.hp}/${e.max_hp} · ${e.mob!.state}${focus}`;
+            return `${e.alias} #${e.id} · Lv ${e.level} · ${e.hp}/${e.max_hp} · ${e.mob!.state}${focus}`;
         }).join('\n');
-        const last = status.last_action;
-        const result = last && frame.tick - last.tick < 25
+        const last = status?.last_action;
+        const result = last && frame.tick - last.tick < 25 && last.action !== 'talk'
             ? `${last.action} · ${last.result}${last.target_id ? ` #${last.target_id} (${last.amount})` : ''}` : '';
         feedback.textContent = player.hp === 0 ? `Respawning in ${Math.ceil(player.respawn_ticks / 10)}s`
             : input.drawing ? 'Draw ↑ or V, then release G' : result;
+        if (last?.action === 'talk' && frame.tick - last.tick < 25) {
+            if (last.result === 'busy') feedback.textContent = 'Already in conversation.';
+            if (last.result === 'out_of_reach') feedback.textContent = 'No NPC in reach.';
+        }
         crosshair.style.color = last?.result === 'hit' && frame.tick - last.tick < 4 ? '#ff866a' : 'white';
     }
     function toggleCamera(): void {
-        if (role !== 'player') return;
-        cameras.toggle(safeZone());
+        if (role !== 'superuser') return;
+        cameras.toggle();
         updateHud();
     }
+    function log(text: string): void {
+        output.textContent = (output.textContent + text + '\n').slice(-8000);
+        output.scrollTop = output.scrollHeight;
+    }
     function onMessage(message: ServerMessage): void {
+        if (message.type === 'command_result') {
+            if (message.result && typeof message.result === 'object' && 'queued' in message.result) return;
+            log(JSON.stringify(message.result));
+            return;
+        }
         if (message.type === 'error') {
+            if (joined && !terminal.hidden) { log(message.message); return; }
             lastError = `${message.code}: ${message.message}`;
             if (joined) { notice.hidden = false; notice.textContent = lastError; }
             else status.textContent = lastError;
@@ -99,42 +181,63 @@ async function main(): Promise<void> {
         }
         if (message.type === 'joined') {
             joined = true;
-            playerId = message.player_id;
+            noviceId = message.npc_id;
+            playerId = noviceId;
+            element('instance').textContent = message.instance_id;
             if (role === 'observer') cameras.startObserver(); else cameras.startPlayer();
             connectPanel.hidden = true;
-            hud.hidden = false;
+            hud.hidden = role === 'player';
+            resume.hidden = role !== 'player';
             debugPanel.hidden = role !== 'observer';
-            combat.hidden = role !== 'player';
+            combat.hidden = role === 'observer';
             updateDebug();
             updateHud();
             input.focus();
         }
         if (message.type === 'snapshot') {
-            if (snapshot && message.tick <= snapshot.tick) return;
+            if (snapshot && message.revision <= snapshot.revision) return;
             try { world.apply(message); }
             catch (error) {
                 lastError = String(error);
                 connection?.close();
                 return;
             }
+            const previousControl = snapshot?.controlled_id;
             snapshot = message;
+            const current = message.controlled_id ?? noviceId;
+            if (playerId !== current || (previousControl !== undefined && previousControl !== message.controlled_id)) {
+                playerId = current;
+                const angle = message.entities.find(entity => entity.id === current)?.yaw ?? 0;
+                input.reset(angle);
+                connection?.resetInput(angle);
+            }
             lastSnapshotTime = performance.now();
-            cameras.enforceZone(safeZone());
-            updateHud();
             const debug = message.debug;
-            metrics.textContent = `Tick ${message.tick} · ${message.entities.length} entities`;
+            metrics.textContent = `Tick ${message.tick}${message.paused ? ' · Paused' : ''} · ${message.entities.length} entities`;
             const player = message.entities.find(entity => entity.id === playerId);
+            characterStats.hidden = !player || message.controlled_id !== player.id;
+            if (player && !characterStats.hidden) {
+                for (const name of statNames) {
+                    const value = element(name);
+                    const text = String(player.stats[name]);
+                    if (value.textContent !== text) value.textContent = text;
+                }
+            }
             if (player) {
-                metrics.textContent += ` · Lv ${player.level} · ${player.zone}${player.safe_zone ? ' · Safe zone' : ''}`;
+                metrics.textContent += ` · ${player.alias} · Lv ${player.level} · ${player.zone}${player.safe_zone ? ' · Safe zone' : ''}`;
                 metrics.textContent += ` · Position [${player.position.map(v => v.toFixed(2)).join(', ')}]`;
                 updateCombat(player, message);
+                if (message.controlled_id === null) {
+                    input.combatEnabled = false;
+                    feedback.textContent = 'Another controller has taken over this NPC.';
+                }
             }
+            updateHud();
             if (role === 'observer' && debug) {
                 metrics.textContent += ` · Step ${debug.tick_ms.toFixed(2)} ms`;
-                entities.textContent = `Mob AI: ${debug.mob_state} → waypoint ${debug.patrol_target + 1}\n` +
-                    message.entities.map(e => {
+                entities.textContent = message.entities.map(e => {
                         const behavior = e.mob ? ` ${e.mob.state}${e.mob.target_id ? ` → #${e.mob.target_id}` : ''}` : '';
-                        return `#${e.id} ${e.type} Lv ${e.level} ${e.hp}/${e.max_hp}${behavior}\n  ${e.zone} [${e.position.map(v => v.toFixed(1)).join(', ')}]`;
+                        return `#${e.id} ${e.alias} ${e.type} Lv ${e.level} ${e.hp}/${e.max_hp}${behavior}\n  ${e.zone} [${e.position.map(v => v.toFixed(1)).join(', ')}]`;
                     }).join('\n');
             }
         }
@@ -144,29 +247,79 @@ async function main(): Promise<void> {
         role = selectedRole;
         lastError = '';
         status.textContent = 'Connecting to the Rust server…';
-        playerButton.disabled = observerButton.disabled = true;
+        playerButton.disabled = observerButton.disabled = superuserButton.disabled = true;
         connection = new Connection(selectedRole, token.value, onMessage, () => {
             connection = null;
             role = null;
             joined = false;
-            playerId = null;
+            noviceId = playerId = null;
+            terminal.hidden = true;
+            output.textContent = command.value = '';
             snapshot = null;
             input.combatEnabled = false;
             world.clear();
             cameras.startObserver();
             if (document.pointerLockElement) document.exitPointerLock();
-            hud.hidden = crosshair.hidden = notice.hidden = true;
+            hud.hidden = crosshair.hidden = notice.hidden = dialogue.hidden = combat.hidden = true;
+            overlay.hidden = prompt.hidden = true;
             connectPanel.hidden = false;
-            playerButton.disabled = observerButton.disabled = renderFailed;
+            playerButton.disabled = observerButton.disabled = superuserButton.disabled = renderFailed;
             status.textContent = lastError || 'Disconnected. You can connect again.';
         }, message => { lastError = message; status.textContent = message; });
         token.value = '';
     }
     playerButton.addEventListener('click', () => start('player'));
-    observerForm.addEventListener('submit', event => { event.preventDefault(); start('observer'); });
+    observerForm.addEventListener('submit', event => {
+        event.preventDefault();
+        start(event.submitter === superuserButton ? 'superuser' : 'observer');
+    });
+    window.addEventListener('keydown', event => {
+        if (!joined || event.repeat) return;
+        if (event.code === 'F3') {
+            event.preventDefault();
+            overlay.hidden = !overlay.hidden;
+            return;
+        }
+        if (!dialogue.hidden) {
+            if (event.key === 'Escape' || event.code === 'Digit2' || event.code === 'Digit1') {
+                event.preventDefault();
+                choose(event.code === 'Digit1' ? choice : 'exit');
+            }
+            return;
+        }
+        if (role === 'player' && event.key === 'Escape') {
+            event.preventDefault();
+            showMenu(hud.hidden);
+            return;
+        }
+        if (role !== 'superuser') return;
+        if (event.code !== 'Backquote' && !(event.key === 'Escape' && !terminal.hidden)) return;
+        event.preventDefault();
+        terminal.hidden = !terminal.hidden;
+        updateHud();
+        if (terminal.hidden) {
+            input.focus();
+        } else {
+            if (document.pointerLockElement) document.exitPointerLock();
+            input.reset(input.yaw, input.pitch);
+            command.focus();
+        }
+    });
+    terminal.addEventListener('submit', event => {
+        event.preventDefault();
+        if (!joined || role !== 'superuser' || terminal.hidden) return;
+        const line = command.value.trim();
+        if (!line) return;
+        log('> ' + line);
+        connection?.command(line);
+        command.value = '';
+    });
     cameraButton.addEventListener('click', () => { toggleCamera(); input.focus(); });
     geometry.addEventListener('change', updateDebug);
     markers.addEventListener('change', updateDebug);
+    resume.addEventListener('click', () => showMenu(false));
+    ask.addEventListener('click', () => choose(choice));
+    element('exit-conversation').addEventListener('click', () => choose('exit'));
     element('disconnect').addEventListener('click', () => connection?.close());
     window.addEventListener('pagehide', () => connection?.close());
     const resize = () => {
@@ -178,17 +331,33 @@ async function main(): Promise<void> {
     window.addEventListener('resize', resize);
     resize();
     let previous = performance.now();
+    let sampleStart = previous;
+    let frames = 0;
+    let fps = 0;
     world.renderer.setAnimationLoop(() => {
         const now = performance.now();
         const dt = Math.min(0.1, (now - previous) / 1000);
         previous = now;
+        frames++;
+        if (now - sampleStart >= 500) {
+            fps = Math.round(frames * 1000 / (now - sampleStart));
+            frames = 0;
+            sampleStart = now;
+        }
+        if (!overlay.hidden && snapshot) {
+            const player = snapshot.entities.find(entity => entity.id === playerId);
+            const position = player?.position ?? cameras.camera.position.toArray();
+            frameRate.textContent = fps + ' FPS';
+            mapInfo.textContent = snapshot.map_id + ' / ' + (player?.zone ?? snapshot.instance_id);
+            positionInfo.textContent = 'XYZ ' + position.map(value => value.toFixed(2)).join('  ');
+        }
         world.update(dt, playerId, cameras.mode === 'first_person');
         cameras.update(dt, world.position(playerId));
         try {
             world.renderer.render(world.scene, cameras.camera);
         } catch (error) {
             renderFailed = true;
-            playerButton.disabled = observerButton.disabled = true;
+            playerButton.disabled = observerButton.disabled = superuserButton.disabled = true;
             world.renderer.setAnimationLoop(null);
             connection?.close();
             const message = error instanceof Error ? error.message : String(error);
@@ -199,16 +368,16 @@ async function main(): Promise<void> {
             console.error(error);
             return;
         }
-        if (joined && now - lastSnapshotTime > 2000) {
+        if (joined && !snapshot?.paused && now - lastSnapshotTime > 2000) {
             notice.textContent = 'Waiting for live server snapshots…';
             notice.hidden = false;
         } else if (notice.textContent === 'Waiting for live server snapshots…') notice.hidden = true;
     });
     window.setInterval(() => {
-        if (joined && role === 'player') connection?.move(input.forward, input.strafe, input.yaw);
+        if (joined && dialogue.hidden && snapshot?.controlled_id != null) connection?.move(input.forward, input.strafe, input.yaw);
     }, 50);
     status.textContent = 'WebGPU ready. Choose a session.';
-    playerButton.disabled = observerButton.disabled = false;
+    playerButton.disabled = observerButton.disabled = superuserButton.disabled = false;
 }
 
 main().catch(error => {

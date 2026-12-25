@@ -1,0 +1,9 @@
+{
+  "map": "test_world",
+  "spawn": [-20, 16],
+  "elements": [
+    {"item":"patrol","alias":"patrol","position":[8,-15],"route":[[8,-15],[18,-15],[18,5],[8,5]]},
+    {"item":"guard","alias":"west","position":[-20,-5]},
+    {"item":"guard","alias":"east","position":[-16,-5]}
+  ]
+}

@@ -29,15 +29,15 @@ export function sessions(baseUrl) {
         return { socket, ready, waitFor, send: message => socket.send(JSON.stringify(message)) };
     }
 
-    async function join(role, observerToken) {
+    async function join(role, observerToken, instance_id) {
         const client = connect();
         await client.ready;
-        client.send({ type: 'hello', version: 1, role, ...(observerToken ? { token: observerToken } : {}) });
+        client.send({ type: 'hello', version: 4, role, ...(observerToken ? { token: observerToken } : {}) });
         const welcome = await client.waitFor(m => m.type === 'welcome');
         assert.equal(welcome.tick_hz, 10);
-        client.send({ type: 'join_instance', instance_id: 'instance_001' });
+        client.send({ type: 'join_instance', instance_id });
         const joined = await client.waitFor(m => m.type === 'joined');
-        return { ...client, id: joined.player_id };
+        return { ...client, id: joined.npc_id, command: line => client.send({ type: 'command', line }) };
     }
 
     function close() {

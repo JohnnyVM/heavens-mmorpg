@@ -1,0 +1,3 @@
+/world {"resource":"world1","alias":"live"}
+/time {"world":"live","instance":"village","args":"resume"}
+/portal {"world":"live"}

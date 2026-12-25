@@ -1,0 +1,17 @@
+{
+  "entry": "village",
+  "instances": {
+    "village": "encounter",
+    "arena": "arena",
+    "chase": "arena",
+    "flee": "arena",
+    "wounded": "arena",
+    "cooldown": "arena",
+    "combat": "arena",
+    "distant": "arena",
+    "near": "arena",
+    "spawn": "arena",
+    "farm": "village",
+    "crossing": "arena"
+  }
+}

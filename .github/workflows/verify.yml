@@ -1,4 +1,4 @@
-name: Verify Milestone A
+name: Verify Heavens
 on: [push, pull_request]
 
 jobs:
@@ -20,19 +20,19 @@ jobs:
           cargo build --workspace --locked
       - name: Map tests
         run: python3 tests/test_map.py
-      - name: Deterministic encounter scenarios
-        run: node tests/scenarios/run.mjs
       - name: Client build
         working-directory: client
         run: |
           npm ci
           npm run build
           node ../tests/wasm_smoke.mjs
+      - name: Script and instance integration tests
+        run: node tests/instances.mjs
       - name: Protocol integration test
         env:
           HEAVENS_OBSERVER_TOKEN: ci-observer-token
         run: |
-          target/debug/heavens-server &
+          target/debug/heavens-server --script scripts/normal.hvn &
           server_pid=$!
           trap 'kill "$server_pid" 2>/dev/null || true' EXIT
           for i in {1..30}; do
@@ -53,13 +53,13 @@ jobs:
           node-version: '22'
       - name: Build and start containers
         run: docker compose up --build --wait --wait-timeout 90
-      - name: Verify static assets and health through Nginx
+      - name: Verify static assets and health through the portal
         run: |
           curl -fsS "$HEAVENS_HTTP_URL/" -o /tmp/heavens-index.html
           grep -q 'Heavens' /tmp/heavens-index.html
-          curl -fsS "$HEAVENS_HTTP_URL/maps/test_world/test_world.json" | cmp - maps/test_world/test_world.json
-          curl -fsS "$HEAVENS_HTTP_URL/maps/test_world/test_world.glb" | cmp - maps/test_world/test_world.glb
-      - name: Protocol integration through Nginx
+          curl -fsS "$HEAVENS_HTTP_URL/maps/village/village.json" | cmp - resources/maps/village/village.json
+          curl -fsS "$HEAVENS_HTTP_URL/maps/village/village.glb" | cmp - resources/maps/village/village.glb
+      - name: Protocol integration through the portal
         run: node tests/smoke.mjs
       - name: Container logs on failure
         if: failure()

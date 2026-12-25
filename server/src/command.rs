@@ -1,0 +1,228 @@
+use crate::protocol::{AttackKind, MobState, Stats};
+use serde::Deserialize;
+use std::num::NonZeroU32;
+
+pub type Result<T> = std::result::Result<T, String>;
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Privilege {
+    Guest,
+    Superuser,
+    Operator,
+}
+
+#[derive(Default, Deserialize)]
+pub struct Scope {
+    pub world: Option<String>,
+    pub instance: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum InstanceAction {
+    List,
+    Create,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ClockAction {
+    Stop,
+    Resume,
+    Advance,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ControlAction {
+    Take,
+    Release,
+}
+
+#[derive(Clone, Copy, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Item {
+    Adventurer,
+    Guard,
+    Patrol,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Placement {
+    pub item: Item,
+    pub alias: String,
+    pub position: [f32; 2],
+    #[serde(default)]
+    pub angle: f32,
+    pub level: Option<NonZeroU32>,
+    pub route: Option<Vec<[f32; 2]>>,
+    pub dialogue: Option<DialogueKind>,
+    #[serde(default)]
+    pub stats: Stats,
+    #[serde(default)]
+    pub peaceful: bool,
+}
+
+#[derive(Clone, Copy, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DialogueKind {
+    Guide,
+}
+
+#[derive(Deserialize)]
+pub struct Patch {
+    pub stats: Option<Stats>,
+    pub level: Option<NonZeroU32>,
+    pub position: Option<[f32; 2]>,
+    pub angle: Option<f32>,
+    pub hp: Option<u32>,
+    pub mana: Option<u32>,
+    pub stamina: Option<u32>,
+    pub immobilized: Option<bool>,
+}
+
+#[derive(Deserialize)]
+pub struct Conditions {
+    pub stats: Option<Stats>,
+    pub tick: Option<u64>,
+    pub paused: Option<bool>,
+    pub exists: Option<bool>,
+    pub level: Option<NonZeroU32>,
+    pub position: Option<[f32; 2]>,
+    pub tolerance: Option<f32>,
+    pub angle: Option<f32>,
+    pub hp: Option<u32>,
+    pub mana: Option<u32>,
+    pub stamina: Option<u32>,
+    pub immobilized: Option<bool>,
+    pub state: Option<MobState>,
+    pub target: Option<String>,
+    pub distance_from: Option<String>,
+    pub min_distance: Option<f32>,
+    pub max_distance: Option<f32>,
+    pub respawn_ticks: Option<u64>,
+    pub action: Option<String>,
+    pub result: Option<String>,
+    pub talking_to: Option<String>,
+    pub options: Option<Vec<crate::protocol::Choice>>,
+    pub reply: Option<String>,
+}
+
+// The registry defines the argument schema, parser, help and access policy together.
+macro_rules! commands {
+    ($($name:literal => $variant:ident($args:ident, $access:ident) { $($fields:tt)* })*) => {
+        $(#[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        pub struct $args { $($fields)* })*
+        pub enum Command { $($variant($args)),* }
+        impl Command {
+            pub fn parse(line: &str, privilege: Privilege) -> Result<Self> {
+                let line = line.trim();
+                let (name, body) = line.split_once(char::is_whitespace).unwrap_or((line, "{}"));
+                let body = body.trim();
+                if !body.starts_with('{') { return Err("expected a JSON object".into()); }
+                match name {
+                    $($name => {
+                        if privilege < Privilege::$access { return Err("permission denied".into()); }
+                        serde_json::from_str::<$args>(body).map(Self::$variant).map_err(|e| e.to_string())
+                    })*
+                    _ => Err(format!("unknown command {name}")),
+                }
+            }
+            pub fn help(privilege: Privilege) -> Vec<&'static str> {
+                [$((Privilege::$access, $name)),*].into_iter()
+                    .filter_map(|(access, name)| (privilege >= access).then_some(name)).collect()
+            }
+        }
+    }
+}
+
+commands! {
+    "/help" => Help(HelpArgs, Guest) {}
+    "/world" => World(WorldArgs, Operator) { pub alias: String, pub resource: Option<String> }
+    "/portal" => Portal(PortalArgs, Operator) { pub world: String, pub port: Option<u16> }
+    "/instance" => Instance(InstanceArgs, Operator) {
+        pub args: InstanceAction, pub world: Option<String>, pub alias: Option<String>,
+        pub map: Option<String>, pub spawn: Option<[f32;2]>, pub entry: Option<bool>
+    }
+    "/time" => Time(TimeArgs, Operator) {
+        #[serde(flatten)] pub scope: Scope, pub args: ClockAction, pub ticks: Option<u32>
+    }
+    "/create" => Create(CreateArgs, Superuser) {
+        #[serde(flatten)] pub scope: Scope, #[serde(flatten)] pub placement: Placement
+    }
+    "/spawn" => Spawn(SpawnArgs, Superuser) {
+        #[serde(flatten)] pub scope: Scope, #[serde(flatten)] pub placement: Placement
+    }
+    "/remove" => Remove(RemoveArgs, Superuser) { #[serde(flatten)] pub scope: Scope, pub alias: String }
+    "/control" => Control(ControlArgs, Superuser) {
+        #[serde(flatten)] pub scope: Scope, pub alias: String, pub args: ControlAction
+    }
+    "/stats" => Stats(StatsArgs, Superuser) {
+        #[serde(flatten)] pub scope: Scope,
+        pub strength: Option<u16>, pub agility: Option<u16>, pub intelligence: Option<u16>,
+        pub luck: Option<u16>, pub resistance: Option<u16>
+    }
+    "/set" => Set(SetArgs, Operator) {
+        #[serde(flatten)] pub scope: Scope, pub alias: String, #[serde(flatten)] pub patch: Patch
+    }
+    "/verify" => Verify(VerifyArgs, Operator) {
+        #[serde(flatten)] pub scope: Scope, pub alias: Option<String>, #[serde(flatten)] pub conditions: Box<Conditions>
+    }
+    "/move" => Move(MoveArgs, Guest) {
+        #[serde(flatten)] pub scope: Scope, pub alias: Option<String>, pub forward: f32, pub strafe: f32
+    }
+    "/aim" => Aim(AimArgs, Guest) {
+        #[serde(flatten)] pub scope: Scope, pub alias: Option<String>, pub angle: f32
+    }
+    "/talk" => Talk(TalkArgs, Guest) {
+        #[serde(flatten)] pub scope: Scope, pub alias: Option<String>
+    }
+    "/choose" => Choose(ChooseArgs, Guest) {
+        #[serde(flatten)] pub scope: Scope, pub alias: Option<String>, pub choice: crate::protocol::Choice
+    }
+    "/attack" => Attack(AttackArgs, Guest) {
+        #[serde(flatten)] pub scope: Scope, pub alias: Option<String>, pub kind: AttackKind
+    }
+    "/gesture_start" => GestureStart(StartArgs, Guest) {
+        #[serde(flatten)] pub scope: Scope, pub alias: Option<String>
+    }
+    "/gesture_finish" => GestureFinish(FinishArgs, Guest) {
+        #[serde(flatten)] pub scope: Scope, pub alias: Option<String>, pub points: Vec<[f32;2]>
+    }
+}
+impl Command {
+    pub fn scope(&self) -> Option<&Scope> {
+        match self {
+            Self::Time(a) => Some(&a.scope),
+            Self::Create(a) => Some(&a.scope),
+            Self::Spawn(a) => Some(&a.scope),
+            Self::Talk(a) => Some(&a.scope),
+            Self::Choose(a) => Some(&a.scope),
+            Self::Remove(a) => Some(&a.scope),
+            Self::Control(a) => Some(&a.scope),
+            Self::Stats(a) => Some(&a.scope),
+            Self::Set(a) => Some(&a.scope),
+            Self::Verify(a) => Some(&a.scope),
+            Self::Move(a) => Some(&a.scope),
+            Self::Aim(a) => Some(&a.scope),
+            Self::Attack(a) => Some(&a.scope),
+            Self::GestureStart(a) => Some(&a.scope),
+            Self::GestureFinish(a) => Some(&a.scope),
+            _ => None,
+        }
+    }
+}
+
+pub fn validate_name(name: &str) -> Result<()> {
+    if name.is_empty()
+        || name.len() > 64
+        || !name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+    {
+        return Err(format!("invalid name {name:?}"));
+    }
+    Ok(())
+}
