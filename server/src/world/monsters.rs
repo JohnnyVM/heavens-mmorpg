@@ -162,11 +162,11 @@ impl Entity for Monster {
     }
     fn accepts(&self, input: &Input) -> bool {
         matches!(input, Input::Aim(_) | Input::Move(..))
-            || (!self.peaceful && matches!(input, Input::Attack(AttackKind::Melee)))
+            || (!self.peaceful && matches!(input, Input::UseAttack(AttackKind::Melee, _)))
     }
     fn action(&mut self, input: Input, _map: &Map, tick: u64, _id: u32) -> Option<Strike> {
         match input {
-            Input::Attack(AttackKind::Melee) => self.melee(tick),
+            Input::UseAttack(AttackKind::Melee, _) => self.melee(tick),
             _ => None,
         }
     }

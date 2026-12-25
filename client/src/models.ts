@@ -59,8 +59,79 @@ function slime() {
     return model;
 }
 
+const metal = new THREE.MeshStandardMaterial({ color: 0xb9cbd5, metalness: 0.45, roughness: 0.32 });
+const crystal = new THREE.MeshStandardMaterial({ color: 0x75edff, emissive: 0x157aaa });
+const straw = new THREE.MeshStandardMaterial({ color: 0xd7ae5e });
+
+function equipment(hand: THREE.Group, side: number) {
+    if (side === 1) {
+        for (const name of ['dagger', 'sword', 'mace']) {
+            const weapon = new THREE.Group();
+            weapon.name = name;
+            hand.add(weapon);
+            block(weapon, leather, 0, 0, 0, 0.038, 0.2, 0.04, 0.01);
+            block(weapon, edge, 0, 0.095, 0, 0.16, 0.035, 0.055, 0.009);
+            const length = name === 'dagger' ? 0.25 : 0.54;
+            block(weapon, metal, 0, 0.1 + length / 2, 0, 0.06, length, 0.022, 0.008);
+            if (name === 'mace') {
+                mesh(weapon, new THREE.IcosahedronGeometry(0.1), metal, 0, length + 0.1, 0);
+            } else {
+                mesh(weapon, new THREE.ConeGeometry(0.034, 0.082, 4), metal, 0, length + 0.14, 0);
+            }
+        }
+        return;
+    }
+    const book = new THREE.Group();
+    book.name = 'book';
+    book.rotation.x = -0.5;
+    hand.add(book);
+    block(book, leather, 0, 0.12, -0.04, 0.25, 0.32, 0.06, 0.012);
+    block(book, edge, 0, 0.12, -0.04, 0.23, 0.305, 0.065, 0.008);
+    block(book, cloth, 0, 0.12, 0, 0.24, 0.31, 0.02, 0.008);
+    mesh(book, new THREE.OctahedronGeometry(0.055), crystal, 0, 0.13, 0.023);
+    const bow = new THREE.Group();
+    bow.name = 'bow';
+    hand.add(bow);
+    const points = [-1, -0.7, -0.35, 0, 0.35, 0.7, 1].map(y =>
+        new THREE.Vector3(0, y * 0.62, 0.24 * y * y));
+    mesh(bow, new THREE.TubeGeometry(new THREE.CatmullRomCurve3(points), 30, 0.019, 8), leather, 0, 0, 0);
+    for (const sign of [-1, 1]) {
+        const string = mesh(bow, new THREE.CylinderGeometry(0.003, 0.003, 1, 5), edge, 0, 0, 0);
+        string.name = 'string' + sign;
+    }
+    const arrow = new THREE.Group();
+    arrow.name = 'arrow';
+    bow.add(arrow);
+    mesh(arrow, new THREE.CylinderGeometry(0.009, 0.009, 0.65, 6), straw, 0, 0, 0).rotation.x = Math.PI / 2;
+    mesh(arrow, new THREE.ConeGeometry(0.024, 0.07, 6), metal, 0, 0, -0.36).rotation.x = -Math.PI / 2;
+}
+
+function practice(bullseye: boolean) {
+    const model = new THREE.Group();
+    block(model, leather, 0, 0.08, 0, 0.65, 0.16, 0.55, 0.03);
+    block(model, leather, 0, 0.75, 0, 0.13, 1.5, 0.13, 0.015);
+    if (bullseye) {
+        const red = new THREE.MeshStandardMaterial({ color: 0xbb3423 });
+        const ivory = new THREE.MeshStandardMaterial({ color: 0xffe6ba });
+        for (let i = 0; i < 5; i++) {
+            mesh(model, new THREE.CylinderGeometry(0.62 - i * 0.12, 0.62 - i * 0.12, 0.09, 40),
+                i % 2 ? ivory : red, 0, 1.45, 0.08 + i * 0.012).rotation.x = Math.PI / 2;
+        }
+    } else {
+        block(model, leather, 0, 1.24, 0, 1.22, 0.1, 0.1, 0.016);
+        block(model, straw, 0, 1.15, 0, 0.57, 0.77, 0.36, 0.12);
+        oval(model, straw, 0, 1.74, 0, 0.175, 0.21, 0.17);
+        for (const y of [0.87, 1.42]) block(model, leather, 0, y, 0, 0.58, 0.05, 0.37, 0.015);
+        block(model, cloth, 0, 1.27, 0.185, 0.29, 0.25, 0.025, 0.01);
+        block(model, edge, 0, 1.27, 0.2, 0.12, 0.12, 0.025, 0.01).rotation.z = Math.PI / 4;
+    }
+    return model;
+}
+
 function fist(side: number) {
     const hand = new THREE.Group();
+    hand.name = "hand";
+    equipment(hand, side);
     block(hand, skin, 0, 0, 0, 0.093, 0.1, 0.105, 0.025);
     for (let i = 0; i < 4; i++) {
         const y = 0.036 - i * 0.024;
@@ -155,6 +226,8 @@ function adventurer() {
         [0.171, 0], [0.17, 0.1], [0.19, 0.24], [0.218, 0.36],
         [0.221, 0.41], [0.205, 0.45], [0.154, 0.48], [0.075, 0.5],
     ];
+    const armor = block(torso, metal, 0, 0.29, 0, 0.49, 0.39, 0.34, 0.08);
+    armor.name = 'armor';
     const tunic = mesh(torso, new THREE.LatheGeometry(profile.map(([r, y]) => new THREE.Vector2(r, y)), 24),
         cloth, 0, 0, 0);
     tunic.scale.z = 0.68;
@@ -174,6 +247,8 @@ function adventurer() {
     return model;
 }
 
+export const dummyModel = practice(false);
+export const bullseyeModel = practice(true);
 export const slimeModel = slime();
 export const adventurerModel = adventurer();
 export const hands = [-1, 1].map(firstPersonArm);

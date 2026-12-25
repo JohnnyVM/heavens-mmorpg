@@ -2,6 +2,7 @@ import './style.css';
 import { CameraManager } from './camera';
 import { Input } from './input';
 import { Connection } from './network';
+import { RpgMenu, attributes } from './rpg';
 import type { Choice, Dialogue, EntityState, Role, ServerMessage, Snapshot } from './protocol';
 import { WorldRenderer } from './rendering';
 
@@ -34,7 +35,9 @@ async function main(): Promise<void> {
     const mapInfo = element('map-info');
     const positionInfo = element('position-info');
     const characterStats = element('character-stats');
-    const statNames = ['strength', 'agility', 'intelligence', 'luck', 'resistance'] as const;
+    const invitation = element('invitation');
+    let inviter: number | null = null;
+    const rpg = new RpgMenu(line => connection?.command(line));
     const debugPanel = element('debug');
     const geometry = element<HTMLInputElement>('geometry');
     const markers = element<HTMLInputElement>('markers');
@@ -44,7 +47,7 @@ async function main(): Promise<void> {
     const dialogue = element('dialogue');
     const ask = element<HTMLButtonElement>('ask');
     const resume = element('resume');
-    const labels = { information: 'Get information', another: 'Ask another question', again: 'Ask again', exit: 'Exit conversation' };
+    const labels = { information: 'Get information', another: 'Ask another question', again: 'Ask again', invite: 'Invite to party', exit: 'Exit conversation' };
     let choice: Choice = 'information';
     const feedback = element('feedback');
     const encounter = element('encounter');
@@ -81,7 +84,8 @@ async function main(): Promise<void> {
         controls.textContent = role === 'observer'
             ? 'WASD fly · Q/E down/up · Shift boost · Click scene to lock mouse, or drag to look · Esc unlock'
             : 'WASD move · Click to lock mouse or drag to look · Esc menu · E talk\n' +
-              'F punch · R ranged · Hold G and draw ↑ for Bolt or V to heal. Release to cast.';
+              'F or left click · Melee   I · Inventory\\n' +
+              'Hold right click to draw a spell or aim a bow. Release to use.';
         if (role === 'superuser') controls.textContent += '\nC switch camera · ~ console';
     }
     function releaseInput(): void {
@@ -93,8 +97,15 @@ async function main(): Promise<void> {
         hud.hidden = !open;
         if (open) {
             releaseInput();
+            if (snapshot && playerId !== null) {
+                const player = snapshot.entities.find(e => e.id === playerId);
+                if (player) rpg.update(player, snapshot);
+            }
             resume.focus();
-        } else input.focus();
+        } else {
+            rpg.close();
+            input.focus();
+        }
         updateHud();
     }
 
@@ -130,9 +141,18 @@ async function main(): Promise<void> {
 
     function updateCombat(player: EntityState, frame: Snapshot): void {
         const status = player.adventurer;
-        input.combatEnabled = player.hp > 0;
+        input.combatEnabled = player.hp > 0 && !player.character?.change;
+        input.bow = player.character?.equipment.left === 'bow';
+        rpg.update(player, frame);
+        inviter = status?.invitation ?? null;
+        invitation.hidden = inviter === null;
+        if (inviter !== null) {
+            element('inviter').textContent = frame.entities.find(e => e.id === inviter)?.alias + ' invited you to a party';
+        }
         showDialogue(frame.controlled_id === player.id ? status?.dialogue ?? null : null, frame);
         meters[0].max = player.max_hp;
+        meters[1].max = player.derived?.max_mana ?? 100;
+        meters[2].max = player.derived?.max_stamina ?? 100;
         const values = [player.hp, status?.mana ?? 0, status?.stamina ?? 0];
         meters.forEach((meter, index) => {
             meter.parentElement!.hidden = index > 0 && !status;
@@ -147,11 +167,17 @@ async function main(): Promise<void> {
             return `${e.alias} #${e.id} · Lv ${e.level} · ${e.hp}/${e.max_hp} · ${e.mob!.state}${focus}`;
         }).join('\n');
         const last = status?.last_action;
+        const target = frame.entities.find(e => e.id === last?.target_id);
         const result = last && frame.tick - last.tick < 25 && last.action !== 'talk'
-            ? `${last.action} · ${last.result}${last.target_id ? ` #${last.target_id} (${last.amount})` : ''}` : '';
+            ? last.damage_type
+                ? (target?.alias ?? '') + ' · ' + last.amount + ' ' + last.damage_type + (last.critical ? ' · Critical' : '')
+                : last.action.replaceAll('_', ' ') + ' · ' + last.result.replaceAll('_', ' ') +
+                    (last.result === 'healed' ? ' · +' + last.amount + ' HP' : '')
+            : '';
         feedback.textContent = player.hp === 0 ? `Respawning in ${Math.ceil(player.respawn_ticks / 10)}s`
-            : input.drawing ? 'Draw ↑ or V, then release G' : result;
+            : input.drawing ? input.bow ? 'Draw a line · Release to fire' : 'Draw a gesture · Release to use' : result;
         if (last?.action === 'talk' && frame.tick - last.tick < 25) {
+            if (last.result === 'party_unavailable') feedback.textContent = 'Party full or player already grouped.';
             if (last.result === 'busy') feedback.textContent = 'Already in conversation.';
             if (last.result === 'out_of_reach') feedback.textContent = 'No NPC in reach.';
         }
@@ -187,7 +213,7 @@ async function main(): Promise<void> {
             if (role === 'observer') cameras.startObserver(); else cameras.startPlayer();
             connectPanel.hidden = true;
             hud.hidden = role === 'player';
-            resume.hidden = role !== 'player';
+            resume.hidden = role === 'observer';
             debugPanel.hidden = role !== 'observer';
             combat.hidden = role === 'observer';
             updateDebug();
@@ -217,7 +243,7 @@ async function main(): Promise<void> {
             const player = message.entities.find(entity => entity.id === playerId);
             characterStats.hidden = !player || message.controlled_id !== player.id;
             if (player && !characterStats.hidden) {
-                for (const name of statNames) {
+                for (const name of attributes) {
                     const value = element(name);
                     const text = String(player.stats[name]);
                     if (value.textContent !== text) value.textContent = text;
@@ -228,6 +254,8 @@ async function main(): Promise<void> {
                 metrics.textContent += ` · Position [${player.position.map(v => v.toFixed(2)).join(', ')}]`;
                 updateCombat(player, message);
                 if (message.controlled_id === null) {
+                    element('rpg').hidden = invitation.hidden = true;
+                    inviter = null;
                     input.combatEnabled = false;
                     feedback.textContent = 'Another controller has taken over this NPC.';
                 }
@@ -246,7 +274,7 @@ async function main(): Promise<void> {
         if (connection || renderFailed) return;
         role = selectedRole;
         lastError = '';
-        status.textContent = 'Connecting to the Rust server…';
+        status.textContent = 'Connecting to the Heavens server…';
         playerButton.disabled = observerButton.disabled = superuserButton.disabled = true;
         connection = new Connection(selectedRole, token.value, onMessage, () => {
             connection = null;
@@ -261,7 +289,9 @@ async function main(): Promise<void> {
             cameras.startObserver();
             if (document.pointerLockElement) document.exitPointerLock();
             hud.hidden = crosshair.hidden = notice.hidden = dialogue.hidden = combat.hidden = true;
-            overlay.hidden = prompt.hidden = true;
+            overlay.hidden = prompt.hidden = invitation.hidden = true;
+            inviter = null;
+            rpg.close();
             connectPanel.hidden = false;
             playerButton.disabled = observerButton.disabled = superuserButton.disabled = renderFailed;
             status.textContent = lastError || 'Disconnected. You can connect again.';
@@ -274,7 +304,7 @@ async function main(): Promise<void> {
         start(event.submitter === superuserButton ? 'superuser' : 'observer');
     });
     window.addEventListener('keydown', event => {
-        if (!joined || event.repeat) return;
+        if (!joined || event.repeat || element<HTMLDialogElement>('confirm').open) return;
         if (event.code === 'F3') {
             event.preventDefault();
             overlay.hidden = !overlay.hidden;
@@ -287,7 +317,24 @@ async function main(): Promise<void> {
             }
             return;
         }
+        if (inviter !== null && (event.code === 'Digit1' || event.code === 'Digit2')) {
+            event.preventDefault();
+            respond(event.code === 'Digit1');
+            return;
+        }
+        if (event.code === 'KeyI' && role !== 'observer' && terminal.hidden) {
+            event.preventDefault();
+            const open = hud.hidden || element('inventory').hidden;
+            rpg.select(true);
+            showMenu(open);
+            return;
+        }
+        if (role === 'superuser' && !hud.hidden && terminal.hidden && event.key === 'Escape') {
+            showMenu(false);
+            return;
+        }
         if (role === 'player' && event.key === 'Escape') {
+            if (hud.hidden) rpg.select(false);
             event.preventDefault();
             showMenu(hud.hidden);
             return;
@@ -314,6 +361,12 @@ async function main(): Promise<void> {
         connection?.command(line);
         command.value = '';
     });
+    function respond(accept: boolean) {
+        if (inviter !== null) connection?.command('/party ' + JSON.stringify({ action: accept ? 'accept' : 'decline', inviter }));
+        if (hud.hidden && terminal.hidden) input.focus();
+    }
+    element('accept').onclick = () => respond(true);
+    element('decline').onclick = () => respond(false);
     cameraButton.addEventListener('click', () => { toggleCamera(); input.focus(); });
     geometry.addEventListener('change', updateDebug);
     markers.addEventListener('change', updateDebug);
@@ -351,7 +404,7 @@ async function main(): Promise<void> {
             mapInfo.textContent = snapshot.map_id + ' / ' + (player?.zone ?? snapshot.instance_id);
             positionInfo.textContent = 'XYZ ' + position.map(value => value.toFixed(2)).join('  ');
         }
-        world.update(dt, playerId, cameras.mode === 'first_person');
+        world.update(dt, playerId, cameras.mode === 'first_person', input.drawing && input.bow);
         cameras.update(dt, world.position(playerId));
         try {
             world.renderer.render(world.scene, cameras.camera);

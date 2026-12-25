@@ -4,7 +4,7 @@ body { margin: 0; overflow: hidden; }
 #viewport, #viewport canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
 .panel { position: absolute; z-index: 1; background: #111d23ed; border: 1px solid #53696b; padding: 18px; border-radius: 12px; box-shadow: 0 12px 40px #0005; }
 #connect { top: 50%; left: 50%; transform: translate(-50%, -50%); width: min(390px, 94vw); }
-#hud { left: 14px; top: 14px; width: min(350px, 90vw); max-height: 90vh; overflow: auto; }
+#hud { left: 14px; top: 14px; width: min(410px, 90vw); max-height: 90vh; overflow: auto; }
 h1, h2 { margin: 6px 0 12px; font-weight: 600; }
 p { font-size: 14px; line-height: 1.45; }
 .eyebrow { color: #9dc2bd; font-size: 11px; letter-spacing: .12em; font-weight: 600; margin: 0; }
@@ -55,7 +55,7 @@ pre { font-size: 11px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .resources { position: static; display: grid; gap: 5px; padding: 10px 14px; }
 .resources label {
     display: grid;
-    grid-template-columns: 4.5em minmax(0, 1fr) 3ch;
+    grid-template-columns: 4.5em minmax(0, 1fr) 5ch;
     align-items: center;
     gap: 10px;
     margin: 0;
@@ -82,6 +82,19 @@ meter::-moz-meter-bar { background: var(--fill); }
 #gesture { position: absolute; inset: 0; margin: auto; width: min(360px, 85vmin); height: auto; pointer-events: none; background: #102331b8; border: 1px solid #8fc5e4; border-radius: 12px; }
 
 
+#rpg { border-top: 1px solid #53696b; padding-top: 6px; }
+.tabs, .rpg-row { display: flex; align-items: center; gap: 8px; }
+.rpg-row { justify-content: space-between; font-size: 14px; padding: 3px 0; }
+.rpg-row button { width: auto; margin: 0; padding: 4px 10px; }
+#rpg p { margin: 8px 0; }
+#rpg summary { cursor: pointer; color: #b7dad1; }
+#rpg h3 { font-size: 15px; color: #ffda91; margin: 12px 0 6px; }
+#rpg .tabs button[aria-pressed=true] { background: #476966; border-color: #b7dad1; }
+#invitation { top: 16px; left: 50%; transform: translateX(-50%); }
+#confirm { max-width: min(380px, 90vw); color: inherit; }
+#confirm::backdrop { background: #0007; }
+#swap { padding: 7px; background: #111d23ed; text-align: center; border-radius: 6px; font-size: 14px; }
+#swap progress { width: 40%; vertical-align: middle; }
 #terminal { bottom: 18px; left: 50%; transform: translateX(-50%); width: min(660px, 94vw); z-index: 3; }
 #output { max-height: 32vh; overflow-y: auto; font-size: 13px; }
 #command { width: 100%; padding: 8px; font-family: monospace; }

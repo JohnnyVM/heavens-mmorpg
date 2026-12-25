@@ -48,6 +48,27 @@
       ]
     },
     {
+      "item": "dummy",
+      "alias": "dummy-west",
+      "position": [-4, 16]
+    },
+    {
+      "item": "dummy",
+      "alias": "dummy-east",
+      "position": [0, 16]
+    },
+    {
+      "item": "bullseye",
+      "alias": "bullseye",
+      "position": [6, 11]
+    },
+    {
+      "item": "guard",
+      "alias": "dungeon-guard",
+      "position": [-20, -19],
+      "level": 5
+    },
+    {
       "item": "adventurer",
       "alias": "guide",
       "position": [

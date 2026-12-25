@@ -12,7 +12,7 @@ try {
     assert.equal(await (await fetch(new URL('/health', baseUrl))).text(), 'ok');
     const denied = connect();
     await denied.ready;
-    denied.send({ type: 'hello', version: 4, role: 'observer', token: `${token}-wrong` });
+    denied.send({ type: 'hello', version: 5, role: 'observer', token: `${token}-wrong` });
     assert.equal((await denied.waitFor(m => m.type === 'error')).code, 'access_denied');
     const observer = await join('observer', token);
     assert.equal(observer.id, null);
@@ -51,9 +51,9 @@ try {
     assert.equal(entity(start, 2).mob.state, 'guard');
     player.command('/attack {"kind":"ranged","damage":999}');
     assert.match((await player.waitFor(m => m.type === 'error')).message, /unknown field/);
-    player.command('/gesture_finish {"points":[[0,0],[0,-2]]}');
-    assert.equal((await player.waitFor(m => m.type === 'error')).message, 'invalid input');
-    player.command('/attack {"kind":"ranged"}');
+    player.command('/attack {"kind":"bolt","data":{"pitch":2,"draw_started_at_ms":1,"draw_ms":100}}');
+    assert.equal((await player.waitFor(m => m.type === 'error')).message, 'invalid attack data');
+    player.command('/attack {"kind":"melee"}');
     const protectedFrame = await player.waitFor(m => m.type === 'snapshot' && entity(m, player.id)?.adventurer.last_action?.result === 'protected');
     assert.equal(entity(protectedFrame, player.id).adventurer.stamina, 100);
     assert.equal(entity(start, 1).zone, 'Meadow');

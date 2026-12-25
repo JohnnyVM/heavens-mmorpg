@@ -9,7 +9,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - name: Rust tests and build
+      - name: Heavens server and world-display tests and build
         run: |
           rustup update stable
           rustup target add wasm32-unknown-unknown

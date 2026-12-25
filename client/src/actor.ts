@@ -1,6 +1,6 @@
 import * as THREE from 'three/webgpu';
-import type { EntityState } from './protocol';
-import { adventurerModel, hands, slimeModel } from './models';
+import type { EntityState, Equipment } from './protocol';
+import { adventurerModel, hands, slimeModel, dummyModel, bullseyeModel } from './models';
 
 const shadow = new THREE.MeshBasicMaterial({
     color: 0x1e2b27, transparent: true, opacity: 0.26, depthWrite: false,
@@ -21,6 +21,8 @@ export class Actor {
     private readonly legs: THREE.Object3D[] = [];
     private readonly gel?: THREE.Mesh<THREE.BufferGeometry, THREE.MeshPhysicalMaterial>;
     private readonly core?: THREE.Object3D;
+    private equipment?: Equipment;
+    private bowTension = 0;
     private actionTick = -1;
     private hitTick = -1;
     private punchTime = 1;
@@ -36,7 +38,9 @@ export class Actor {
         this.target = new THREE.Vector3(...state.position);
         this.root.position.copy(this.target);
         this.root.rotation.y = this.yaw = state.yaw;
-        this.body = (state.mob ? slimeModel : adventurerModel).clone();
+        const model = state.type === 'dummy' ? dummyModel : state.type === 'bullseye' ? bullseyeModel
+            : state.mob ? slimeModel : adventurerModel;
+        this.body = model.clone();
         this.shade.rotation.x = -Math.PI / 2;
         this.shade.position.y = 0.023;
         this.shade.scale.set(state.mob ? 0.35 : 0.41, state.mob ? 0.35 : 0.32, 1);
@@ -46,7 +50,7 @@ export class Actor {
             this.gel.material = this.gel.material.clone();
             this.core = this.body.getObjectByName('core')!;
             this.stride = state.id * 2.4;
-        } else {
+        } else if (state.adventurer) {
             this.torso = this.body.getObjectByName('torso')!;
             this.arms = sides.map(side => this.torso!.getObjectByName('arm' + side)!);
             this.legs = sides.map(side => this.body.getObjectByName('leg' + side)!);
@@ -61,6 +65,7 @@ export class Actor {
         this.target.set(...state.position);
         this.yaw = state.yaw;
         this.root.visible = state.hp > 0;
+        this.equipment = state.character?.equipment;
         this.chasing = !!state.mob?.target_id;
         this.attacking = state.mob?.state === 'attack';
         if (state.last_hit_tick !== null && this.hitTick !== state.last_hit_tick) {
@@ -70,9 +75,9 @@ export class Actor {
         const action = state.adventurer?.last_action;
         if (action && action.tick !== this.actionTick) {
             this.actionTick = action.tick;
-            if (action.action === 'melee' && tick - action.tick < 4 &&
+            if ((action.action === 'melee' || action.action === 'heavy_strike') && tick - action.tick < 4 &&
                 ['hit', 'miss', 'protected'].includes(action.result)) {
-                this.side *= -1;
+                this.side = this.equipment?.right ? 1 : -this.side;
                 this.punchTime = 0;
             }
         }
@@ -82,7 +87,7 @@ export class Actor {
         }
     }
 
-    animate(dt: number, speed: number, firstPerson: boolean) {
+    animate(dt: number, speed: number, firstPerson: boolean, drawing: boolean) {
         this.body.visible = !firstPerson || this.isAdventurer;
         this.shade.visible = !firstPerson;
         this.elapsed += dt;
@@ -104,6 +109,14 @@ export class Actor {
             return;
         }
 
+        if (!this.torso || !this.equipment) {
+            this.body.rotation.x = Math.max(0, 1 - this.hitTime / 0.3) * -0.07;
+            return;
+        }
+        const bow = this.equipment.left === 'bow';
+        const tension = drawing && bow ? 1 : 0;
+        this.bowTension += (tension - this.bowTension) * (1 - Math.exp(-dt * (tension ? 9 : 32)));
+        this.torso.getObjectByName('armor')!.visible = !!this.equipment.armor;
         const swing = Math.sin(this.stride) * this.pace;
         const bob = 0.014 * Math.sin(this.elapsed * 3) + 0.04 * Math.abs(swing);
         const t = this.punchTime;
@@ -122,11 +135,37 @@ export class Actor {
             const arm = this.arms[i];
             arm.rotation.set(0.08 - 0.3 * step + 1.35 * punch, -side * 0.1 * punch, side * 0.06);
             this.elbows[i].rotation.x = 0.34 * (1 - punch) + 0.1 * Math.abs(step);
+            const hand = firstPerson ? hands[i] : this.elbows[i].getObjectByName('hand')!;
+            const equipped = i ? this.equipment.right : this.equipment.left;
+            for (const part of hand.children) {
+                if (part.name) part.visible = part.name === equipped;
+            }
+            if (bow && !i) {
+                const pull = this.bowTension * 0.35;
+                const arrow = hand.getObjectByName('arrow')!;
+                arrow.visible = this.bowTension > 0.04;
+                arrow.position.z = pull - 0.085;
+                for (const sign of sides) {
+                    const string = hand.getObjectByName('string' + sign)!;
+                    string.position.set(0, sign * 0.31, 0.24 + pull / 2);
+                    string.scale.y = Math.hypot(0.62, pull);
+                    string.rotation.x = -sign * Math.atan2(pull, 0.62);
+                }
+            }
+            if (bow) {
+                arm.rotation.x = i ? 0.85 - this.bowTension * 0.45 : 1.15;
+                this.elbows[i].rotation.x = i ? 0.6 : 0.3;
+            }
             if (firstPerson) {
-                const hand = hands[i];
                 hand.position.set(side * (0.29 - 0.21 * punch), -0.32 + 0.16 * punch + bob * 0.42,
                     -0.55 - 0.37 * punch + side * swing * 0.017);
                 hand.rotation.set(0.39 + 0.08 * punch, side * (0.33 + 0.04 * punch), side * (0.34 + 0.47 * punch));
+                if (bow) {
+                    hand.position.set(i ? 0.12 : -0.2, -0.22, i ? -0.68 + this.bowTension * 0.35 : -0.78);
+                    hand.rotation.set(0, 0, 0);
+                } else if (equipped) {
+                    hand.rotation.set(0.12, side * 0.12, side * 0.12);
+                }
             }
         }
     }

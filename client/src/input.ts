@@ -1,12 +1,19 @@
 import type { CombatInput } from './protocol';
+import { recognizeBow, recognizeSpell } from './gestures';
 
-const keys = new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ShiftLeft', 'KeyQ', 'KeyE', 'KeyC', 'KeyF', 'KeyR', 'KeyG']);
+const keys = new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ShiftLeft', 'KeyQ', 'KeyE', 'KeyC', 'KeyF']);
 
 export class Input {
     private readonly keys = new Set<string>();
     private points: [number, number][] = [];
+    private pointer: [number, number] = [0, 0];
     private readonly ink: CanvasRenderingContext2D;
+    private drawStarted = 0;
+    private drawStartedAt = 0;
+    private movedDuringDraw = false;
+    private drawTimer: number | undefined;
     combatEnabled = false;
+    bow = false;
     yaw = 0;
     pitch = 0;
 
@@ -19,9 +26,52 @@ export class Input {
         canvas.tabIndex = 0;
         canvas.addEventListener('pointerdown', event => {
             this.focus();
+            if (event.button === 2 && this.combatEnabled) {
+                this.drawStarted = performance.now();
+                this.drawStartedAt = Date.now();
+                this.movedDuringDraw = !!(this.forward || this.strafe);
+                window.clearTimeout(this.drawTimer);
+                this.drawTimer = window.setTimeout(() => this.clearDrawing(), 3000);
+                this.pointer = [event.clientX, event.clientY];
+                this.points = [[0, 0]];
+                this.ink.clearRect(0, 0, 360, 360);
+                this.ink.beginPath();
+                this.ink.moveTo(180, 180);
+                this.gesture.hidden = false;
+            }
             if (this.locked && this.combatEnabled && !this.drawing && event.button === 0) {
                 this.act({ type: 'attack', kind: 'melee', yaw: this.yaw });
             }
+        });
+        canvas.addEventListener('contextmenu', event => event.preventDefault());
+        window.addEventListener('pointerup', event => {
+            if (event.button !== 2 || !this.drawing) return;
+            const duration = Math.round(performance.now() - this.drawStarted);
+            if (this.points.length >= 2 && duration <= 3000) {
+                const gesture = this.bow ? recognizeBow(this.points) : recognizeSpell(this.points);
+                if (gesture && (!this.movedDuringDraw || this.bow || gesture.kind === 'heavy_strike')) {
+                    if (gesture.kind === 'ranged') {
+                        this.act({ type: 'attack', kind: gesture.kind, yaw: this.yaw,
+                            data: { strength: gesture.strength, offset: gesture.offset, pitch: this.pitch } });
+                    } else if (gesture.kind === 'double_shot') {
+                        this.act({ type: 'attack', kind: gesture.kind, yaw: this.yaw,
+                            data: { strength: gesture.strength, pitch: this.pitch } });
+                    } else if (gesture.kind === 'heavy_strike') {
+                        this.act({ type: 'attack', kind: gesture.kind, yaw: this.yaw });
+                    } else {
+                        const data = {
+                            draw_started_at_ms: this.drawStartedAt, draw_ms: duration,
+                        };
+                        if (gesture.kind === 'bolt' || gesture.kind === 'fire_bolt') {
+                            this.act({ type: 'attack', kind: gesture.kind, yaw: this.yaw,
+                                data: { ...data, pitch: this.pitch } });
+                        } else {
+                            this.act({ type: 'attack', kind: gesture.kind, yaw: this.yaw, data });
+                        }
+                    }
+                }
+            }
+            this.clearDrawing();
         });
         canvas.addEventListener('click', () => { if (!this.drawing) void this.lockPointer(); });
         window.addEventListener('keydown', event => {
@@ -29,37 +79,24 @@ export class Input {
             event.preventDefault();
             if (event.repeat) return;
             this.keys.add(event.code);
-            if (this.forward || this.strafe) this.clearDrawing();
+            if (this.drawing && (this.forward || this.strafe)) this.movedDuringDraw = true;
             if (event.code === 'KeyC') onCameraToggle();
             if (!this.combatEnabled || this.drawing) return;
             if (event.code === 'KeyE') this.act({ type: 'talk', yaw: this.yaw });
-            if (event.code === 'KeyF' || event.code === 'KeyR') {
-                this.act({ type: 'attack', kind: event.code === 'KeyF' ? 'melee' : 'ranged', yaw: this.yaw });
-            }
-            if (event.code === 'KeyG' && !this.forward && !this.strafe) {
-                this.points = [[0, 0]];
-                this.ink.clearRect(0, 0, 360, 360);
-                this.ink.beginPath();
-                this.ink.moveTo(180, 180);
-                this.gesture.hidden = false;
-                this.act({ type: 'gesture_start' });
-            }
+            if (event.code === 'KeyF') this.act({ type: 'attack', kind: 'melee', yaw: this.yaw });
         });
-        window.addEventListener('keyup', event => {
-            this.keys.delete(event.code);
-            if (event.code === 'KeyG' && this.drawing) {
-                if (this.points.length >= 2) this.act({ type: 'gesture_finish', yaw: this.yaw, points: this.points });
-                this.clearDrawing();
-            }
-        });
+        window.addEventListener('keyup', event => { this.keys.delete(event.code); });
         const clear = () => { this.keys.clear(); this.clearDrawing(); };
         window.addEventListener('blur', clear);
         canvas.addEventListener('blur', clear);
         document.addEventListener('visibilitychange', clear);
         document.addEventListener('pointerlockchange', clear);
-        document.addEventListener('mousemove', event => {
+        document.addEventListener('pointermove', event => {
             if (this.drawing) {
-                this.draw(event.movementX, event.movementY);
+                const dx = this.locked ? event.movementX : event.clientX - this.pointer[0];
+                const dy = this.locked ? event.movementY : event.clientY - this.pointer[1];
+                this.pointer = [event.clientX, event.clientY];
+                this.draw(dx, dy);
                 return;
             }
             // Drag to look when a browser does not allow pointer lock.
@@ -71,6 +108,8 @@ export class Input {
 
     get drawing(): boolean { return this.points.length > 0; }
     private clearDrawing(): void {
+        window.clearTimeout(this.drawTimer);
+        this.drawTimer = undefined;
         this.gesture.hidden = true;
         this.points = [];
     }

@@ -80,6 +80,15 @@ def generate(name):
     for area in data["areas"]:
         if area["kind"] == "safe":
             rect("Safe zone", area, 0, 0.015, safe, top_only=True)
+        elif area["kind"] == "training":
+            rect("Training yard", area, 0, 0.015, material("Packed sand", [0.61, 0.43, 0.24]), top_only=True)
+            lane = material("Shooting lane", [0.4, 0.27, 0.13])
+            stripe = material("Distance marker", [0.95, 0.84, 0.55])
+            x, z = area["max"][0] - 4, area["min"][1] + 2
+            box("Lane", x-1.6, x+1.6, 0, 0.019, z, z+15, lane, top_only=True)
+            for distance in (5, 10, 14):
+                mark = z + distance
+                box(f"{distance} m", x-1.6, x+1.6, 0, 0.023, mark-0.04, mark+0.04, stripe, top_only=True)
         elif area["kind"] == "pasture":
             rect("Pasture", area, 0, 0.012, pasture, top_only=True)
     posts = set()
@@ -130,7 +139,7 @@ def generate(name):
                 box("Roof", x - 0.2, end_x + 0.2, y, y + 0.19, z + inset, end_z - inset, tile,
                     omit_bottom=True)
         else:
-            rect(label, obstacle, 0, 2.8, stone)
+            rect(label, obstacle, 0, obstacle["height"], stone)
     x0,z0 = data["bounds"]["min"]
     x1,z1 = data["bounds"]["max"]
     box("North boundary", x0,x1,0,0.65,z0-0.2,z0,border)

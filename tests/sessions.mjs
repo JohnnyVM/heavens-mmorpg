@@ -32,7 +32,7 @@ export function sessions(baseUrl) {
     async function join(role, observerToken, instance_id) {
         const client = connect();
         await client.ready;
-        client.send({ type: 'hello', version: 4, role, ...(observerToken ? { token: observerToken } : {}) });
+        client.send({ type: 'hello', version: 5, role, ...(observerToken ? { token: observerToken } : {}) });
         const welcome = await client.waitFor(m => m.type === 'welcome');
         assert.equal(welcome.tick_hz, 10);
         client.send({ type: 'join_instance', instance_id });

@@ -1,6 +1,6 @@
 # Heavens
 
-The server hosts worlds that players enter through portals.
+The Heavens server hosts worlds that players enter through portals.
 
 ## Language
 
@@ -23,16 +23,16 @@ The spatial layout of an instance, including its terrain, zones and obstacles.
 An area of a map with attributes that affect the rules for elements inside it. Overlapping zones combine their attributes.
 
 **Safe zone**:
-A zone that protects NPCs from combat and excludes monsters.
+A zone where NPCs ignore all damage and monsters cannot enter. Damaging attacks cannot originate there, and an incoming projectile stops on contact with a protected NPC.
 
 **Spawn zone**:
-A zone where arriving or respawning actors may overlap when there is no free position. Once separated, those actors block each other again.
+A zone for arriving or respawning actors. When it is full, the search extends to nearby free positions outside the zone.
 
 **Element**:
 An individual object or entity in an instance. An element can come from the initial list or be added during play.
 
 **Collider**:
-The space an element occupies for movement, which other solid elements cannot pass through. Living NPCs and monsters have solid colliders. Defeated actors are passable.
+The space an element occupies for movement. Living actors have solid colliders that cannot overlap, including on arrival and revival. Defeated actors are passable.
 
 **Entity**:
 An actor in an instance that can receive gameplay commands. Its abilities depend on its type, and its controller can be a user, a script or autonomous behavior.
@@ -55,11 +55,118 @@ A slime monster found in the Village pasture.
 **Pasture**:
 A fenced zone that confines its Porings. NPCs can enter through the opening to fight them.
 
+**Training yard**:
+A Village practice area east of the safe plaza with two dummies and a shooting lane marked at 5, 10 and 14 metres.
+
+**Practice target**:
+A stationary dummy or bullseye that reports damage and critical hits without losing health or awarding XP.
+
 **Adventurer**:
-An NPC with the movement, attacks and gestures available to a guest at login.
+An NPC with a class, a character level and the ability to fight and cast spells.
+
+**Class**:
+An adventurer's role, which helps determine their derived stats.
+
+**Advanced class**:
+A specialization a Novice can choose from level 5 and keep for the rest of the session. Warrior, Archer, Mage and Cleric retain basic abilities and spent attribute points.
+
+**Adventurer ability**:
+An action an adventurer can perform in combat. Melee, Ranged, Bolt, Mend, Heavy Strike, Double Shot, Fire Bolt and Greater Mend are the eight adventurer abilities.
+
+**Attack**:
+A combat action of a particular kind, including healing. Bow shots, Bolt and Fire Bolt launch projectiles that deliver their attacks on impact.
+
+**Projectile**:
+An independent object that travels until it strikes a surface or a living actor's collider, or reaches its flight limit. Arrows and magical projectiles launch from eye height at 20 metres per second along the chosen aim. Gravity pulls arrows down while magical projectiles travel straight.
+
+**Friendly fire**:
+Damage dealt when a melee attack or projectile hits a friendly NPC, including a party member.
+
+**Advanced skill**:
+An ability unlocked on choosing an advanced class and activated by dragging with the right mouse button held. Warriors use Heavy Strike, Archers use Double Shot, Mages use Fire Bolt and Clerics use Greater Mend.
+
+**Bow draw**:
+A line drawn with the right mouse button held that sets the shot's horizontal direction relative to the adventurer's facing. The client recognizes the draw and its length determines the arrow's damage and flight limit, up to 0.7 seconds at full draw.
+
+**Spell gesture**:
+An image drawn while stationary with the right mouse button held that determines which spell the adventurer attempts to cast. Each spell draw has a start time and a duration from press to release.
+
+**Heavy Strike**:
+A Warrior's stronger melee attack with an equipped weapon, triggered by a downward stroke.
+
+**Double Shot**:
+An Archer's attack that fires straight ahead with a bow and doubles the final damage of a single impact. The gesture is a line drawn from left to right and then back from right to left, with the outward stroke setting the strength.
+
+**Fire Bolt**:
+A Mage's attack that channels fire damage through a crystal, triggered by drawing a triangle.
+
+**Greater Mend**:
+A Cleric's spell that heals an aimed party member or the caster when no party member is targeted. The gesture is a heart.
 
 **Novice**:
-The basic adventurer created for a new user at login.
+The starting class that lets players try basic melee, ranged and magical play. A Novice starts with a dagger in one hand, a crystal-bearing book in the other and a basic bow in inventory.
+
+**Character level**:
+An adventurer's single measure of progression across classes, from level 1 to 10.
+
+**Experience (XP)**:
+Progress toward the next character level. A monster's defeat awards XP to the adventurer who landed the last hit, or to that adventurer's party if they belong to one.
+
+**Party**:
+A group of two to four adventurers who share XP from kills by any member. Living members within 20 metres of the defeated monster split the XP equally, with any remainder going to the adventurer who landed the last hit.
+
+**Party invitation**:
+An offer from a player to an ungrouped player to form or join a party. The recipient must accept during the conversation.
+
+**Inventory**:
+The items an adventurer carries.
+
+**Equipment**:
+The items an adventurer has equipped for use.
+
+**Hand slot**:
+One of an adventurer's two places for holding equipment. A dagger occupies one hand and a bow occupies both.
+
+**Crystal**:
+A gem that lets an adventurer channel magic when equipped. The small crystal in the Novice's book channels Bolt and Mend while the book is held.
+
+**Book**:
+An item containing a crystal and examples of spell gestures. The Novice's book illustrates Bolt and Mend without limiting which spells the adventurer can cast.
+
+**Equipment change**:
+An action that allows movement and aiming while blocking attacks and spells. Putting away the current gear takes two seconds for both hands together, and equipping its replacement takes another two seconds.
+
+**Attribute point**:
+A point an adventurer can save or spend to raise one attribute by one. Each level gained grants three points.
+
+**Attribute**:
+One of six primary character values that a player can raise by spending attribute points. The attributes are Strength, Agility, Vitality, Intelligence, Dexterity and Luck.
+
+**Derived stat**:
+A character value determined by class and attributes.
+_Avoid_: Substat
+
+**Health recovery**:
+An adventurer's natural recovery of one HP every ten seconds while alive and below maximum health. The timer starts when HP first drops below maximum and continues through combat and further hits.
+
+**Damage type**:
+The kind of harm an attack inflicts. Physical types are Piercing, Slash and Blunt. Magical types are Fire, Ice, Electric, Poison and Holy.
+
+**Defense**:
+A fixed reduction in incoming physical or magical damage. Sufficient defense can absorb the entire hit.
+
+**Resistance**:
+The percentage of damage a target resists for a particular damage type after defense.
+
+**Holy**:
+The magical damage type that includes light damage.
+_Avoid_: Light as a separate damage type
+
+**Weapon scaling**:
+The bonus to a weapon's base damage from the wielder's attributes. Each weapon has its own multipliers.
+
+**Critical hit**:
+A hit that multiplies damage by 1.5 before defense. A projectile has one chance to land a critical hit based on the attacker's Luck.
 
 **Login**:
 The process of preparing a user's NPC and granting the user control. A returning user's saved NPC includes its location and items. Without persistence, every login starts with a new novice.

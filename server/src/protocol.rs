@@ -1,6 +1,10 @@
+use crate::world::{
+    damage::{DamageType, Resistances},
+    rpg::{Character, Derived},
+};
 use serde::{Deserialize, Serialize};
 
-pub const VERSION: u32 = 4;
+pub const VERSION: u32 = 5;
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -31,6 +35,62 @@ pub enum ClientMessage {
 pub enum AttackKind {
     Melee,
     Ranged,
+    Bolt,
+    Mend,
+    HeavyStrike,
+    DoubleShot,
+    FireBolt,
+    GreaterMend,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AttackData {
+    pub strength: Option<f32>,
+    pub offset: Option<f32>,
+    pub pitch: Option<f32>,
+    pub draw_started_at_ms: Option<u64>,
+    pub draw_ms: Option<u32>,
+}
+
+impl AttackData {
+    pub fn valid_for(self, kind: AttackKind) -> bool {
+        let valid_pitch = self
+            .pitch
+            .is_some_and(|pitch| pitch.is_finite() && pitch.abs() <= 1.5);
+        let valid_draw =
+            self.draw_started_at_ms.is_some() && self.draw_ms.is_some_and(|ms| ms <= 3000);
+        match kind {
+            AttackKind::Ranged => {
+                self.strength
+                    .is_some_and(|value| (0.1..=1.).contains(&value))
+                    && self.offset.is_some_and(|value| {
+                        value.is_finite() && value.abs() <= std::f32::consts::PI
+                    })
+                    && valid_pitch
+                    && self.draw_started_at_ms.is_none()
+                    && self.draw_ms.is_none()
+            }
+            AttackKind::DoubleShot => {
+                self.strength
+                    .is_some_and(|value| (0.1..=1.).contains(&value))
+                    && self.offset.is_none()
+                    && valid_pitch
+                    && self.draw_started_at_ms.is_none()
+                    && self.draw_ms.is_none()
+            }
+            AttackKind::Bolt | AttackKind::FireBolt => {
+                valid_pitch && valid_draw && self.strength.is_none() && self.offset.is_none()
+            }
+            AttackKind::Mend | AttackKind::GreaterMend => {
+                valid_draw
+                    && self.pitch.is_none()
+                    && self.strength.is_none()
+                    && self.offset.is_none()
+            }
+            AttackKind::Melee | AttackKind::HeavyStrike => false,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -53,6 +113,8 @@ pub struct ActionResult {
     pub result: &'static str,
     pub target_id: Option<u32>,
     pub amount: u32,
+    pub damage_type: Option<DamageType>,
+    pub critical: bool,
 }
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
@@ -61,6 +123,7 @@ pub enum Choice {
     Information,
     Another,
     Again,
+    Invite,
     Exit,
 }
 
@@ -77,10 +140,18 @@ pub struct AdventurerStatus {
     pub stamina: u32,
     pub mana: u32,
     pub cooldown_ticks: u64,
-    pub drawing: bool,
+    pub spell_draw: Option<SpellDraw>,
     pub last_action: Option<ActionResult>,
     pub dialogue: Option<Dialogue>,
     pub can_talk: bool,
+    pub invitation: Option<u32>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct SpellDraw {
+    pub started_at_ms: u64,
+    pub duration_ms: u32,
+    pub cast_tick: u64,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -95,6 +166,8 @@ pub enum EntityKind {
     Adventurer,
     Guard,
     Patrol,
+    Dummy,
+    Bullseye,
 }
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
@@ -104,7 +177,8 @@ pub struct Stats {
     pub agility: u16,
     pub intelligence: u16,
     pub luck: u16,
-    pub resistance: u16,
+    pub vitality: u16,
+    pub dexterity: u16,
 }
 
 impl Default for Stats {
@@ -114,7 +188,8 @@ impl Default for Stats {
             agility: 1,
             intelligence: 1,
             luck: 1,
-            resistance: 1,
+            vitality: 1,
+            dexterity: 1,
         }
     }
 }
@@ -125,6 +200,11 @@ pub struct EntityState {
     pub alias: String,
     pub level: std::num::NonZeroU32,
     pub stats: Stats,
+    pub resistances: Resistances,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub character: Option<Character>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub derived: Option<Derived>,
     #[serde(rename = "type")]
     pub kind: EntityKind,
     pub position: [f32; 3],
@@ -142,6 +222,28 @@ pub struct EntityState {
 }
 
 #[derive(Clone, Debug, Serialize)]
+pub struct ProjectileState {
+    pub id: u64,
+    pub kind: &'static str,
+    pub position: [f32; 3],
+    pub velocity: [f32; 3],
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct ProjectileImpact {
+    pub id: u64,
+    pub source_id: u32,
+    pub kind: &'static str,
+    pub origin: [f32; 3],
+    pub position: [f32; 3],
+    pub tick: u64,
+    pub target_id: Option<u32>,
+    pub result: &'static str,
+    pub amount: u32,
+    pub critical: bool,
+}
+
+#[derive(Clone, Debug, Serialize)]
 pub struct Snapshot {
     pub tick: u64,
     pub revision: u64,
@@ -150,6 +252,8 @@ pub struct Snapshot {
     pub map_id: String,
     pub map_revision: u32,
     pub entities: Vec<EntityState>,
+    pub projectiles: Vec<ProjectileState>,
+    pub projectile_impacts: Vec<ProjectileImpact>,
 }
 
 #[derive(Clone, Debug, Serialize)]

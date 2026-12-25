@@ -48,23 +48,19 @@
 /time {"world":"test","instance":"cooldown","args":"advance","ticks":1}
 /verify {"world":"test","instance":"cooldown","alias":"hero","hp":82}
 
-# A ranged hit and a gesture defeat the guard
+# Two spells defeat the guard
 /create {"world":"test","instance":"combat","alias":"hero","item":"adventurer","position":[-20,5]}
 /set {"world":"test","instance":"combat","alias":"hero","immobilized":true}
 /create {"world":"test","instance":"combat","alias":"witness","item":"adventurer","position":[-20,16]}
 /create {"world":"test","instance":"combat","alias":"guard","item":"guard","position":[-20,-5],"level":3}
 /set {"world":"test","instance":"combat","alias":"guard","hp":45}
-/attack {"world":"test","instance":"combat","alias":"hero","kind":"ranged"}
-/time {"world":"test","instance":"combat","args":"advance","ticks":1}
-/verify {"world":"test","instance":"combat","alias":"guard","hp":30,"state":"chase","target":"hero"}
-/verify {"world":"test","instance":"combat","alias":"hero","stamina":82}
-/time {"world":"test","instance":"combat","args":"advance","ticks":5}
-/gesture_start {"world":"test","instance":"combat","alias":"hero"}
-/gesture_finish {"world":"test","instance":"combat","alias":"hero","points":[[0,0],[0,-0.5]]}
-/time {"world":"test","instance":"combat","args":"advance","ticks":1}
-/verify {"world":"test","instance":"combat","alias":"hero","mana":75}
-/verify {"world":"test","instance":"combat","alias":"guard","hp":0,"state":"defeated","respawn_ticks":99}
-/time {"world":"test","instance":"combat","args":"advance","ticks":99}
+/attack {"world":"test","instance":"combat","alias":"hero","kind":"bolt","data":{"pitch":0,"draw_started_at_ms":1,"draw_ms":200}}
+/time {"world":"test","instance":"combat","args":"advance","ticks":6}
+/verify {"world":"test","instance":"combat","alias":"guard","target":"hero"}
+/attack {"world":"test","instance":"combat","alias":"hero","kind":"bolt","data":{"pitch":0,"draw_started_at_ms":1000,"draw_ms":200}}
+/time {"world":"test","instance":"combat","args":"advance","ticks":6}
+/verify {"world":"test","instance":"combat","alias":"guard","hp":0,"state":"defeated"}
+/time {"world":"test","instance":"combat","args":"advance","ticks":100}
 /verify {"world":"test","instance":"combat","alias":"guard","hp":60,"level":3,"state":"guard"}
 
 # Independent clocks and equivalent placement from commands
@@ -131,7 +127,7 @@
 /verify {"world":"test","instance":"spawn","alias":"first","position":[-20,-1]}
 /verify {"world":"test","instance":"spawn","alias":"second","distance_from":"first","min_distance":0.7,"max_distance":0.8}
 
-# Fill the zone, then allow an overlapping arrival to move apart.
+# Fill the zone, then place the arrival outside it without overlapping.
 /remove {"world":"test","instance":"spawn","alias":"second"}
 /create {"world":"test","instance":"spawn","item":"guard","alias":"north","position":[-20,-1.8]}
 /create {"world":"test","instance":"spawn","item":"guard","alias":"south","position":[-20,-0.2]}
@@ -142,14 +138,15 @@
 /create {"world":"test","instance":"spawn","item":"guard","alias":"sw","position":[-20.8,-0.2]}
 /create {"world":"test","instance":"spawn","item":"guard","alias":"se","position":[-19.2,-0.2]}
 /spawn {"world":"test","instance":"spawn","item":"guard","alias":"overflow","position":[-20,-1]}
-/verify {"world":"test","instance":"spawn","alias":"overflow","position":[-20,-1]}
-/remove {"world":"test","instance":"spawn","alias":"north"}
-/control {"world":"test","instance":"spawn","alias":"overflow","args":"take"}
-/move {"world":"test","instance":"spawn","alias":"overflow","forward":1,"strafe":0}
-/time {"world":"test","instance":"spawn","args":"advance","ticks":4}
-/move {"world":"test","instance":"spawn","alias":"overflow","forward":-1,"strafe":0}
-/time {"world":"test","instance":"spawn","args":"advance","ticks":2}
-/verify {"world":"test","instance":"spawn","alias":"overflow","distance_from":"first","min_distance":0.7,"max_distance":0.81}
+/verify {"world":"test","instance":"spawn","alias":"overflow","distance_from":"first","min_distance":0.7}
+/verify {"world":"test","instance":"spawn","alias":"overflow","distance_from":"north","min_distance":0.7}
+/verify {"world":"test","instance":"spawn","alias":"overflow","distance_from":"south","min_distance":0.7}
+/verify {"world":"test","instance":"spawn","alias":"overflow","distance_from":"west","min_distance":0.7}
+/verify {"world":"test","instance":"spawn","alias":"overflow","distance_from":"east","min_distance":0.7}
+/verify {"world":"test","instance":"spawn","alias":"overflow","distance_from":"nw","min_distance":0.7}
+/verify {"world":"test","instance":"spawn","alias":"overflow","distance_from":"ne","min_distance":0.7}
+/verify {"world":"test","instance":"spawn","alias":"overflow","distance_from":"sw","min_distance":0.7}
+/verify {"world":"test","instance":"spawn","alias":"overflow","distance_from":"se","min_distance":0.7}
 
 # A solid actor stops forward movement and permits sliding sideways
 /create {"world":"test","instance":"near","item":"adventurer","alias":"blocker","position":[-20,14.5]}
@@ -162,7 +159,7 @@
 
 # The pen blocks movement and ranged attacks. Its opening permits entry.
 /create {"world":"test","instance":"farm","item":"adventurer","alias":"farmer","position":[-18,1],"angle":-1.5707963}
-/attack {"world":"test","instance":"farm","alias":"farmer","kind":"ranged"}
+/attack {"world":"test","instance":"farm","alias":"farmer","kind":"bolt","data":{"pitch":-0.6,"draw_started_at_ms":1,"draw_ms":200}}
 /move {"world":"test","instance":"farm","alias":"farmer","forward":1,"strafe":0}
 /time {"world":"test","instance":"farm","args":"advance","ticks":4}
 /verify {"world":"test","instance":"farm","alias":"farmer","position":[-17.55,1],"result":"miss"}
@@ -182,7 +179,7 @@
 /create {"world":"test","instance":"crossing","item":"guard","alias":"poring2","position":[-20,2],"peaceful":true}
 /create {"world":"test","instance":"crossing","item":"guard","alias":"poring3","position":[-20,0],"peaceful":true}
 /create {"world":"test","instance":"crossing","item":"guard","alias":"poring4","position":[-20,-2],"peaceful":true}
-/verify {"world":"test","instance":"crossing","alias":"runner","stats":{"strength":1,"agility":1,"intelligence":1,"luck":1,"resistance":1}}
+/verify {"world":"test","instance":"crossing","alias":"runner","stats":{"strength":1,"agility":1,"intelligence":1,"luck":1,"vitality":1,"dexterity":1}}
 # Equal strength and zero strength both leave the first Poring in place.
 /move {"world":"test","instance":"crossing","alias":"runner","forward":1,"strafe":0}
 /time {"world":"test","instance":"crossing","args":"advance","ticks":5}

@@ -1,6 +1,6 @@
 use super::{entity::distance, Instance};
 use crate::{
-    command::DialogueKind,
+    command::{DialogueKind, PartyAction},
     protocol::{Choice, Dialogue, EntityKind},
 };
 
@@ -9,12 +9,15 @@ const REACH: f32 = 2.5;
 pub(super) struct Conversation {
     partner: u32,
     guide: bool,
+    player: bool,
+    invited: bool,
     turn: u8,
 }
 
 impl Conversation {
     pub fn dialogue(&self) -> Dialogue {
         let (question, reply, next) = match (self.guide, self.turn) {
+            (_, 0) if self.player => (None, self.invited.then_some("Waiting for a reply…"), Choice::Invite),
             (_, 0) => (None, None, Choice::Information),
             (true, 1) => (
                 Some("Where can I find the Porings?"),
@@ -96,12 +99,14 @@ impl Instance {
                     Conversation {
                         partner,
                         guide,
+                        player: self.entities[&id].body().owner.is_some()
+                            && self.entities[&partner].body().owner.is_some(),
+                        invited: false,
                         turn: 0,
                     },
                 );
                 let body = self.entities.get_mut(&id).unwrap().body_mut();
                 body.movement = None;
-                body.combat.cancel_drawing(self.tick);
                 "started"
             }
         };
@@ -123,7 +128,17 @@ impl Instance {
                 self.conversations.remove(&id);
                 "exited"
             }
-            Choice::Information if conversation.turn == 0 => {
+            Choice::Invite if conversation.player => {
+                let source = self.entities[&id].body().character.as_ref().unwrap();
+                let recipient = self.entities[&partner].body().character.as_ref().unwrap();
+                if source.party.len() >= 4 || !recipient.party.is_empty() {
+                    "party_unavailable"
+                } else {
+                    conversation.invited = true;
+                    "invited"
+                }
+            }
+            Choice::Information if conversation.turn == 0 && !conversation.player => {
                 conversation.turn = 1;
                 "information"
             }
@@ -145,6 +160,100 @@ impl Instance {
             .body_mut()
             .combat
             .report(self.tick, "talk", result, Some(partner), 0);
+    }
+
+    pub(super) fn invitation(&self, id: u32) -> Option<u32> {
+        self.conversations
+            .iter()
+            .find_map(|(&source, c)| (c.partner == id && c.invited).then_some(source))
+    }
+
+    pub(super) fn leave_party(&mut self, id: u32) {
+        let Some(character) = self
+            .entities
+            .get_mut(&id)
+            .and_then(|entity| entity.body_mut().character.as_mut())
+        else {
+            return;
+        };
+        let members = std::mem::take(&mut character.party);
+        for member in members.into_iter().filter(|&member| member != id) {
+            let party = &mut self
+                .entities
+                .get_mut(&member)
+                .unwrap()
+                .body_mut()
+                .character
+                .as_mut()
+                .unwrap()
+                .party;
+            party.retain(|&member| member != id);
+            if party.len() == 1 {
+                party.clear();
+            }
+        }
+    }
+
+    pub(super) fn party_action(&mut self, id: u32, action: PartyAction, inviter: Option<u32>) {
+        if matches!(action, PartyAction::Leave) {
+            self.leave_party(id);
+            return;
+        }
+        let Some(source) = inviter.filter(|&source| self.invitation(id) == Some(source)) else {
+            return;
+        };
+        self.check_conversations();
+        if self.invitation(id) != Some(source) {
+            return;
+        }
+        self.end_conversation(source);
+        let mut members = self.entities[&source]
+            .body()
+            .character
+            .as_ref()
+            .unwrap()
+            .party
+            .clone();
+        if members.is_empty() {
+            members.push(source);
+        }
+        let accepted = matches!(action, PartyAction::Accept)
+            && members.len() < 4
+            && self.entities[&id]
+                .body()
+                .character
+                .as_ref()
+                .unwrap()
+                .party
+                .is_empty();
+        if accepted {
+            members.push(id);
+            for &member in &members {
+                self.entities
+                    .get_mut(&member)
+                    .unwrap()
+                    .body_mut()
+                    .character
+                    .as_mut()
+                    .unwrap()
+                    .party
+                    .clone_from(&members);
+            }
+        }
+        for (member, other) in [(source, id), (id, source)] {
+            self.entities
+                .get_mut(&member)
+                .unwrap()
+                .body_mut()
+                .combat
+                .report(
+                    self.tick,
+                    "party",
+                    if accepted { "joined" } else { "declined" },
+                    Some(other),
+                    0,
+                );
+        }
     }
 
     pub(super) fn end_conversation(&mut self, id: u32) {

@@ -1,19 +1,50 @@
-export const VERSION = 4;
+export const VERSION = 5;
 export type Role = 'player' | 'observer' | 'superuser';
 export type Position = [number, number, number];
-export type Choice = 'information' | 'another' | 'again' | 'exit';
+export type Choice = 'information' | 'another' | 'again' | 'invite' | 'exit';
 export interface Dialogue {
     partner_id: number;
     question: string | null;
     reply: string | null;
     options: [Choice, Choice];
 }
+export type Gear = 'dagger' | 'book' | 'bow' | 'sword' | 'mace' | 'armor';
+export type Class = 'novice' | 'warrior' | 'archer' | 'mage' | 'cleric';
+export interface Equipment {
+    left: Gear | null;
+    right: Gear | null;
+    armor: Gear | null;
+}
+export interface Character {
+    class: Class;
+    xp: number;
+    next_xp: number | null;
+    points: number;
+    inventory: Gear[];
+    equipment: Equipment;
+    change: { remaining: number; total: number; target: Equipment } | null;
+    party: number[];
+}
 export interface EntityState {
     id: number;
     level: number;
-    stats: { strength: number; agility: number; intelligence: number; luck: number; resistance: number };
+    stats: { strength: number; agility: number; intelligence: number; luck: number; vitality: number; dexterity: number };
+    character?: Character;
+    derived?: {
+        max_hp: number;
+        max_stamina: number;
+        max_mana: number;
+        physical_defense: number;
+        magic_defense: number;
+        stamina_per_second: number;
+        mana_per_second: number;
+        physical_cooldown: number;
+        spell_cooldown: number;
+        critical_percent: number;
+    };
+    resistances: Record<string, number>;
     alias: string;
-    type: 'adventurer' | 'guard' | 'patrol';
+    type: 'adventurer' | 'guard' | 'patrol' | 'dummy' | 'bullseye';
     position: Position;
     yaw: number;
     zone: string;
@@ -26,15 +57,18 @@ export interface EntityState {
         stamina: number;
         mana: number;
         cooldown_ticks: number;
-        drawing: boolean;
+        spell_draw: { started_at_ms: number; duration_ms: number; cast_tick: number } | null;
         dialogue: Dialogue | null;
         can_talk: boolean;
+        invitation: number | null;
         last_action: {
             tick: number;
             action: string;
             result: string;
             target_id: number | null;
             amount: number;
+            damage_type: string | null;
+            critical: boolean;
         } | null;
     };
     mob?: { state: string; target_id: number | null };
@@ -53,6 +87,11 @@ export interface Snapshot {
     map_id: string;
     map_revision: number;
     entities: EntityState[];
+    projectiles: { id: number; kind: string; position: Position; velocity: Position }[];
+    projectile_impacts: {
+        id: number; source_id: number; kind: string; origin: Position; position: Position;
+        tick: number; target_id: number | null; result: string; amount: number; critical: boolean;
+    }[];
     debug?: DebugState;
 }
 export type ServerMessage = Snapshot
@@ -62,9 +101,13 @@ export type ServerMessage = Snapshot
     | { type: 'error'; code: string; message: string };
 export type CombatInput =
     | { type: 'talk'; yaw: number }
-    | { type: 'attack'; kind: 'melee' | 'ranged'; yaw: number }
-    | { type: 'gesture_start' }
-    | { type: 'gesture_finish'; yaw: number; points: [number, number][] };
+    | ({ type: 'attack'; yaw: number } & (
+        | { kind: 'melee' | 'heavy_strike'; data?: never }
+        | { kind: 'ranged'; data: { strength: number; offset: number; pitch: number } }
+        | { kind: 'double_shot'; data: { strength: number; pitch: number } }
+        | { kind: 'bolt' | 'fire_bolt'; data: { pitch: number; draw_started_at_ms: number; draw_ms: number } }
+        | { kind: 'mend' | 'greater_mend'; data: { draw_started_at_ms: number; draw_ms: number } }
+    ));
 export type ClientMessage =
     | { type: 'command'; line: string }
     | { type: 'hello'; version: number; role: Role; token?: string }
@@ -75,6 +118,6 @@ export interface MapDefinition {
     revision: number;
     bounds: Rect;
     zones: (Rect & { name: string; color: Position })[];
-    areas: (Rect & { kind: 'safe' | 'spawn' | 'pasture' })[];
-    obstacles: (Rect & { kind?: 'cottage' | 'fence' })[];
+    areas: (Rect & { kind: 'safe' | 'spawn' | 'pasture' | 'training' })[];
+    obstacles: (Rect & { height: number; kind?: 'cottage' | 'fence' })[];
 }

@@ -2,7 +2,7 @@
 
 Heavens is a browser-based first-person fantasy MMORPG. Read [architecture.md](architecture.md) and [README.md](README.md) before changing the project. Consult the relevant [server](server.md), [client](client.md) and [protocol](Protocol.md) guides.
 
-`server/` owns Rust simulation and networking. `client/` contains the browser client and `world-display/` provides its Rust WebAssembly transforms. `resources/maps/` holds shared assets. `tests/` and `tools/` contain validation and asset tooling.
+`server/` contains the Heavens server, which owns simulation and networking. `client/` contains the browser client and `world-display/` provides its WebAssembly transforms. `resources/maps/` holds shared assets. `tests/` and `tools/` contain validation and asset tooling.
 
 ## Redesign priorities
 

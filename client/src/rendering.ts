@@ -11,6 +11,14 @@ import { loadWorldDisplay, type WorldDisplay } from './world-display';
 export class WorldRenderer {
     readonly scene = new THREE.Scene();
     private readonly entities = new Map<number, Actor>();
+    private readonly projectiles = new Map<number, THREE.Group>();
+    private readonly seenImpacts = new Set<number>();
+    private readonly impactTrails: { line: THREE.Line; remaining: number }[] = [];
+    private readonly impactMaterial = new THREE.LineBasicMaterial({ color: 0xffe6a1 });
+    private readonly arrowGeometry = new THREE.CapsuleGeometry(0.025, 0.45, 3, 6);
+    private readonly spellGeometry = new THREE.SphereGeometry(0.12, 12, 8);
+    private readonly arrowMaterial = new THREE.MeshBasicMaterial({ color: 0xcaa776 });
+    private readonly spellMaterial = new THREE.MeshBasicMaterial({ color: 0x78dfff });
     private readonly overlay = new THREE.Group();
     private readonly markers = new Map<number, THREE.Mesh>();
     private readonly markerGeometry = new THREE.RingGeometry(0.46, 0.54, 24);
@@ -46,7 +54,7 @@ export class WorldRenderer {
             throw new Error('WebGPU initialization failed. WebGL rendering is not supported.');
         }
         renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
-        report('Loading map metadata from the Rust server…');
+        report('Loading map metadata from the Heavens server…');
         const portal = await fetch('/portal', { cache: 'no-store', signal: AbortSignal.timeout(15000) });
         if (!portal.ok) throw new Error('Cannot load the portal.');
         const { map } = await portal.json() as { map: string };
@@ -100,9 +108,62 @@ export class WorldRenderer {
                 this.markers.delete(id);
             }
         }
+        const activeProjectiles = new Set<number>();
+        for (const state of snapshot.projectiles) {
+            activeProjectiles.add(state.id);
+            let visual = this.projectiles.get(state.id);
+            if (!visual) {
+                const arrow = state.kind === 'ranged' || state.kind === 'double_shot';
+                visual = new THREE.Group();
+                const mesh = new THREE.Mesh(
+                    arrow ? this.arrowGeometry : this.spellGeometry,
+                    arrow ? this.arrowMaterial : this.spellMaterial,
+                );
+                visual.add(mesh);
+                if (state.kind === 'double_shot') {
+                    mesh.position.x = -0.07;
+                    const second = new THREE.Mesh(this.arrowGeometry, this.arrowMaterial);
+                    second.position.x = 0.07;
+                    visual.add(second);
+                }
+                this.projectiles.set(state.id, visual);
+                this.scene.add(visual);
+            }
+            visual.position.set(...state.position);
+            visual.quaternion.setFromUnitVectors(
+                new THREE.Vector3(0, 1, 0), new THREE.Vector3(...state.velocity).normalize(),
+            );
+        }
+        for (const [id, visual] of this.projectiles) {
+            if (!activeProjectiles.has(id)) {
+                visual.removeFromParent();
+                this.projectiles.delete(id);
+            }
+        }
+        const currentImpacts = new Set(snapshot.projectile_impacts.map(impact => impact.id));
+        for (const id of this.seenImpacts) if (!currentImpacts.has(id)) this.seenImpacts.delete(id);
+        for (const impact of snapshot.projectile_impacts) {
+            if (this.seenImpacts.has(impact.id)) continue;
+            this.seenImpacts.add(impact.id);
+            const geometry = new THREE.BufferGeometry().setFromPoints([
+                new THREE.Vector3(...impact.origin), new THREE.Vector3(...impact.position),
+            ]);
+            const line = new THREE.Line(geometry, this.impactMaterial);
+            this.scene.add(line);
+            this.impactTrails.push({ line, remaining: 0.25 });
+        }
     }
 
-    update(dt: number, playerId: number | null, firstPerson: boolean): void {
+    update(dt: number, playerId: number | null, firstPerson: boolean, drawing: boolean): void {
+        for (let i = this.impactTrails.length - 1; i >= 0; i--) {
+            const trail = this.impactTrails[i];
+            trail.remaining -= dt;
+            if (trail.remaining <= 0) {
+                trail.line.removeFromParent();
+                trail.line.geometry.dispose();
+                this.impactTrails.splice(i, 1);
+            }
+        }
         const blend = this.display.display_blend(dt);
         let showHands = false;
         for (const [id, visual] of this.entities) {
@@ -115,7 +176,7 @@ export class WorldRenderer {
             );
             visual.root.rotation.y = this.display.display_yaw(visual.root.rotation.y, visual.yaw, blend);
             const local = firstPerson && id === playerId;
-            visual.animate(dt, distance * blend / Math.max(dt, 0.001), local);
+            visual.animate(dt, distance * blend / Math.max(dt, 0.001), local, local && drawing);
             if (local && visual.root.visible && visual.isAdventurer) showHands = true;
             this.markers.get(id)!.visible = this.showMarkers;
         }
@@ -136,7 +197,7 @@ export class WorldRenderer {
         outline(this.definition.bounds, 0xffffff);
         for (const zone of this.definition.zones) outline(zone, 0xffd36b);
         for (const area of this.definition.areas) {
-            outline(area, { safe: 0x55e3ff, spawn: 0xc98bff, pasture: 0x8feb87 }[area.kind]);
+            outline(area, { safe: 0x55e3ff, spawn: 0xc98bff, pasture: 0x8feb87, training: 0xffb76b }[area.kind]);
         }
         for (const obstacle of this.definition.obstacles) outline(obstacle, 0xff6666, 0.12);
         this.overlay.add(this.routes);
@@ -161,6 +222,14 @@ export class WorldRenderer {
     }
 
     clear(): void {
+        for (const visual of this.projectiles.values()) visual.removeFromParent();
+        this.projectiles.clear();
+        for (const trail of this.impactTrails) {
+            trail.line.removeFromParent();
+            trail.line.geometry.dispose();
+        }
+        this.impactTrails.length = 0;
+        this.seenImpacts.clear();
         for (const visual of this.entities.values()) visual.dispose();
         this.markers.clear();
         for (const hand of hands) hand.visible = false;

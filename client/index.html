@@ -11,7 +11,7 @@
     <section id="connect" class="panel">
         <p class="eyebrow">HEAVENS MMORPG</p>
         <h1>Live world</h1>
-        <p>Connect to the local Rust simulation.</p>
+        <p>Connect to the local Heavens server.</p>
         <button id="player" disabled>Join as player</button>
         <form id="observer-form">
             <label for="token">Observer or superuser token</label>
@@ -33,11 +33,21 @@
             <label><input id="markers" type="checkbox" checked> Entity markers</label>
             <pre id="entities"></pre>
         </div>
+        <div id="rpg" hidden>
+            <div class="tabs">
+                <button id="character-tab">Character</button>
+                <button id="inventory-tab">Inventory (I)</button>
+            </div>
+            <div id="character"></div>
+            <div id="inventory" hidden></div>
+            <div id="party"></div>
+        </div>
         <button id="resume">Resume</button>
         <button id="disconnect">Disconnect</button>
     </section>
     <section id="combat" hidden>
         <p id="feedback" role="status"></p>
+        <div id="swap" hidden>Changing equipment <progress id="swap-progress"></progress></div>
         <div class="resources panel">
             <label>Health <meter id="health" max="100"></meter><span id="health-value"></span></label>
             <label>Mana <meter id="mana" max="100"></meter><span id="mana-value"></span></label>
@@ -53,6 +63,18 @@
         <button id="ask"></button>
         <button id="exit-conversation"><kbd>2</kbd> Exit conversation</button>
     </section>
+    <aside id="invitation" class="panel" hidden>
+        <span id="inviter"></span>
+        <button id="accept">1 Accept</button>
+        <button id="decline">2 Decline</button>
+    </aside>
+    <dialog id="confirm" class="panel">
+        <p id="confirm-text"></p>
+        <div class="tabs">
+            <button id="cancel">Cancel</button>
+            <button id="confirm-action">Confirm</button>
+        </div>
+    </dialog>
     <form id="terminal" class="panel" hidden>
         <pre id="output" role="log"></pre>
         <input id="command" aria-label="Command" placeholder="/help" autocomplete="off" spellcheck="false">
@@ -68,7 +90,8 @@
             <dt>Agility</dt><dd id="agility"></dd>
             <dt>Intelligence</dt><dd id="intelligence"></dd>
             <dt>Luck</dt><dd id="luck"></dd>
-            <dt>Resistance</dt><dd id="resistance"></dd>
+            <dt>Vitality</dt><dd id="vitality"></dd>
+            <dt>Dexterity</dt><dd id="dexterity"></dd>
         </dl>
     </aside>
     <canvas id="gesture" width="360" height="360" hidden></canvas>

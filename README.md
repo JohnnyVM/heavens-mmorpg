@@ -1,6 +1,6 @@
 # Heavens MMORPG
 
-Heavens is a first-person fantasy MMORPG with a shared Rust simulation and a TypeScript browser client. Start with [architecture.md](architecture.md) for the system diagram and the flow of a player action. The [server](server.md), [client](client.md) and [protocol](Protocol.md) guides cover each component in detail.
+Heavens is a first-person fantasy MMORPG. The Heavens server runs the shared simulation and the browser client renders the world. Start with [architecture.md](architecture.md) for the system diagram and the flow of a player action. The [server](server.md), [client](client.md) and [protocol](Protocol.md) guides cover each component in detail.
 
 From the Village spawn, hold W to cross the Meadow and walk between the two stone pillars into the Dungeon Entrance. Hold S to return. Press Esc to see your current zone and whether you are in the blue safe plaza. The three areas share one continuous map.
 
@@ -8,13 +8,17 @@ From the Village spawn, hold W to cross the Meadow and walk between the two ston
 
 Press E at spawn to talk to the guide. Choose **Get information** with 1 or click the button. Press 2 or Esc to end the conversation. The guide explains how to reach the fenced Poring farm and the Dungeon Entrance.
 
-## Try the Meadow encounter
+## Practice in the Village
 
-Start the server with [scripts/encounter.hvn](scripts/encounter.hvn) in place of the normal script to try the original combat scenario. Walk forward until your Z position is near 5. Face the first monster and press R. Its companion can join the fight. Stop moving, hold G, move the mouse straight up and release G to cast Bolt. Draw a V from left to right with the same controls to heal yourself. Press F for melee when close. Retreat to the blue plaza to break pursuit. The HUD shows health, stamina, mana and nearby monster behavior. See the [combat rules](server.md#combat-and-gestures) for costs, targeting and cooldowns.
+From spawn, hold D to cross the east edge of the blue plaza. Try F near a practice dummy or stand still and draw an upward stroke with the right mouse button held to cast Bolt. The dummies show damage without awarding XP.
+
+Press I and equip the bow. After the four-second swap, stand on the 5 m line facing the bullseye. Hold the right mouse button, drag upward and release. A longer line increases damage and range. Open the crystal book in the inventory for spell examples. Equip it again to cast.
+
+Fight Porings in the Meadow to earn XP. Press Esc in the plaza to spend points and choose a class at level 5. See the [combat rules](server.md#combat-and-gestures) for costs, targeting and cooldowns.
 
 ## Start natively on Windows
 
-Use Rust 1.85+ with the `wasm32-unknown-unknown` target, Node.js 22.12+ and a WebGPU-capable browser. From the repository root in PowerShell, build the client and run the [normal startup script](scripts/normal.hvn).
+Use the Cargo toolchain 1.85+ with the `wasm32-unknown-unknown` target, Node.js 22.12+ and a WebGPU-capable browser. From the repository root in PowerShell, build the client and run the [normal startup script](scripts/normal.hvn).
 
 ```powershell
 rustup target add wasm32-unknown-unknown
@@ -47,11 +51,11 @@ Compose runs the normal script and publishes its portal on **http://localhost:51
 | WASD | Move on ground | Fly |
 | E | Talk to a nearby NPC | Ascend |
 | F or left click while locked | Melee | — |
-| R | Ranged attack | — |
-| Hold G, draw, release G | Upward stroke for Bolt, V for Mend | — |
+| I | Inventory, equipment and book | — |
+| Hold right click, draw, release | Aim a bow or draw a skill gesture | — |
 | Q | — | Descend |
 | Left Shift | — | Fly faster |
-| Esc | Exit dialogue or open menu | Release mouse |
+| Esc | Exit dialogue or open the character menu | Release mouse |
 
 Normal players use first person in every zone. Superusers can press C to switch between first and third person anywhere. The game focuses the canvas when you join, so WASD works immediately without pointer lock. If the browser denies pointer lock, keep the canvas focused and drag the mouse to look around. The player menu shows the actual position reported by the server. Players start in the blue safe zone. Walking forward from spawn leaves it in roughly two seconds. Debug overlays display the map bounds, obstacles, safe zone, patrol route, entity markers, entity IDs/positions, mob AI state and simulation step duration. The observer never spawns or moves an entity.
 

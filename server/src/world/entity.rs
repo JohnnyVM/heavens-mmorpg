@@ -1,9 +1,11 @@
 use super::{
-    combat::{Combat, Strike, MAX_RESOURCE, PLAYER_HP},
+    combat::{Combat, Strike, PLAYER_HP},
+    damage::Resistances,
+    rpg::{Character, Derived},
     AreaKind, Controller, Input, Instance, Map, DT, INPUT_TIMEOUT_TICKS, PLAYER_SPEED, RADIUS,
 };
 use crate::{
-    command::{DialogueKind, Patch, Placement, Result},
+    command::{DialogueKind, Item, Patch, Placement, Result},
     protocol::{EntityKind, EntityState, Stats},
 };
 use std::{collections::BTreeMap, num::NonZeroU32};
@@ -90,9 +92,6 @@ pub(super) trait Entity: Send {
             Input::Aim(angle) => body.yaw = angle,
             Input::Move(forward, strafe) => {
                 if !body.immobilized {
-                    if forward != 0. || strafe != 0. {
-                        body.combat.cancel_drawing(tick);
-                    }
                     body.movement = Some((forward, strafe, tick));
                 }
             }
@@ -101,11 +100,10 @@ pub(super) trait Entity: Send {
         None
     }
 
-    fn assign(&mut self, controller: Option<Controller>, tick: u64) {
+    fn assign(&mut self, controller: Option<Controller>, _tick: u64) {
         let body = self.body_mut();
         body.controller = controller;
         body.movement = None;
-        body.combat.cancel_drawing(tick);
         self.on_control_change();
     }
 
@@ -118,12 +116,20 @@ pub(super) trait Entity: Send {
                 };
                 body.position = position;
                 body.movement = None;
-                body.combat = Combat::new(body.max_hp);
+                body.combat = Combat::new(body.max_hp());
+                if let Some(stats) = body.derived() {
+                    body.combat.stamina = stats.max_stamina;
+                    body.combat.mana = stats.max_mana;
+                }
                 self.on_respawn();
             }
             return;
         }
-        body.combat.recover(tick);
+        if let Some(character) = &mut body.character {
+            character.advance();
+        }
+        let derived = body.derived();
+        body.combat.recover(tick, derived);
         let Some((forward, strafe, received)) = body.movement else {
             return;
         };
@@ -142,9 +148,14 @@ pub(super) trait Entity: Send {
 
     fn damage(&mut self, attacker: u32, amount: u32, tick: u64) -> u32 {
         let body = self.body_mut();
+        if amount == 0 {
+            return 0;
+        }
         let dealt = body.combat.health.damage(amount, tick, body.respawn_delay);
         if body.combat.health.hp == 0 {
-            body.combat.cancel_drawing(tick);
+            if let Some(character) = &mut body.character {
+                character.change = None;
+            }
             body.movement = None;
         }
         self.on_damage(attacker, dealt);
@@ -156,6 +167,8 @@ pub(super) struct Body {
     pub alias: String,
     pub dialogue: Option<DialogueKind>,
     pub stats: Stats,
+    pub character: Option<Character>,
+    pub resistances: Resistances,
     pub level: NonZeroU32,
     pub position: [f32; 2],
     pub spawn: [f32; 2],
@@ -179,15 +192,27 @@ impl Body {
         respawn_delay: u64,
         safe_zone_access: bool,
     ) -> Self {
+        let level = placement.level.unwrap_or(NonZeroU32::MIN);
+        let character =
+            matches!(placement.item, Item::Adventurer).then(|| Character::new(level.get()));
+        let mut combat = Combat::new(hp);
+        if let Some(character) = &character {
+            let derived = Derived::new(placement.stats, character);
+            combat.health.hp = derived.max_hp;
+            combat.stamina = derived.max_stamina;
+            combat.mana = derived.max_mana;
+        }
         Self {
+            character,
+            resistances: placement.resistances,
             alias: placement.alias,
             dialogue: placement.dialogue,
             stats: placement.stats,
-            level: placement.level.unwrap_or(NonZeroU32::MIN),
+            level,
             position: placement.position,
             spawn: placement.position,
             yaw: placement.angle,
-            combat: Combat::new(hp),
+            combat,
             immobilized: false,
             movement: None,
             controller: None,
@@ -197,6 +222,24 @@ impl Body {
             respawn_delay,
             safe_zone_access,
         }
+    }
+
+    pub fn clamp_resources(&mut self) {
+        if let Some(stats) = self.derived() {
+            self.combat.health.hp = self.combat.health.hp.min(stats.max_hp);
+            self.combat.stamina = self.combat.stamina.min(stats.max_stamina);
+            self.combat.mana = self.combat.mana.min(stats.max_mana);
+        }
+    }
+
+    pub fn derived(&self) -> Option<Derived> {
+        self.character
+            .as_ref()
+            .map(|character| Derived::new(self.stats, character))
+    }
+
+    fn max_hp(&self) -> u32 {
+        self.derived().map_or(self.max_hp, |stats| stats.max_hp)
     }
 
     pub fn can_occupy(&self, map: &Map, position: [f32; 2]) -> bool {
@@ -219,7 +262,18 @@ impl Body {
         range: f32,
         width: f32,
     ) -> Option<f32> {
-        let (sin, cos) = self.yaw.sin_cos();
+        self.aim_offset(map, position, range, width, 0.)
+    }
+
+    pub fn aim_offset(
+        &self,
+        map: &Map,
+        position: [f32; 2],
+        range: f32,
+        width: f32,
+        offset: f32,
+    ) -> Option<f32> {
+        let (sin, cos) = (self.yaw + offset).sin_cos();
         let dx = position[0] - self.position[0];
         let dz = position[1] - self.position[1];
         let distance = dx.hypot(dz);
@@ -332,37 +386,79 @@ impl Body {
         if free(others, self.spawn, None) {
             return Some(self.spawn);
         }
-        let area = map.area(AreaKind::Spawn, self.spawn)?;
-        // Search the bounded zone in 10 cm steps, preferring the closest legal centre.
         let mut nearest = None;
         let mut best = f32::INFINITY;
-        let steps = |axis: usize| ((area.max[axis] - area.min[axis]) * 10.).floor() as i32;
-        for x in 0..=steps(0) {
-            for z in 0..=steps(1) {
-                let p = [area.min[0] + x as f32 / 10., area.min[1] + z as f32 / 10.];
-                let d = distance(p, self.spawn);
-                if d < best
-                    && area.contains(p, 0.)
-                    && self.can_occupy(map, p)
-                    && free(others, p, None)
-                {
-                    nearest = Some(p);
-                    best = d;
+        if let Some(area) = map.area(AreaKind::Spawn, self.spawn) {
+            let steps = |axis: usize| ((area.max[axis] - area.min[axis]) * 10.).floor() as i32;
+            for x in 0..=steps(0) {
+                for z in 0..=steps(1) {
+                    let p = [area.min[0] + x as f32 / 10., area.min[1] + z as f32 / 10.];
+                    let d = distance(p, self.spawn);
+                    if d < best
+                        && area.contains(p, 0.)
+                        && self.can_occupy(map, p)
+                        && free(others, p, None)
+                    {
+                        nearest = Some(p);
+                        best = d;
+                    }
+                }
+            }
+            if nearest.is_some() {
+                return nearest;
+            }
+        }
+        // Expand in 10 cm rings and stop once no later ring can be closer.
+        let extent = (0..2)
+            .map(|axis| {
+                (self.spawn[axis] - map.bounds.min[axis])
+                    .abs()
+                    .max((self.spawn[axis] - map.bounds.max[axis]).abs())
+            })
+            .fold(0., f32::max);
+        for ring in 1..=(extent * 10.).ceil() as i32 {
+            if ring as f32 / 10. > best {
+                break;
+            }
+            for x in -ring..=ring {
+                for z in -ring..=ring {
+                    if x.abs() != ring && z.abs() != ring {
+                        continue;
+                    }
+                    let p = [
+                        self.spawn[0] + x as f32 / 10.,
+                        self.spawn[1] + z as f32 / 10.,
+                    ];
+                    let d = distance(p, self.spawn);
+                    if d < best && self.can_occupy(map, p) && free(others, p, None) {
+                        nearest = Some(p);
+                        best = d;
+                    }
                 }
             }
         }
-        Some(nearest.unwrap_or(self.spawn))
+        nearest
     }
 
     pub fn apply_patch(&mut self, map: &Map, patch: Patch, resources: bool) -> Result<bool> {
+        let next_stats = patch.stats.unwrap_or(self.stats);
+        let derived = self
+            .character
+            .as_ref()
+            .map(|character| Derived::new(next_stats, character));
+        let max_hp = derived.map_or(self.max_hp, |stats| stats.max_hp);
         if self.combat.health.hp == 0
+            || patch.resistances.is_some_and(|values| !values.valid())
+            || resources && patch.level.is_some_and(|level| level.get() > 10)
             || patch.position.is_some_and(|p| !self.can_occupy(map, p))
             || patch.angle.is_some_and(|a| !super::valid_angle(a))
-            || patch.hp.is_some_and(|hp| !(1..=self.max_hp).contains(&hp))
-            || patch.mana.is_some_and(|v| !resources || v > MAX_RESOURCE)
+            || patch.hp.is_some_and(|hp| !(1..=max_hp).contains(&hp))
+            || patch
+                .mana
+                .is_some_and(|v| derived.is_none_or(|stats| v > stats.max_mana))
             || patch
                 .stamina
-                .is_some_and(|v| !resources || v > MAX_RESOURCE)
+                .is_some_and(|v| derived.is_none_or(|stats| v > stats.max_stamina))
         {
             return Err("invalid entity state".into());
         }
@@ -372,7 +468,12 @@ impl Body {
             self.movement = None;
         }
         self.level = patch.level.unwrap_or(self.level);
-        self.stats = patch.stats.unwrap_or(self.stats);
+        self.stats = next_stats;
+        self.resistances = patch.resistances.unwrap_or(self.resistances);
+        if let (Some(level), Some(character)) = (patch.level, &mut self.character) {
+            character.set_level(level.get());
+        }
+        self.clamp_resources();
         self.position = patch.position.unwrap_or(self.position);
         self.yaw = patch.angle.unwrap_or(self.yaw);
         self.immobilized = patch.immobilized.unwrap_or(self.immobilized);
@@ -395,12 +496,67 @@ impl Body {
             zone: map.zone_at(self.position).into(),
             safe_zone: map.safe(self.position),
             hp: health.hp,
-            max_hp: self.max_hp,
+            max_hp: self.max_hp(),
+            resistances: self.resistances,
+            character: self.character.clone(),
+            derived: self.derived(),
             last_hit_tick: health.last_hit,
             respawn_ticks: health.respawn_at.saturating_sub(tick),
             adventurer: None,
             mob: None,
         }
+    }
+}
+
+pub(super) struct Practice {
+    body: Body,
+    kind: EntityKind,
+}
+
+impl Practice {
+    pub fn new(placement: Placement) -> Self {
+        let kind = if matches!(placement.item, Item::Dummy) {
+            EntityKind::Dummy
+        } else {
+            EntityKind::Bullseye
+        };
+        let mut body = Body::new(placement, 1, 0., 0, false);
+        body.immobilized = true;
+        Self { body, kind }
+    }
+}
+
+impl Entity for Practice {
+    fn body(&self) -> &Body {
+        &self.body
+    }
+    fn body_mut(&mut self) -> &mut Body {
+        &mut self.body
+    }
+    fn kind(&self) -> EntityKind {
+        self.kind
+    }
+    fn default_controller(&self) -> Option<Controller> {
+        None
+    }
+    fn accepts(&self, _: &Input) -> bool {
+        false
+    }
+    fn can_target(&self, _: &dyn Entity) -> bool {
+        false
+    }
+    fn action(&mut self, _: Input, _: &Map, _: u64, _: u32) -> Option<Strike> {
+        None
+    }
+    fn snapshot(&self, id: u32, map: &Map, tick: u64) -> EntityState {
+        self.body.snapshot(self.kind, id, map, tick)
+    }
+    fn damage(&mut self, _: u32, amount: u32, tick: u64) -> u32 {
+        self.body.combat.health.last_hit = Some(tick);
+        amount
+    }
+    fn apply_patch(&mut self, _: &Map, _: Patch) -> Result<bool> {
+        Err("practice targets are stationary".into())
     }
 }
 
@@ -432,7 +588,14 @@ impl Entity for Npc {
         Some(Controller::Script)
     }
     fn can_target(&self, other: &dyn Entity) -> bool {
-        matches!(other.kind(), EntityKind::Guard | EntityKind::Patrol)
+        matches!(
+            other.kind(),
+            EntityKind::Adventurer
+                | EntityKind::Guard
+                | EntityKind::Patrol
+                | EntityKind::Dummy
+                | EntityKind::Bullseye
+        )
     }
     fn accepts(&self, _: &Input) -> bool {
         true
@@ -448,8 +611,8 @@ impl Entity for Npc {
     fn route(&self) -> Option<&[[f32; 2]]> {
         self.guide.as_ref().map(|guide| guide.route.as_slice())
     }
-    fn action(&mut self, input: Input, map: &Map, tick: u64, id: u32) -> Option<Strike> {
-        self.adventurer_action(input, map, tick, id)
+    fn action(&mut self, input: Input, map: &Map, tick: u64, _: u32) -> Option<Strike> {
+        self.adventurer_action(input, map, tick)
     }
     fn snapshot(&self, id: u32, map: &Map, tick: u64) -> EntityState {
         let mut snapshot = self.body.snapshot(self.kind(), id, map, tick);
@@ -501,10 +664,14 @@ impl Instance {
             let attack = entity.autonomous_turn(&self.map, &self.entities, self.tick, target);
             self.entities.insert(id, entity);
             if let Some((victim, strike)) = attack {
+                let target = self.entities[&victim].body();
+                let damage = strike
+                    .damage
+                    .resolve(target.derived(), target.resistances, false);
                 self.entities
                     .get_mut(&victim)
                     .unwrap()
-                    .damage(id, strike.damage, self.tick);
+                    .damage(id, damage, self.tick);
             }
         }
         let defeated: Vec<_> = self

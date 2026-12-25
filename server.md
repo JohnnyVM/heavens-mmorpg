@@ -1,4 +1,4 @@
-# Server
+# Heavens server
 
 [Architecture](architecture.md) · [Client](client.md) · [Protocol](Protocol.md) · [Glossary](CONTEXT.md)
 
@@ -19,7 +19,7 @@ The [normal startup script](scripts/normal.hvn) loads World 1, resumes Village a
 
 A world resource in `resources/worlds` maps instance aliases to definitions in `resources/instances`. The first dynamically created instance is the entry unless another is selected with `"entry":true` before opening the portal. Each portal needs its own port. The default comes from `HEAVENS_BIND_ADDR` (127.0.0.1:3000). A port of zero selects an available port.
 
-A saved instance's `elements` use the same placement fields as `/create`. The supported items are `adventurer`, `guard` and `patrol`. A patrol needs a closed route with at least two points starting at its position. `/remove` takes an alias. Changes affect the running instance. Terminal commands targeting an instance require `world` and `instance`. Browser commands use the joined instance automatically.
+A saved instance's `elements` use the same placement fields as `/create`. The supported items are `adventurer`, `guard`, `patrol`, `dummy` and `bullseye`. Practice targets require a training area. A patrol needs a closed route with at least two points starting at its position. `/remove` takes an alias. Changes affect the running instance. Terminal commands targeting an instance require `world` and `instance`. Browser commands use the joined instance automatically.
 
 ## Control and time
 
@@ -44,7 +44,7 @@ The [test script](scripts/test.hvn) loads the [test world](resources/worlds/test
 /verify {"world":"test","instance":"arena","alias":"hero","tick":3,"hp":100,"position":[-20,-1]}
 ```
 
-`/set` accepts level, position, angle, HP, stamina, mana and immobilization where applicable. A `stats` object on placement or `/set` supplies the five attributes, with omitted values defaulting to 1. A guard with `"peaceful":true` stays in place and does not initiate combat. `/verify` checks all supplied fields, including existence, tick, pause state, target alias, behavior, action and result. Position tolerance defaults to 0.001 m. Use `distance_from` with `min_distance` or `max_distance` for relative checks. Failed checks report expected and actual values.
+`/set` accepts level, position, angle, HP, stamina, mana and immobilization where applicable. A `stats` object on placement or `/set` supplies the six attributes, with omitted values defaulting to 1. A guard with `"peaceful":true` stays in place and does not initiate combat. `/verify` checks all supplied fields, including existence, tick, pause state, target alias, behavior, action and result. Position tolerance defaults to 0.001 m. Use `distance_from` with `min_distance` or `max_distance` for relative checks. Failed checks report expected and actual values.
 
 Defeat keeps the NPC and its level. Adventurers return to their spawn after 50 ticks with full health and resources. Monsters return after 100 ticks. IDs are local to an instance and increase across disconnects.
 
@@ -52,17 +52,17 @@ Defeat keeps the NPC and its level. Adventurers return to their spawn after 50 t
 
 The [map JSON](resources/maps/test_world/test_world.json) uses metres and XZ pairs. The server validates the zone layout on load. Each zone spans the full map width, names are unique and the strips meet edge to edge from south to north. The first matching rectangle wins, so Z = 8 belongs to the Village and Z = −8 belongs to the Meadow. Crossing a boundary keeps the same entity and connection.
 
-The map's `areas` add overlapping attributes to the named regions. A `safe` area protects NPCs and excludes monsters. A `pasture` confines monsters spawned there. A `spawn` area allows arrivals to share a position only when no free spot is available. The instance spawn must be walkable and inside a spawn area.
+The map's `areas` add overlapping attributes to the named regions. A `safe` area protects NPCs and excludes monsters. A `pasture` confines monsters spawned there. A `spawn` area is the preferred location for arrivals and respawns. Actors never overlap. The instance spawn must be walkable and inside a spawn area.
 
-`/create` and `/set` require an unoccupied position. `/spawn` takes the same fields as `/create` and uses the arrival rules. Login, spawn and revival try the preferred position first, then search the containing spawn area on a 0.1 m grid. A blocked respawn outside a spawn area waits for space.
+`/create` and `/set` require an unoccupied position. `/spawn` takes the same fields as `/create` and uses the arrival rules. Login, spawn and revival try the preferred position first, then search the spawn area and nearby map positions on a 0.1 m grid. A respawn waits if no legal position is available.
 
 At yaw zero, forward points along −Z and right along +X. The server rotates the movement axes by yaw and divides by the greater of 1 and their combined length. Full-speed movement covers 0.45 m per tick, including diagonals. Input older than five ticks stops moving the adventurer.
 
-`Map::walkable` shrinks the outer bounds and expands obstacle rectangles by the 0.35 m entity radius. `move_entity` tries X and then Z independently, allowing a adventurer to slide along walls. Living actors need 0.7 m between centres. A commanded move can push weaker actors. The displacement is the requested step multiplied by the strength difference divided by one plus that difference. A group moves together at the rate set by its strongest member. A wall, an immobilized actor or an actor of equal or greater strength stops the push. Overlapping arrivals can move apart until their colliders separate. `clear_path` checks a line segment against obstacles with zero margin for sight and a radius margin for a monster's return route.
+`Map::walkable` shrinks the outer bounds and expands obstacle rectangles by the 0.35 m entity radius. `move_entity` tries X and then Z independently, allowing a adventurer to slide along walls. Living actors need 0.7 m between centres. A commanded move can push weaker actors. The displacement is the requested step multiplied by the strength difference divided by one plus that difference. A group moves together at the rate set by its strongest member. A wall, an immobilized actor or an actor of equal or greater strength stops the push. `clear_path` checks a line segment against obstacles with zero margin for sight and a radius margin for a monster's return route.
 
 ## Conversations
 
-`/talk` selects the closest living NPC in front of the initiator within 2.5 m, with a lateral tolerance of 1.1 m and a clear path. Each participant can belong to one conversation. The initiator stops moving and uses `/choose` to advance or exit. The other NPC can keep playing. The conversation ends on exit, loss of range or sight, defeat, removal or a control change.
+`/talk` selects the closest living NPC in front of the initiator within 2.5 m, with a lateral tolerance of 1.1 m and a clear path. Each participant can belong to one conversation. The initiator stops moving and uses `/choose` to advance or exit. The other NPC can keep playing. The conversation ends on exit, loss of range or sight, defeat, removal or a control change. A player can invite another player to a party through this conversation. The recipient must accept while it remains open.
 
 ## Combat and gestures
 
@@ -71,15 +71,23 @@ These are the current encounter values. A controlled guard or patrol monster can
 | Ability | Input | Cost | Effect |
 | --- | --- | --- | --- |
 | Melee | F or locked left click | 12 stamina | 24 damage within 2.5 m, lateral tolerance 1.1 m |
-| Ranged | R | 18 stamina | 15 damage within 14 m, lateral tolerance 0.5 m |
-| Bolt | Upward stroke | 25 mana | 30 damage within 12 m, lateral tolerance 0.5 m |
+| Ranged | Draw with a bow | 18 stamina | Arrow with 15 base damage and up to 0.7 seconds of flight |
+| Bolt | Upward stroke | 25 mana | Electric projectile with 30 base damage and up to 0.6 seconds of flight |
 | Mend | Left-to-right V | 20 mana | Restore up to 30 HP to the caster |
+| Heavy Strike | Warrior, down | 24 stamina | 1.75× melee damage |
+| Double Shot | Archer, right then left | 30 stamina | A single impact dealing twice the resolved arrow damage |
+| Fire Bolt | Mage, triangle | 35 mana | 45 base Fire damage |
+| Greater Mend | Cleric, heart | 35 mana | Restore 60 base HP to an aimed party member or the caster |
 
-The server checks cooldown, plaza protection and resources before spending the cost. The plaza permits Mend. Accepted abilities share a six-tick cooldown, including misses. Starting on the ready tick, the adventurer recovers two stamina and one mana per tick up to 100.
+The server checks cooldown, plaza protection and resources before spending the cost. The plaza permits healing. Accepted abilities share a cooldown, including misses. The base is six ticks. Agility shortens physical cooldowns and Dexterity shortens spell cooldowns. Stamina and mana recover from the ready tick. Adventurers recover one HP every ten seconds while wounded.
 
-For damage, the server projects each living monster onto the horizontal aim direction. The target must be ahead, within range and lateral tolerance, with an unobstructed segment to its centre. The nearest eligible monster takes damage. Actual damage adds to that monster's threat for the attacker.
+The server advances projectiles after actor movement. Arrows fall under gravity and magical projectiles travel straight. A projectile stops at the first ground, obstacle, map edge or living actor collider. Friendly fire applies to melee and projectiles. Safe zones prevent damage. Damage to a monster adds to its threat for the attacker.
 
-A stationary adventurer can begin a draw. Movement, a physical attack, defeat or elapsed time beyond 30 ticks cancels it. A finish consumes the draw and passes its points to `recognize`. Bolt requires at least 0.18 upward travel with at most 0.10 horizontal drift from the start. Mend uses the lowest point as the turn and requires at least 0.10 rightward and 0.12 vertical travel on each leg. Both allow small reversals of up to 0.02 per sample. Unrecognized strokes cost nothing.
+A bow occupies both hands. The direction of a straight stroke steers the arrow relative to the crosshair. Half a full draw gives half the damage and flight time. Double Shot uses the outward stroke for strength. The book’s crystal channels magic while held. The client recognizes strokes, records each spell draw’s start and duration, and cancels draws after three seconds. The server checks movement when a spell is cast.
+
+The [damage calculation](server/src/world/damage.rs) applies weapon scaling and critical hits, subtracts fixed defense, then applies resistance and rounds down. A hit can deal zero damage. Practice targets report damage without losing HP or awarding XP.
+
+The last hit awards XP. Living party members within 20 metres share it, with the remainder going to the killer. Each level grants three points. Players can spend them and choose a class from level 5 in the safe plaza. The cap is level 10. An operator can grant equipment with `/grant {"world":"live","instance":"village","alias":"novice-9","item":"sword"}`.
 
 ## Monster decisions
 

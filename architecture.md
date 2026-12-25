@@ -1,6 +1,6 @@
 # Heavens architecture
 
-The Rust server starts with a terminal and an empty world registry. A startup script or operator can load worlds and open a portal for each one. Every instance has its own simulation, clock, command queue and latest snapshot. The server decides movement, visibility and combat.
+The Heavens server starts with a terminal and an empty world registry. A startup script or operator can load worlds and open a portal for each one. Every instance has its own simulation, clock, command queue and latest snapshot. The server decides movement, visibility and combat.
 
 For local setup and controls, see the [README](README.md).
 
@@ -28,7 +28,7 @@ flowchart LR
 | --- | --- | --- |
 | [Server](server.md) | Instance ownership, entity lifetimes, movement, combat and monster behavior | [server/src/main.rs](server/src/main.rs) |
 | [Client](client.md) | Input, session UI, camera, entity presentation and WebGPU rendering | [client/src/main.ts](client/src/main.ts) |
-| [Protocol](Protocol.md) | Handshake, message fields, validation, snapshots and errors | [Rust types](server/src/protocol.rs) and [TypeScript types](client/src/protocol.ts) |
+| [Protocol](Protocol.md) | Handshake, message fields, validation, snapshots and errors | [Server types](server/src/protocol.rs) and [Client types](client/src/protocol.ts) |
 
 Change a gameplay rule in the simulation. For example, the server derives safe-zone membership from the NPC’s position and uses it for combat protection. The browser offers third person only to superusers, regardless of zone.
 
@@ -45,7 +45,7 @@ When a change crosses the wire, update both message definitions and the protocol
 
 ## Shared resources
 
-[World 1](resources/worlds/world1.json) names the [Village instance](resources/instances/village.json) as its entry. That instance supplies the spawn, guide, patrol route and guards. [The Village map](resources/maps/village/village.json) defines the bounds, zones and obstacles. Its [GLB](resources/maps/village/village.glb) supplies the visible geometry. The server reads these files on world load and shares the map assets between instances in that world.
+[World 1](resources/worlds/world1.json) names the [Village instance](resources/instances/village.json) as its entry. That instance supplies the spawn, guide, patrol route, guards and practice targets. [The Village map](resources/maps/village/village.json) defines the bounds, zones and obstacles. Its [GLB](resources/maps/village/village.glb) supplies the visible geometry. The server reads these files on world load and shares the map assets between instances in that world.
 
 To change the map, edit the JSON, increment `revision` and run `python tools/generate_map.py` from the repository root. The [generator](tools/generate_map.py) writes the GLB with the same map ID and revision. Run `python tests/test_map.py`, reload the world in a fresh server and reload the browser. The client checks the GLB metadata against the JSON and checks each snapshot against the loaded map.
 
@@ -55,7 +55,7 @@ Each instance supports up to 32 connected users and read-only observers. Each se
 
 The current encounter values are provisional. The following decisions remain open.
 
-- Character experience, skill progression and recovery, class advancement, specialization, attributes and derived statistics.
+- Further skill progression, directional melee and class balance.
 - Gesture sampling, recognition tolerances and accessibility, spell selection, failure effects, costs and balance.
 - Monster threat, cooperation and encounter balance.
 - Loot contention and pickup, professions, recipes, trading, repairs and death penalties.

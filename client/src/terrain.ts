@@ -190,7 +190,7 @@ function landscape(scene: THREE.Scene, definition: MapDefinition) {
     for (let i = 0; i < 7500; i++) {
         const x = bounds.min[0] + rng() * (bounds.max[0] - bounds.min[0]);
         const z = bounds.min[1] + rng() * (bounds.max[1] - bounds.min[1]);
-        if (areas.some(r => r.kind === 'safe' && contains(r, x, z)) || obstacles.some(r => contains(r, x, z))) continue;
+        if (areas.some(r => (r.kind === 'safe' || r.kind === 'training') && contains(r, x, z)) || obstacles.some(r => contains(r, x, z))) continue;
         const size = 0.45 + rng() * 0.95;
         plant(clump, rng() > 0.45 ? 0x578e39 : 0xb5c54a, x, 0, z, size,size,size);
         if (rng() < 0.08) {
@@ -223,6 +223,23 @@ export function decorate(scene: THREE.Scene, map: THREE.Object3D, definition: Ma
         const zone = definition.zones.find(zone => zone.name === child.name);
         if (zone) {
             surface(child, lawn, 0xffffff, 5);
+        } else if (child.name === 'Training_yard') {
+            surface(child, stone, 0xd7ae7b, 5);
+        } else if (/^\d+_m$/.test(child.name)) {
+            const label = canvas(128);
+            label.fillStyle = '#45301b';
+            label.fillRect(0, 0, 128, 128);
+            label.fillStyle = '#fff0bd';
+            label.font = 'bold 42px system-ui';
+            label.textAlign = 'center';
+            label.textBaseline = 'middle';
+            label.fillText(child.name.replace('_', ' '), 64, 64);
+            const sign = new THREE.Mesh(new THREE.PlaneGeometry(0.7, 0.7),
+                new THREE.MeshBasicMaterial({ map: texture(label) }));
+            const center = new THREE.Box3().setFromObject(child).getCenter(new THREE.Vector3());
+            sign.position.set(center.x + 1.95, 0.026, center.z);
+            sign.rotation.x = -Math.PI / 2;
+            scene.add(sign);
         } else if (child.name === 'Safe_zone') {
             surface(child, plaza, 0xffffff, 6);
         } else if (child.name === 'Pasture') {

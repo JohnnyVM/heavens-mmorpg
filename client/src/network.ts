@@ -88,17 +88,12 @@ export class Connection {
 
     act(input: CombatInput): void {
         if (!this.joined || this.socket.bufferedAmount > 8192) return;
-        if (input.type === 'gesture_start') {
-            this.command('/gesture_start');
-        } else {
-            this.aim(input.yaw);
-            if (input.type === 'talk') {
-                this.command('/talk');
-                return;
-            }
-            const args = input.type === 'attack' ? { kind: input.kind } : { points: input.points };
-            this.command('/' + input.type + ' ' + JSON.stringify(args));
+        this.aim(input.yaw);
+        if (input.type === 'talk') {
+            this.command('/talk');
+            return;
         }
+        this.command('/attack ' + JSON.stringify({ kind: input.kind, ...(input.data ? { data: input.data } : {}) }));
     }
 
     close(): void { this.socket.close(); }

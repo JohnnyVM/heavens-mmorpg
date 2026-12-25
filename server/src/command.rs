@@ -1,4 +1,8 @@
-use crate::protocol::{AttackKind, MobState, Stats};
+use crate::protocol::{AttackData, AttackKind, MobState, Stats};
+use crate::world::{
+    damage::Resistances,
+    rpg::{Attribute, Class, Gear},
+};
 use serde::Deserialize;
 use std::num::NonZeroU32;
 
@@ -32,6 +36,14 @@ pub enum ClockAction {
     Advance,
 }
 
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PartyAction {
+    Accept,
+    Decline,
+    Leave,
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ControlAction {
@@ -45,6 +57,8 @@ pub enum Item {
     Adventurer,
     Guard,
     Patrol,
+    Dummy,
+    Bullseye,
 }
 
 #[derive(Deserialize)]
@@ -61,6 +75,8 @@ pub struct Placement {
     #[serde(default)]
     pub stats: Stats,
     #[serde(default)]
+    pub resistances: Resistances,
+    #[serde(default)]
     pub peaceful: bool,
 }
 
@@ -73,6 +89,7 @@ pub enum DialogueKind {
 #[derive(Deserialize)]
 pub struct Patch {
     pub stats: Option<Stats>,
+    pub resistances: Option<Resistances>,
     pub level: Option<NonZeroU32>,
     pub position: Option<[f32; 2]>,
     pub angle: Option<f32>,
@@ -162,7 +179,22 @@ commands! {
     "/stats" => Stats(StatsArgs, Superuser) {
         #[serde(flatten)] pub scope: Scope,
         pub strength: Option<u16>, pub agility: Option<u16>, pub intelligence: Option<u16>,
-        pub luck: Option<u16>, pub resistance: Option<u16>
+        pub luck: Option<u16>, pub vitality: Option<u16>, pub dexterity: Option<u16>
+    }
+    "/grant" => Grant(GrantArgs, Operator) {
+        #[serde(flatten)] pub scope: Scope, pub alias: String, pub item: Gear
+    }
+    "/equip" => Equip(EquipArgs, Guest) {
+        #[serde(flatten)] pub scope: Scope, pub alias: Option<String>, pub item: Gear, pub equip: bool
+    }
+    "/spend" => Spend(SpendArgs, Guest) {
+        #[serde(flatten)] pub scope: Scope, pub alias: Option<String>, pub attribute: Attribute
+    }
+    "/class" => Class(ClassArgs, Guest) {
+        #[serde(flatten)] pub scope: Scope, pub alias: Option<String>, pub class: Class
+    }
+    "/party" => Party(PartyArgs, Guest) {
+        #[serde(flatten)] pub scope: Scope, pub alias: Option<String>, pub action: PartyAction, pub inviter: Option<u32>
     }
     "/set" => Set(SetArgs, Operator) {
         #[serde(flatten)] pub scope: Scope, pub alias: String, #[serde(flatten)] pub patch: Patch
@@ -183,13 +215,7 @@ commands! {
         #[serde(flatten)] pub scope: Scope, pub alias: Option<String>, pub choice: crate::protocol::Choice
     }
     "/attack" => Attack(AttackArgs, Guest) {
-        #[serde(flatten)] pub scope: Scope, pub alias: Option<String>, pub kind: AttackKind
-    }
-    "/gesture_start" => GestureStart(StartArgs, Guest) {
-        #[serde(flatten)] pub scope: Scope, pub alias: Option<String>
-    }
-    "/gesture_finish" => GestureFinish(FinishArgs, Guest) {
-        #[serde(flatten)] pub scope: Scope, pub alias: Option<String>, pub points: Vec<[f32;2]>
+        #[serde(flatten)] pub scope: Scope, pub alias: Option<String>, pub kind: AttackKind, pub data: Option<AttackData>
     }
 }
 impl Command {
@@ -203,13 +229,16 @@ impl Command {
             Self::Remove(a) => Some(&a.scope),
             Self::Control(a) => Some(&a.scope),
             Self::Stats(a) => Some(&a.scope),
+            Self::Grant(a) => Some(&a.scope),
+            Self::Equip(a) => Some(&a.scope),
+            Self::Spend(a) => Some(&a.scope),
+            Self::Party(a) => Some(&a.scope),
+            Self::Class(a) => Some(&a.scope),
             Self::Set(a) => Some(&a.scope),
             Self::Verify(a) => Some(&a.scope),
             Self::Move(a) => Some(&a.scope),
             Self::Aim(a) => Some(&a.scope),
             Self::Attack(a) => Some(&a.scope),
-            Self::GestureStart(a) => Some(&a.scope),
-            Self::GestureFinish(a) => Some(&a.scope),
             _ => None,
         }
     }

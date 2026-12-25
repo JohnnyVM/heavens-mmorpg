@@ -55,7 +55,7 @@ try {
     assert.deepEqual(await (await fetch(portal + '/portal')).json(), { world: 'test', entry: 'village', map: 'test_world' });
     const denied = connect();
     await denied.ready;
-    denied.send({ type: 'hello', version: 4, role: 'superuser', token: 'wrong' });
+    denied.send({ type: 'hello', version: 5, role: 'superuser', token: 'wrong' });
     assert.equal((await denied.waitFor(m => m.type === 'error')).code, 'access_denied');
     const guest = await join('player');
     const initial = await snapshot(guest, s => s.controlled_id === guest.id);
@@ -109,7 +109,7 @@ try {
     await command(admin, '/control ' + JSON.stringify({ args: 'release', alias: novice.alias }));
     await snapshot(guest, s => s.controlled_id === guest.id);
     await command(admin, '/control {"args":"take","alias":"west"}');
-    await command(admin, '/attack {"kind":"ranged"}', /ability unavailable/);
+    await command(admin, '/attack {"kind":"ranged","data":{"strength":1,"offset":0,"pitch":0}}', /ability unavailable/);
     await command(admin, '/control {"args":"release","alias":"west"}');
     await command(admin, '/control ' + JSON.stringify({ args: 'take', alias: novice.alias }));
     await snapshot(guest, s => s.controlled_id === null);

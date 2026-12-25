@@ -20,7 +20,7 @@ The browser owns the controls, session UI, camera and rendered scene. It sends m
 
 ## Build and startup
 
-The [npm scripts](client/package.json) run [build-wasm.mjs](client/scripts/build-wasm.mjs) before development and production builds. It compiles the Rust display crate for `wasm32-unknown-unknown` and copies the binary to `client/public/world-display.wasm`. The [Dockerfile](server/Dockerfile) builds the production bundle and copies it into the server image.
+The [npm scripts](client/package.json) run [build-wasm.mjs](client/scripts/build-wasm.mjs) before development and production builds. It compiles `world-display` for `wasm32-unknown-unknown` and copies the binary to `client/public/world-display.wasm`. The [Dockerfile](server/Dockerfile) builds the production bundle and copies it into the server image.
 
 The portal serves the browser bundle, map assets, `/portal`, `/ws` and `/health`. [Vite](client/vite.config.ts) proxies those routes during development. The browser requests these paths from the page's origin.
 
@@ -40,7 +40,7 @@ Only superusers can open the terminal with `~`. Enter a command such as `/help` 
 
 The browser sends `/move` every 50 ms while moving and sends zero axes on release. Opposing keys cancel each other. A focused canvas accepts WASD even when pointer lock is unavailable. Drag with the left button to look in that case. Blur, visibility changes and pointer-lock changes clear held keys and the local drawing.
 
-Mouse movement changes yaw and pitch. A yaw change sends `/aim`. Pitch stays local. F and R send attacks on key press. Holding G while stationary starts a gesture and routes mouse movement to the drawing canvas. The client starts at the centre, scales pointer deltas by 180 pixels and clamps coordinates to the range −1 to 1. At 64 samples it keeps every other point before appending the next. Releasing G sends the stroke if it has at least two points.
+Mouse movement changes yaw and pitch. A yaw change sends `/aim`, and projectile attacks include pitch. F and locked left click send melee attacks. Holding the right mouse button routes pointer movement to the drawing canvas. Bow draws allow movement. Spell gestures require standing still. The client starts at the centre, scales pointer deltas by 180 pixels and clamps coordinates to the range −1 to 1. At 64 samples it keeps every other point before appending the next. On release, the client recognizes the stroke and sends the corresponding attack with its aim and spell draw timing. Draws expire after three seconds.
 
 The connection skips a gameplay send when the socket has more than 8192 bytes buffered. Movement gets another opportunity on the next timer interval. Action messages are sent once. On disconnect, the client clears the session, entity models and overlays and offers a new join.
 
@@ -48,7 +48,7 @@ The connection skips a gameplay send when the socket has more than 8192 bytes bu
 
 The client discards snapshots whose revision is older than or equal to the last accepted revision. `WorldRenderer.apply` matches models by ID, creates missing models, updates their targets and removes models absent from the full list. Zero HP hides the model until revival. Guards and patrols appear as slimes that squash and brighten on impact. The client animates alternating punches from the server's melee results.
 
-The bottom HUD shows health, mana and stamina. Esc opens the player menu with position, zone, nearby monsters and Disconnect. E opens the dialogue for the selected NPC. Use the buttons or 1 and 2 to choose a reply. Esc exits the conversation. A notice appears after two seconds without a snapshot while the instance is running. Observer controls independently toggle map outlines and entity markers.
+The bottom HUD shows health, mana and stamina. Esc opens the character menu with progression, party membership and position. I opens the inventory. E opens the dialogue for the selected NPC. Use the buttons or 1 and 2 to choose a reply. Esc exits the conversation. A notice appears after two seconds without a snapshot while the instance is running. Observer controls independently toggle map outlines and entity markers.
 
 Each animation frame runs in this order.
 
@@ -63,7 +63,7 @@ The position in the HUD can lead the visible model because the HUD updates on re
 
 | Mode | Behavior |
 | --- | --- |
-| First person | Normal players use this view everywhere. The camera sits 1.65 m above the displayed player position and shows the adventurer's fists. |
+| First person | Normal players use this view everywhere. The camera sits 1.65 m above the displayed player position and shows the adventurer's hands and equipped items. |
 | Third person | Superusers can toggle this view with C or the camera button in any zone. Cast a ray backward from the eye and shorten the 4.5 m camera distance when map geometry blocks the view. |
 | Free | Move the observer camera locally using WASD and Q/E at 9 m/s, or 24 m/s with left Shift. |
 
