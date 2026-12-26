@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <link rel="icon" href="data:,">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <title>Heavens MMORPG</title>
 </head>
 <body>
@@ -36,7 +36,7 @@
         <div id="rpg" hidden>
             <div class="tabs">
                 <button id="character-tab">Character</button>
-                <button id="inventory-tab">Inventory (I)</button>
+                <button id="inventory-tab">Inventory<span class="keyboard-hint"> (I)</span></button>
             </div>
             <div id="character"></div>
             <div id="inventory" hidden></div>
@@ -65,8 +65,8 @@
     </section>
     <aside id="invitation" class="panel" hidden>
         <span id="inviter"></span>
-        <button id="accept">1 Accept</button>
-        <button id="decline">2 Decline</button>
+        <button id="accept"><span class="keyboard-hint">1 </span>Accept</button>
+        <button id="decline"><span class="keyboard-hint">2 </span>Decline</button>
     </aside>
     <dialog id="confirm" class="panel">
         <p id="confirm-text"></p>
@@ -95,6 +95,20 @@
         </dl>
     </aside>
     <canvas id="gesture" width="360" height="360" hidden></canvas>
+    <div id="touch-controls" hidden>
+        <div id="touch-stick" aria-hidden="true"><div id="touch-thumb"></div></div>
+        <div id="touch-menu">
+            <button type="button" id="touch-character">Character</button>
+            <button type="button" id="touch-inventory">Inventory</button>
+        </div>
+        <div id="touch-actions">
+            <button type="button" id="touch-talk">Talk</button>
+            <button type="button" id="touch-melee">Melee</button>
+            <button type="button" id="touch-draw" aria-pressed="false">Draw</button>
+            <p id="touch-draw-hint" role="status">Swipe in the world view, then release.</p>
+        </div>
+    </div>
+    <div id="rotate" role="status" hidden>Rotate your device to play in landscape.</div>
     <div id="notice" role="status" hidden></div>
     <script type="module" src="/src/main.ts"></script>
 </body>
