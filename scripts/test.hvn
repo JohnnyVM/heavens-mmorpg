@@ -53,12 +53,12 @@
 /set {"world":"test","instance":"combat","alias":"hero","immobilized":true}
 /create {"world":"test","instance":"combat","alias":"witness","item":"adventurer","position":[-20,16]}
 /create {"world":"test","instance":"combat","alias":"guard","item":"guard","position":[-20,-5],"level":3}
-/set {"world":"test","instance":"combat","alias":"guard","hp":45}
+/set {"world":"test","instance":"combat","alias":"guard","hp":45,"immobilized":true}
 /attack {"world":"test","instance":"combat","alias":"hero","kind":"bolt","data":{"pitch":0,"draw_started_at_ms":1,"draw_ms":200}}
-/time {"world":"test","instance":"combat","args":"advance","ticks":6}
+/time {"world":"test","instance":"combat","args":"advance","ticks":13}
 /verify {"world":"test","instance":"combat","alias":"guard","target":"hero"}
 /attack {"world":"test","instance":"combat","alias":"hero","kind":"bolt","data":{"pitch":0,"draw_started_at_ms":1000,"draw_ms":200}}
-/time {"world":"test","instance":"combat","args":"advance","ticks":6}
+/time {"world":"test","instance":"combat","args":"advance","ticks":13}
 /verify {"world":"test","instance":"combat","alias":"guard","hp":0,"state":"defeated"}
 /time {"world":"test","instance":"combat","args":"advance","ticks":100}
 /verify {"world":"test","instance":"combat","alias":"guard","hp":60,"level":3,"state":"guard"}

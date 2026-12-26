@@ -701,7 +701,7 @@ impl Instance {
                     return None;
                 }
                 if strike.heal {
-                    if !strike.heal_party || !body.character.as_ref()?.party.contains(&other) {
+                    if !strike.heal_party || !self.parties.members(id).contains(&other) {
                         return None;
                     }
                 } else if !attacker.can_target(entity.as_ref())
@@ -787,11 +787,11 @@ impl Instance {
         let target = self.entities[&victim].body();
         let position = target.position;
         let reward = if target.level.get() >= 5 { 50 } else { 25 };
-        let Some(character) = &self.entities[&killer].body().character else {
+        if self.entities[&killer].body().character.is_none() {
             return;
-        };
+        }
         let mut eligible = vec![killer];
-        for &member in &character.party {
+        for &member in self.parties.members(killer) {
             let body = self.entities[&member].body();
             if member != killer
                 && body.combat.health.hp > 0

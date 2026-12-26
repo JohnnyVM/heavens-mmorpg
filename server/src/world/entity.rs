@@ -498,7 +498,13 @@ impl Body {
             hp: health.hp,
             max_hp: self.max_hp(),
             resistances: self.resistances,
-            character: self.character.clone(),
+            character: self
+                .character
+                .clone()
+                .map(|character| crate::protocol::CharacterState {
+                    character,
+                    party: Vec::new(),
+                }),
             derived: self.derived(),
             last_hit_tick: health.last_hit,
             respawn_ticks: health.respawn_at.saturating_sub(tick),

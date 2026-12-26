@@ -129,9 +129,7 @@ impl Instance {
                 "exited"
             }
             Choice::Invite if conversation.player => {
-                let source = self.entities[&id].body().character.as_ref().unwrap();
-                let recipient = self.entities[&partner].body().character.as_ref().unwrap();
-                if source.party.len() >= 4 || !recipient.party.is_empty() {
+                if !self.parties.can_invite(id, partner) {
                     "party_unavailable"
                 } else {
                     conversation.invited = true;
@@ -168,35 +166,9 @@ impl Instance {
             .find_map(|(&source, c)| (c.partner == id && c.invited).then_some(source))
     }
 
-    pub(super) fn leave_party(&mut self, id: u32) {
-        let Some(character) = self
-            .entities
-            .get_mut(&id)
-            .and_then(|entity| entity.body_mut().character.as_mut())
-        else {
-            return;
-        };
-        let members = std::mem::take(&mut character.party);
-        for member in members.into_iter().filter(|&member| member != id) {
-            let party = &mut self
-                .entities
-                .get_mut(&member)
-                .unwrap()
-                .body_mut()
-                .character
-                .as_mut()
-                .unwrap()
-                .party;
-            party.retain(|&member| member != id);
-            if party.len() == 1 {
-                party.clear();
-            }
-        }
-    }
-
     pub(super) fn party_action(&mut self, id: u32, action: PartyAction, inviter: Option<u32>) {
         if matches!(action, PartyAction::Leave) {
-            self.leave_party(id);
+            self.parties.leave(id);
             return;
         }
         let Some(source) = inviter.filter(|&source| self.invitation(id) == Some(source)) else {
@@ -207,39 +179,7 @@ impl Instance {
             return;
         }
         self.end_conversation(source);
-        let mut members = self.entities[&source]
-            .body()
-            .character
-            .as_ref()
-            .unwrap()
-            .party
-            .clone();
-        if members.is_empty() {
-            members.push(source);
-        }
-        let accepted = matches!(action, PartyAction::Accept)
-            && members.len() < 4
-            && self.entities[&id]
-                .body()
-                .character
-                .as_ref()
-                .unwrap()
-                .party
-                .is_empty();
-        if accepted {
-            members.push(id);
-            for &member in &members {
-                self.entities
-                    .get_mut(&member)
-                    .unwrap()
-                    .body_mut()
-                    .character
-                    .as_mut()
-                    .unwrap()
-                    .party
-                    .clone_from(&members);
-            }
-        }
+        let accepted = matches!(action, PartyAction::Accept) && self.parties.join(source, id);
         for (member, other) in [(source, id), (id, source)] {
             self.entities
                 .get_mut(&member)

@@ -37,7 +37,9 @@ async function main(): Promise<void> {
     const characterStats = element('character-stats');
     const invitation = element('invitation');
     let inviter: number | null = null;
-    const rpg = new RpgMenu(line => connection?.command(line));
+    const rpg = new RpgMenu(line => {
+        if (snapshot?.controlled_id != null) connection?.command(line);
+    });
     const debugPanel = element('debug');
     const geometry = element<HTMLInputElement>('geometry');
     const markers = element<HTMLInputElement>('markers');
@@ -107,7 +109,8 @@ async function main(): Promise<void> {
         mode.textContent = role === 'observer' ? 'Observer · Free camera' : cameras.mode === 'third_person' ? 'Player · Third person' : 'Player · First person';
         cameraButton.hidden = role !== 'superuser';
         cameraButton.textContent = cameras.mode === 'third_person' ? 'First person (C)' : 'Third person (C)';
-        crosshair.hidden = !joined || role === 'observer' || cameras.mode !== 'first_person' || !dialogue.hidden || !hud.hidden;
+        crosshair.hidden = !joined || snapshot?.controlled_id == null || role === 'observer' ||
+            cameras.mode !== 'first_person' || !dialogue.hidden || !hud.hidden;
         const player = snapshot?.entities.find(entity => entity.id === snapshot?.controlled_id);
         prompt.hidden = !player?.adventurer?.can_talk || !dialogue.hidden || !terminal.hidden ||
             (role === 'player' && !hud.hidden) || input.drawing;
@@ -129,10 +132,9 @@ async function main(): Promise<void> {
         hud.hidden = !open;
         if (open) {
             releaseInput();
-            if (snapshot && playerId !== null) {
-                const player = snapshot.entities.find(e => e.id === playerId);
-                if (player) rpg.update(player, snapshot);
-            }
+            const controlled = snapshot?.entities.find(entity => entity.id === snapshot?.controlled_id);
+            if (controlled && snapshot) rpg.update(controlled, snapshot);
+            else rpg.clear();
             resume.focus();
         } else {
             rpg.close();
@@ -168,21 +170,23 @@ async function main(): Promise<void> {
     }
 
     function choose(option: Choice): void {
-        connection?.command('/choose ' + JSON.stringify({ choice: option }));
+        if (snapshot?.controlled_id != null) connection?.command('/choose ' + JSON.stringify({ choice: option }));
     }
 
-    function updateCombat(player: EntityState, frame: Snapshot): void {
+    function updateCombat(player: EntityState, controlled: boolean, frame: Snapshot): void {
         const status = player.adventurer;
-        input.combatEnabled = player.hp > 0 && !player.character?.change;
-        input.bow = player.character?.equipment.left === 'bow';
-        input.melee = [player.character?.equipment.left, player.character?.equipment.right].some(item => item === 'dagger' || item === 'sword' || item === 'mace');
-        rpg.update(player, frame);
-        inviter = status?.invitation ?? null;
+        input.combatEnabled = controlled && player.hp > 0 && !player.character?.change;
+        input.bow = controlled && player.character?.equipment.left === 'bow';
+        input.melee = controlled && [player.character?.equipment.left, player.character?.equipment.right]
+            .some(item => item === 'dagger' || item === 'sword' || item === 'mace');
+        if (controlled) rpg.update(player, frame);
+        else rpg.clear();
+        inviter = controlled ? status?.invitation ?? null : null;
         invitation.hidden = inviter === null;
         if (inviter !== null) {
             element('inviter').textContent = frame.entities.find(e => e.id === inviter)?.alias + ' invited you to a party';
         }
-        showDialogue(frame.controlled_id === player.id ? status?.dialogue ?? null : null, frame);
+        showDialogue(controlled ? status?.dialogue ?? null : null, frame);
         meters[0].max = player.max_hp;
         meters[1].max = player.derived?.max_mana ?? 100;
         meters[2].max = player.derived?.max_stamina ?? 100;
@@ -214,6 +218,7 @@ async function main(): Promise<void> {
             if (last.result === 'busy') feedback.textContent = 'Already in conversation.';
             if (last.result === 'out_of_reach') feedback.textContent = 'No NPC in reach.';
         }
+        if (!controlled && role !== 'observer') feedback.textContent = 'Another controller has taken over this NPC.';
         crosshair.style.color = last?.result === 'hit' && frame.tick - last.tick < 4 ? '#ff866a' : 'white';
     }
     function toggleCamera(): void {
@@ -225,6 +230,21 @@ async function main(): Promise<void> {
         output.textContent = (output.textContent + text + '\n').slice(-8000);
         output.scrollTop = output.scrollHeight;
     }
+    function applyControl(frame: Snapshot): EntityState | undefined {
+        const previous = snapshot?.controlled_id;
+        const viewedId = frame.controlled_id ?? noviceId;
+        if (playerId !== viewedId || (previous !== undefined && previous !== frame.controlled_id)) {
+            playerId = viewedId;
+            const angle = frame.entities.find(entity => entity.id === viewedId)?.yaw ?? 0;
+            input.reset(angle);
+            connection?.resetInput(angle);
+            rpg.clear();
+            inviter = null;
+            invitation.hidden = true;
+        }
+        return frame.entities.find(entity => entity.id === viewedId);
+    }
+
     function onMessage(message: ServerMessage): void {
         if (message.type === 'command_result') {
             if (message.result && typeof message.result === 'object' && 'queued' in message.result) return;
@@ -261,19 +281,11 @@ async function main(): Promise<void> {
                 connection?.close();
                 return;
             }
-            const previousControl = snapshot?.controlled_id;
+            const player = applyControl(message);
             snapshot = message;
-            const current = message.controlled_id ?? noviceId;
-            if (playerId !== current || (previousControl !== undefined && previousControl !== message.controlled_id)) {
-                playerId = current;
-                const angle = message.entities.find(entity => entity.id === current)?.yaw ?? 0;
-                input.reset(angle);
-                connection?.resetInput(angle);
-            }
             lastSnapshotTime = performance.now();
             const debug = message.debug;
             metrics.textContent = `Tick ${message.tick}${message.paused ? ' · Paused' : ''} · ${message.entities.length} entities`;
-            const player = message.entities.find(entity => entity.id === playerId);
             characterStats.hidden = !player || message.controlled_id !== player.id;
             if (player && !characterStats.hidden) {
                 for (const name of attributes) {
@@ -285,13 +297,15 @@ async function main(): Promise<void> {
             if (player) {
                 metrics.textContent += ` · ${player.alias} · Lv ${player.level} · ${player.zone}${player.safe_zone ? ' · Safe zone' : ''}`;
                 metrics.textContent += ` · Position [${player.position.map(v => v.toFixed(2)).join(', ')}]`;
-                updateCombat(player, message);
-                if (message.controlled_id === null) {
-                    element('rpg').hidden = invitation.hidden = true;
-                    inviter = null;
-                    input.combatEnabled = false;
-                    feedback.textContent = 'Another controller has taken over this NPC.';
-                }
+                updateCombat(player, message.controlled_id === player.id, message);
+            } else {
+                input.combatEnabled = false;
+                input.bow = false;
+                input.melee = false;
+                rpg.clear();
+                inviter = null;
+                invitation.hidden = true;
+                showDialogue(null, message);
             }
             updateHud();
             if (role === 'observer' && debug) {
@@ -324,7 +338,7 @@ async function main(): Promise<void> {
             hud.hidden = crosshair.hidden = notice.hidden = dialogue.hidden = combat.hidden = true;
             overlay.hidden = prompt.hidden = invitation.hidden = true;
             inviter = null;
-            rpg.close();
+            rpg.clear();
             connectPanel.hidden = false;
             playerButton.disabled = observerButton.disabled = superuserButton.disabled = renderFailed;
             status.textContent = lastError || 'Disconnected. You can connect again.';
@@ -396,7 +410,7 @@ async function main(): Promise<void> {
         command.value = '';
     });
     function respond(accept: boolean) {
-        if (inviter !== null) connection?.command('/party ' + JSON.stringify({ action: accept ? 'accept' : 'decline', inviter }));
+        if (snapshot?.controlled_id != null && inviter !== null) connection?.command('/party ' + JSON.stringify({ action: accept ? 'accept' : 'decline', inviter }));
         if (hud.hidden && terminal.hidden) input.focus();
     }
     element('accept').onclick = () => respond(true);
