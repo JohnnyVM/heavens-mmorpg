@@ -1,5 +1,6 @@
-"""Generate the placeholder visual map from its authoritative rectangular geometry."""
+"""Generate the visual map from its authoritative rectangular geometry."""
 import json
+import math
 import struct
 from pathlib import Path
 
@@ -36,7 +37,25 @@ def generate(name):
         document["accessors"].append(item)
         return len(document["accessors"]) - 1
 
-    def box(name, x0, x1, y0, y1, z0, z1, mat, *, top_only=False, open_axis=None, omit_bottom=False, bottom_only=False):
+    batches = {}
+
+    def emit(name, mat, positions, normals, indices):
+        if name is None:
+            points, directions, triangles = batches.setdefault(mat, ([], [], []))
+            triangles.extend(len(points) + i for i in indices)
+            points.extend(positions)
+            directions.extend(normals)
+            return
+        p = accessor(positions, "f", 5126, "VEC3", 34962, True)
+        n = accessor(normals, "f", 5126, "VEC3", 34962)
+        fmt, component = ("I", 5125) if len(positions) > 65535 else ("H", 5123)
+        i = accessor(indices, fmt, component, "SCALAR", 34963)
+        mesh = len(document["meshes"])
+        document["meshes"].append({"primitives": [{"attributes": {"POSITION": p, "NORMAL": n}, "indices": i, "material": mat}]})
+        document["scenes"][0]["nodes"].append(len(document["nodes"]))
+        document["nodes"].append({"name": name, "mesh": mesh})
+
+    def box(name, x0, x1, y0, y1, z0, z1, mat, *, top_only=False, open_axis=None, tilt=None):
         faces = [((0, 0, 1), [(x0,y0,z1),(x1,y0,z1),(x1,y1,z1),(x0,y1,z1)]),
                  ((0, 0,-1), [(x1,y0,z0),(x0,y0,z0),(x0,y1,z0),(x1,y1,z0)]),
                  ((1, 0, 0), [(x1,y0,z1),(x1,y0,z0),(x1,y1,z0),(x1,y1,z1)]),
@@ -46,25 +65,25 @@ def generate(name):
         positions, normals, indices = [], [], []
         for normal, vertices in faces:
             # Ground overlays need only their top face. Buried bases cannot be seen.
-            if bottom_only and normal[1] != -1:
-                continue
             if top_only and normal[1] != 1:
                 continue
             if open_axis is not None and normal[open_axis]:
                 continue
-            if (y0 == 0 or omit_bottom) and normal[1] == -1:
+            if y0 == 0 and normal[1] == -1:
                 continue
+            if tilt:
+                # Rotate the cross section about the ridge axis.
+                angle, cy, cz = tilt
+                c, s = math.cos(angle), math.sin(angle)
+                vertices = [(x, cy + (y-cy)*c - (z-cz)*s, cz + (z-cz)*c + (y-cy)*s)
+                            for x, y, z in vertices]
+                nx, ny, nz = normal
+                normal = (nx, ny*c - nz*s, nz*c + ny*s)
             base = len(positions)
             positions.extend(vertices)
             normals.extend([normal] * 4)
             indices.extend(base + i for i in [0,1,2,0,2,3])
-        p = accessor(positions, "f", 5126, "VEC3", 34962, True)
-        n = accessor(normals, "f", 5126, "VEC3", 34962)
-        i = accessor(indices, "H", 5123, "SCALAR", 34963)
-        mesh = len(document["meshes"])
-        document["meshes"].append({"primitives": [{"attributes": {"POSITION": p, "NORMAL": n}, "indices": i, "material": mat}]})
-        document["scenes"][0]["nodes"].append(len(document["nodes"]))
-        document["nodes"].append({"name": name, "mesh": mesh})
+        emit(name, mat, positions, normals, indices)
 
     safe = material("Safe zone stone", [0.28,0.48,0.52])
     stone = material("Obstacle stone", [0.55,0.48,0.36])
@@ -76,6 +95,12 @@ def generate(name):
     wood = material("Timber", [0.36, 0.18, 0.08])
     plaster = material("Lime plaster", [0.89, 0.75, 0.53])
     tile = material("Terracotta", [0.55, 0.15, 0.07])
+    iron = material("Wrought iron", [0.065, 0.055, 0.047])
+    glass = material("Window glass", [0.045, 0.066, 0.079])
+    trim = material("Oak", [0.25, 0.12, 0.05])
+    brick = material("Brick", [0.38, 0.15, 0.08])
+    green = material("Leaves", [0.09, 0.18, 0.035])
+    flowers = material("Geraniums", [0.64, 0.035, 0.016])
     pasture = material("Pasture", [0.37, 0.51, 0.18])
     for area in data["areas"]:
         if area["kind"] == "safe":
@@ -91,6 +116,107 @@ def generate(name):
                 box(f"{distance} m", x-1.6, x+1.6, 0, 0.023, mark-0.04, mark+0.04, stripe, top_only=True)
         elif area["kind"] == "pasture":
             rect("Pasture", area, 0, 0.012, pasture, top_only=True)
+    straw = material("Gilding", [0.78, 0.48, 0.15])
+    def cottage(label, x, end_x, z, end_z, height):
+        center = (z + end_z) / 2
+        half = (end_z - z) / 2
+        eave = 2.8
+        rise = height - eave
+        slope = math.atan2(rise, half)
+        box(label, x+.08, end_x-.08, .5, eave, z+.08, end_z-.08, plaster)
+        box(None, x, end_x, 0, .5, z, end_z, stone)
+        for side in (-1, 1):
+            wall = center + side * (half - .08)
+            box(None, x, end_x, .5, .66, wall-.085, wall+.085, trim)
+            box(None, x, end_x, 2.62, 2.8, wall-.085, wall+.085, trim)
+            for px in (x+.09, (x+end_x)/2, end_x-.09):
+                box(None, px-.09, px+.09, .5, 2.8, wall-.09, wall+.09, wood)
+            angle = side * slope
+            length = (half + .32) / math.cos(angle)
+            pivot = (angle, height, center)
+            start = center if side > 0 else center - length
+            box(None, x-.26, end_x+.26, height-.14, height-.04, start, start+length, trim, tilt=pivot)
+            rows = math.ceil(length / .25)
+            for row in range(rows):
+                offset = row * length / rows
+                top = height - offset * math.sin(slope)
+                edge = center + side * offset * math.cos(slope)
+                low = edge - (length / rows if side < 0 else 0)
+                box(None, x-.28, end_x+.28, top-.04, top+.025, low, low+length/rows,
+                    tile, tilt=(angle + side*.075, top, edge))
+        box(None, x-.3, end_x+.3, height-.06, height+.09, center-.11, center+.11, tile)
+        chimney = x+.55
+        box(None, chimney-.22, chimney+.22, height-.7, height+.62, center+.32, center+.78, brick)
+        box(None, chimney-.27, chimney+.27, height+.62, height+.73, center+.27, center+.83, stone)
+
+        for wall, direction in ((x, 1), (end_x, -1)):
+            def panel(depth, thickness, bottom, top, left, right, mat, tilt=None):
+                a = wall + depth * direction
+                b = a + thickness * direction
+                box(None, min(a,b), max(a,b), bottom, top, center+left, center+right, mat, tilt=tilt)
+
+            # Gable ends and their diagonal braces.
+            a, b = sorted((wall+.08*direction, wall+.16*direction))
+            for px, normal in ((a, -1), (b, 1)):
+                vertices = [(px,eave,center-half), (px,height,center), (px,eave,center+half)]
+                emit(None, plaster, vertices, [(normal,0,0)]*3, [0,2,1] if normal == 1 else [0,1,2])
+            panel(0,.17,2.62,2.8,-half,half,trim)
+            panel(0,.16,2.8,height-.08,-.08,.08,wood)
+            for side in (-1, 1):
+                offset = side * (half-.09)
+                panel(0,.18,.5,2.8,offset-.09,offset+.09,wood)
+                panel(0,.16,.62,2.62,side*.67-.07,side*.67+.07,trim)
+                brace = side*(half-.45)
+                panel(0,.15,2.25,2.37,brace-.43,brace+.43,wood,
+                      (side*.88,2.31,center+brace))
+                panel(0,.15,3.32,3.46,side*.74-.98,side*.74+.98,wood,
+                      (side*.68,3.39,center+side*.74))
+                window = side * (half+.67)/2
+                panel(.035,.09,.96,2.03,window-.42,window+.42,trim)
+                panel(.015,.03,1.08,1.91,window-.33,window+.33,glass)
+                for y in (1.1, 1.55):
+                    panel(.01,.012,y,y+.26,window-.3,window-.12,glass)
+                panel(-.01,.06,1.08,1.91,window-.027,window+.027,wood)
+                panel(-.015,.06,1.46,1.52,window-.33,window+.33,wood)
+                panel(-.1,.24,.89,.98,window-.47,window+.47,wood)
+                panel(-.21,.2,.77,.94,window-.43,window+.43,trim)
+                for n in range(9):
+                    p = window - .34 + n*.085
+                    for leaf in range(3):
+                        angle = math.sin(n*1.8+leaf*2.4)
+                        panel(-.2+leaf*.05,.09,.94,1.1,p-.045,p+.045,green,
+                              (angle*.85,.96,center+p))
+                    y = 1.09+.05*math.sin(n*2.3)
+                    panel(-.18,.06,.98,y,p-.012,p+.012,green)
+                    for petal in range(4):
+                        panel(-.21,.1,y-.037,y+.037,p-.018,p+.018,flowers,
+                              (petal*.78,y,center+p))
+            panel(.03,.13,0,2.24,-.64,.64,trim)
+            for plank in range(7):
+                left = -.54 + plank*.155
+                panel(.005,.04,0,2.1,left,left+.15,wood)
+            for y in (.39, 1.65):
+                panel(-.02,.03,y,y+.06,-.55,.29,iron)
+                panel(-.04,.05,y-.04,y+.1,-.58,-.5,iron)
+            panel(-.055,.065,1.02,1.15,.33,.45,iron)
+            panel(-.1,.055,1.06,1.11,.36,.53,iron)
+            panel(-.16,.19,0,.09,-.65,.65,stone)
+
+        if x < -20:
+            # A projecting sign above the road, clear of the player's eye line.
+            box(None,end_x,end_x+.95,2.62,2.72,center-.055,center+.055,trim)
+            for px in (end_x+.34, end_x+.78):
+                box(None,px-.015,px+.015,2.49,2.65,center-.015,center+.015,iron)
+            box(None,end_x+.22,end_x+.9,1.92,2.5,center-.045,center+.045,wood)
+            for side in (-1,1):
+                for i in range(4):
+                    px = end_x+.56+side*(.05+i*.039)
+                    y = 2.09+i*.07
+                    box(None,px-.018,px+.018,y-.06,y+.06,center-.052,center+.052,straw)
+                box(None,end_x+.31,end_x+.81,2.2+side*.225,2.21+side*.225,
+                    center-.052,center+.052,straw)
+            box(None,end_x+.545,end_x+.575,2.0,2.39,center-.056,center+.056,straw)
+
     posts = set()
     for i, obstacle in enumerate(data["obstacles"]):
         label = f"Obstacle {i+1}"
@@ -117,29 +243,20 @@ def generate(name):
                     else:
                         box(label, px + 0.045, px + 0.155, y, y + 0.16, pz + 0.2, pz + spacing, wood, open_axis=2)
         elif obstacle.get("kind") == "cottage":
-            # Recess the plaster behind the timber and keep the facing panels outside it.
-            inset = 0.04
-            box(label, x + inset, end_x - inset, 0, 2.8, z + inset, end_z - inset, plaster)
-            for px in (x, end_x - 0.18):
-                for pz in (z, end_z - 0.18):
-                    box("Beam", px, px + 0.18, 0, 2.79, pz, pz + 0.18, wood)
-            face = end_x - inset if x < -20 else x + inset
-            center = (z + end_z) / 2
-            box("Door", face - 0.02, face + 0.02, 0, 2.1, center - 0.55, center + 0.55, wood)
-            for pz in (center - 1.25, center + 1.25):
-                box("Window", face - 0.03, face + 0.03, 1, 1.9, pz - 0.35, pz + 0.35, wood)
-            # Cover the eaves from below, leaving the wall footprint open.
-            for lo, hi in ((x - 0.2, x + inset), (end_x - inset, end_x + 0.2)):
-                box("Eave", lo, hi, 2.8, 2.8, z - 0.18, end_z + 0.18, tile, bottom_only=True)
-            for lo, hi in ((z - 0.18, z + inset), (end_z - inset, end_z + 0.18)):
-                box("Eave", x + inset, end_x - inset, 2.8, 2.8, lo, hi, tile, bottom_only=True)
-            for layer in range(8):
-                inset = layer * 0.26 - 0.18
-                y = 2.8 + layer * 0.19
-                box("Roof", x - 0.2, end_x + 0.2, y, y + 0.19, z + inset, end_z - inset, tile,
-                    omit_bottom=True)
+            cottage(label, x, end_x, z, end_z, obstacle["height"])
         else:
             rect(label, obstacle, 0, obstacle["height"], stone)
+            if end_x - x <= 2 and end_z - z <= 2:
+                for y, size, depth in ((0,.12,.32),(2.6,.15,.2),(2.8,.08,.14)):
+                    box(None,x-size,end_x+size,y,y+depth,z-size,end_z+size,stone)
+                for px in (x+.18, end_x-.32):
+                    box(None,px,px+.14,.3,2.6,end_z,end_z+.07,stone)
+                box(None,x+.49,end_x-.49,.85,2.1,end_z,end_z+.05,trim)
+                box(None,x+.54,end_x-.54,.91,2.04,end_z+.05,end_z+.07,wood)
+                box(None,x+.94,x+1.06,1.12,1.85,end_z+.07,end_z+.09,straw)
+                box(None,x+.69,x+1.31,1.42,1.54,end_z+.07,end_z+.09,straw)
+    for mat, geometry in batches.items():
+        emit(document["materials"][mat]["name"], mat, *geometry)
     x0,z0 = data["bounds"]["min"]
     x1,z1 = data["bounds"]["max"]
     box("North boundary", x0,x1,0,0.65,z0-0.2,z0,border)

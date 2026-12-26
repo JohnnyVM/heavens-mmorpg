@@ -27,10 +27,11 @@ export class WorldRenderer {
     private readonly routes = new THREE.Group();
     private readonly routeMaterial = new THREE.LineBasicMaterial({ color: 0xffd36b, depthTest: false });
     private routeKey = '';
+    private readonly daylight: THREE.Group;
 
     private constructor(readonly renderer: THREE.WebGPURenderer, readonly map: THREE.Object3D,
         readonly definition: MapDefinition, private readonly display: WorldDisplay) {
-        decorate(this.scene, map, definition);
+        this.daylight = decorate(this.scene, map, definition);
         this.scene.add(map, this.overlay);
         this.map.updateMatrixWorld(true);
         this.createOverlay();
@@ -54,6 +55,8 @@ export class WorldRenderer {
             throw new Error('WebGPU initialization failed. WebGL rendering is not supported.');
         }
         renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+        renderer.shadowMap.enabled = true;
+        renderer.shadowMap.type = THREE.PCFShadowMap;
         report('Loading map metadata from the Heavens server…');
         const portal = await fetch('/portal', { cache: 'no-store', signal: AbortSignal.timeout(15000) });
         if (!portal.ok) throw new Error('Cannot load the portal.');
@@ -76,6 +79,12 @@ export class WorldRenderer {
 
     attachCamera(camera: THREE.PerspectiveCamera) {
         this.scene.add(camera);
+        // Keep the shadow frustum around the player without rotating it with the view.
+        this.scene.onBeforeRender = () => {
+            const { x, z } = camera.position;
+            this.daylight.position.set(Math.round(x / 8) * 8, 0, Math.round(z / 8) * 8);
+            this.daylight.updateMatrixWorld();
+        };
         camera.add(...hands);
         for (const hand of hands) hand.visible = false;
     }
