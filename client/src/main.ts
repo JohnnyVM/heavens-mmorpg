@@ -52,9 +52,19 @@ async function main(): Promise<void> {
     const feedback = element('feedback');
     const encounter = element('encounter');
     const meters = ['health', 'mana', 'stamina'].map(id => element<HTMLMeterElement>(id));
+    const viewport = element('viewport');
+    const touchDevice = window.matchMedia('(hover: none) and (pointer: coarse)');
+    const landscape = window.matchMedia('(orientation: landscape)');
+    const touchControls = element('touch-controls');
+    const rotate = element('rotate');
+    const touchTalk = element<HTMLButtonElement>('touch-talk');
+    const touchMelee = element<HTMLButtonElement>('touch-melee');
+    const touchDraw = element<HTMLButtonElement>('touch-draw');
+    const confirm = element<HTMLDialogElement>('confirm');
     playerButton.disabled = observerButton.disabled = superuserButton.disabled = true;
+    document.body.classList.toggle('touch-player', touchDevice.matches);
 
-    const world = await WorldRenderer.create(element('viewport'), message => { status.textContent = message; });
+    const world = await WorldRenderer.create(viewport, message => { status.textContent = message; });
     let connection: Connection | null = null;
     let role: Role | null = null;
     let noviceId: number | null = null;
@@ -65,7 +75,9 @@ async function main(): Promise<void> {
     let lastSnapshotTime = 0;
     let renderFailed = false;
     const input = new Input(world.renderer.domElement, toggleCamera,
-        element<HTMLCanvasElement>('gesture'), action => connection?.act(action));
+        element<HTMLCanvasElement>('gesture'), action => connection?.act(action), {
+            stick: element('touch-stick'), thumb: element('touch-thumb'), drawButton: touchDraw,
+        });
     const cameras = new CameraManager(input, world.map);
     world.attachCamera(cameras.camera);
     cameras.startObserver();
@@ -73,7 +85,23 @@ async function main(): Promise<void> {
     function updateDebug(): void {
         world.debug(role === 'observer' && geometry.checked, role === 'observer' && markers.checked);
     }
+    function updateTouchControls(): void {
+        const touchPlayer = touchDevice.matches && (role === null || role === 'player');
+        const portrait = touchPlayer && !landscape.matches;
+        if (portrait && rotate.hidden) {
+            releaseInput();
+            if (confirm.open) confirm.close();
+        }
+        rotate.hidden = !portrait;
+        document.body.classList.toggle('touch-player', touchPlayer);
+        for (const panel of [viewport, connectPanel, hud, dialogue, invitation]) panel.inert = portrait;
+        touchControls.hidden = !touchPlayer || portrait || !joined || !hud.hidden || !dialogue.hidden;
+        input.setTouchEnabled(!touchControls.hidden);
+        touchTalk.disabled = touchMelee.disabled = touchDraw.disabled = !input.combatEnabled;
+    }
+
     function updateHud(): void {
+        updateTouchControls();
         mode.textContent = role === 'observer' ? 'Observer · Free camera' : cameras.mode === 'third_person' ? 'Player · Third person' : 'Player · First person';
         cameraButton.hidden = role !== 'superuser';
         cameraButton.textContent = cameras.mode === 'third_person' ? 'First person (C)' : 'Third person (C)';
@@ -81,7 +109,9 @@ async function main(): Promise<void> {
         const player = snapshot?.entities.find(entity => entity.id === snapshot?.controlled_id);
         prompt.hidden = !player?.adventurer?.can_talk || !dialogue.hidden || !terminal.hidden ||
             (role === 'player' && !hud.hidden) || input.drawing;
-        controls.textContent = role === 'observer'
+        controls.textContent = role === 'player' && touchDevice.matches
+            ? 'Use the joystick to move and drag the world view to look. Tap Draw, then swipe and release to use a bow or skill.'
+            : role === 'observer'
             ? 'WASD fly · Q/E down/up · Shift boost · Click scene to lock mouse, or drag to look · Esc unlock'
             : 'WASD move · Click to lock mouse or drag to look · Esc menu · E talk\n' +
               'F or left click · Melee   I · Inventory\\n' +
@@ -132,7 +162,7 @@ async function main(): Promise<void> {
         text(element('question'), state.question ?? '');
         text(element('reply'), state.reply ?? '');
         choice = state.options[0];
-        text(ask, '1    ' + labels[choice]);
+        text(ask, (role === 'player' && touchDevice.matches ? '' : '1    ') + labels[choice]);
     }
 
     function choose(option: Choice): void {
@@ -295,6 +325,7 @@ async function main(): Promise<void> {
             connectPanel.hidden = false;
             playerButton.disabled = observerButton.disabled = superuserButton.disabled = renderFailed;
             status.textContent = lastError || 'Disconnected. You can connect again.';
+            updateTouchControls();
         }, message => { lastError = message; status.textContent = message; });
         token.value = '';
     }
@@ -304,7 +335,7 @@ async function main(): Promise<void> {
         start(event.submitter === superuserButton ? 'superuser' : 'observer');
     });
     window.addEventListener('keydown', event => {
-        if (!joined || event.repeat || element<HTMLDialogElement>('confirm').open) return;
+        if (!joined || event.repeat || confirm.open || !rotate.hidden) return;
         if (event.code === 'F3') {
             event.preventDefault();
             overlay.hidden = !overlay.hidden;
@@ -371,6 +402,10 @@ async function main(): Promise<void> {
     geometry.addEventListener('change', updateDebug);
     markers.addEventListener('change', updateDebug);
     resume.addEventListener('click', () => showMenu(false));
+    element('touch-character').addEventListener('click', () => { rpg.select(false); showMenu(true); });
+    element('touch-inventory').addEventListener('click', () => { rpg.select(true); showMenu(true); });
+    touchTalk.addEventListener('click', () => input.use('talk'));
+    touchMelee.addEventListener('click', () => input.use('melee'));
     ask.addEventListener('click', () => choose(choice));
     element('exit-conversation').addEventListener('click', () => choose('exit'));
     element('disconnect').addEventListener('click', () => connection?.close());
@@ -382,7 +417,10 @@ async function main(): Promise<void> {
         world.renderer.setSize(width, height);
     };
     window.addEventListener('resize', resize);
+    touchDevice.addEventListener('change', updateHud);
+    landscape.addEventListener('change', updateHud);
     resize();
+    updateTouchControls();
     let previous = performance.now();
     let sampleStart = previous;
     let frames = 0;
