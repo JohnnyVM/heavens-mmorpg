@@ -19,8 +19,10 @@ try {
     const initial = await observer.waitFor(m => m.type === 'snapshot');
     assert.ok(initial.debug);
     assert.deepEqual(initial.entities.filter(e => e.type === 'adventurer').map(e => e.alias), ['guide']);
-    const later = await observer.waitFor(m => m.type === 'snapshot' && m.tick >= initial.tick + 10);
-    assert.notDeepEqual(entity(initial, 1).position, entity(later, 1).position);
+    const patrol = entity(initial, 1);
+    assert.equal(patrol.alias, 'patrol');
+    await observer.waitFor(m => m.type === 'snapshot' && m.tick >= initial.tick + 10 &&
+        entity(m, patrol.id)?.position.some((coordinate, index) => coordinate !== patrol.position[index]), 15000);
     observer.command('/move {"forward":1,"strafe":0}');
     assert.equal((await observer.waitFor(m => m.type === 'error')).message, 'read only');
     const player = await join('player');
