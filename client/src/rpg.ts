@@ -65,6 +65,11 @@ export class RpgMenu {
         this.key = '';
     }
 
+    clear() {
+        this.close();
+        element('rpg').hidden = true;
+    }
+
     private ask(text: string, command: string) {
         element('confirm-text').textContent = text;
         element('confirm-action').onclick = () => {

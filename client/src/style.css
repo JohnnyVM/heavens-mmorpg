@@ -102,6 +102,7 @@ meter::-moz-meter-bar { background: var(--fill); }
 #command { width: 100%; padding: 8px; font-family: monospace; }
 
 .touch-player {
+    --touch-stick-size: clamp(86.4px, 31.2dvh, 132px);
     --touch-top: max(8px, env(safe-area-inset-top));
     --touch-right: max(8px, env(safe-area-inset-right));
     --touch-bottom: max(8px, env(safe-area-inset-bottom));
@@ -132,7 +133,7 @@ meter::-moz-meter-bar { background: var(--fill); }
     position: absolute;
     z-index: 1;
     bottom: var(--touch-bottom);
-    width: clamp(72px, 26dvh, 110px);
+    width: var(--touch-stick-size);
     aspect-ratio: 1;
     display: grid;
     place-items: center;
@@ -158,14 +159,14 @@ meter::-moz-meter-bar { background: var(--fill); }
     position: absolute;
     z-index: 1;
     right: var(--touch-right);
-    bottom: calc(var(--touch-bottom) + clamp(72px, 26dvh, 110px) + 8px);
+    bottom: calc(var(--touch-bottom) + var(--touch-stick-size) + 8px);
     width: clamp(80px, 33dvh, 140px);
     height: clamp(80px, 33dvh, 140px);
     border: 1px solid #b2b2b2;
     border-radius: 12px;
     background: #7778;
 }
-.touch-player #gesture { inset: auto var(--touch-right) calc(var(--touch-bottom) + clamp(72px, 26dvh, 110px) + 8px) auto; margin: 0; z-index: 2; background: transparent; }
+.touch-player #gesture { inset: auto var(--touch-right) calc(var(--touch-bottom) + var(--touch-stick-size) + 8px) auto; margin: 0; z-index: 2; background: transparent; }
 #rotate {
     position: absolute;
     inset: 0;

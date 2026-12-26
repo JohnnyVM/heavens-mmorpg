@@ -92,7 +92,6 @@ pub struct Character {
     pub inventory: Vec<Gear>,
     pub equipment: Equipment,
     pub change: Option<Change>,
-    pub party: Vec<u32>,
 }
 
 fn threshold(level: u32) -> Option<u32> {
@@ -117,7 +116,6 @@ impl Character {
                 armor: None,
             },
             change: None,
-            party: vec![],
         }
     }
 

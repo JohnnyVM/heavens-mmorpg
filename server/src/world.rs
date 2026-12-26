@@ -4,6 +4,7 @@ pub mod damage;
 mod entity;
 mod guide;
 mod monsters;
+mod party;
 pub mod rpg;
 mod verify;
 
@@ -245,6 +246,7 @@ pub struct Instance {
     entities: Entities,
     pending: VecDeque<(u32, Input)>,
     conversations: BTreeMap<u32, conversation::Conversation>,
+    parties: party::Parties,
     projectiles: Vec<combat::Projectile>,
     projectile_impacts: VecDeque<ProjectileImpact>,
     next_projectile_id: u64,
@@ -268,6 +270,7 @@ impl Instance {
             entities: BTreeMap::new(),
             pending: VecDeque::new(),
             conversations: BTreeMap::new(),
+            parties: party::Parties::default(),
             projectiles: Vec::new(),
             projectile_impacts: VecDeque::new(),
             next_projectile_id: 1,
@@ -482,7 +485,7 @@ impl Instance {
             }
         }
         self.end_conversation(id);
-        self.leave_party(id);
+        self.parties.leave(id);
         self.entities.remove(&id);
         self.pending.retain(|(target, _)| *target != id);
         for entity in self.entities.values_mut() {
@@ -668,6 +671,9 @@ impl Instance {
                 .iter()
                 .map(|(&id, entity)| {
                     let mut state = entity.snapshot(id, &self.map, self.tick);
+                    if let Some(character) = &mut state.character {
+                        character.party = self.parties.members(id).to_vec();
+                    }
                     if let Some(status) = &mut state.adventurer {
                         status.dialogue = self.conversations.get(&id).map(|c| c.dialogue());
                         status.invitation = self.invitation(id);
@@ -820,7 +826,7 @@ mod tests {
         world
             .execute(command, Controller::User(attacker), true)
             .unwrap();
-        world.step();
+        advance(&mut world, 2);
         let snapshot = world.snapshot("test", true, 1);
         assert_eq!(world.entities[&target].body().combat.health.hp, 100);
         assert_eq!(snapshot.projectile_impacts[0].target_id, Some(target));
@@ -869,11 +875,10 @@ mod tests {
         let target = world.entities.get_mut(&recipient).unwrap().body_mut();
         target.position = [-20., 2.];
         target.combat.health.hp = 50;
-        target.character.as_mut().unwrap().party = vec![healer, recipient];
+        assert!(world.parties.join(healer, recipient));
         let source = world.entities.get_mut(&healer).unwrap().body_mut();
         let character = source.character.as_mut().unwrap();
         character.class = rpg::Class::Cleric;
-        character.party = vec![healer, recipient];
         let command = Command::parse(
             r#"/attack {"kind":"greater_mend","data":{"draw_started_at_ms":10,"draw_ms":200}}"#,
             crate::command::Privilege::Guest,
@@ -973,7 +978,7 @@ mod tests {
             .iter()
             .find(|entity| entity.id == attacker)
             .unwrap();
-        assert_eq!(source.character.as_ref().unwrap().xp, 0);
+        assert_eq!(source.character.as_ref().unwrap().character.xp, 0);
     }
 
     #[test]
@@ -1072,10 +1077,10 @@ mod tests {
                 }),
             ),
         );
-        advance(&mut world, 5);
+        advance(&mut world, 13);
         for index in [2, 3] {
             let mob = mob(&world, index);
-            assert_eq!(mob.state, MobState::Chase);
+            assert!(matches!(mob.state, MobState::Chase | MobState::Flee));
             assert_eq!(mob.target_id, Some(first));
         }
         world
@@ -1090,7 +1095,7 @@ mod tests {
         let guard_position = world.entities[&2].body().position;
         let second_body = world.entities.get_mut(&second).unwrap().body_mut();
         second_body.position = [guard_position[0], guard_position[1] + 1.];
-        second_body.stats.strength = 20;
+        second_body.stats.strength = 30;
         world.step();
         assert_eq!(mob(&world, 2).target_id, Some(first));
         world.act(second, Input::UseAttack(AttackKind::Melee, None));

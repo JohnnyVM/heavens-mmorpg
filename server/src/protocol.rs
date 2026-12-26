@@ -202,7 +202,7 @@ pub struct EntityState {
     pub stats: Stats,
     pub resistances: Resistances,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub character: Option<Character>,
+    pub character: Option<CharacterState>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub derived: Option<Derived>,
     #[serde(rename = "type")]
@@ -219,6 +219,13 @@ pub struct EntityState {
     pub adventurer: Option<AdventurerStatus>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub mob: Option<MobStatus>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct CharacterState {
+    #[serde(flatten)]
+    pub character: Character,
+    pub party: Vec<u32>,
 }
 
 #[derive(Clone, Debug, Serialize)]
