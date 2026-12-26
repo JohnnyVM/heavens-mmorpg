@@ -41,8 +41,14 @@ export class Actor {
         const model = state.type === 'dummy' ? dummyModel : state.type === 'bullseye' ? bullseyeModel
             : state.mob ? slimeModel : adventurerModel;
         this.body = model.clone();
+        this.body.traverse(part => {
+            if (part instanceof THREE.Mesh) {
+                part.castShadow = !state.mob;
+                part.receiveShadow = true;
+            }
+        });
         this.shade.rotation.x = -Math.PI / 2;
-        this.shade.position.y = 0.023;
+        this.shade.position.y = 0.024;
         this.shade.scale.set(state.mob ? 0.35 : 0.41, state.mob ? 0.35 : 0.32, 1);
         this.root.add(this.shade, this.body);
         if (state.mob) {
@@ -164,6 +170,9 @@ export class Actor {
                     hand.position.set(i ? 0.12 : -0.2, -0.22, i ? -0.68 + this.bowTension * 0.35 : -0.78);
                     hand.rotation.set(0, 0, 0);
                 } else if (equipped) {
+                    // Keep the guide and the centre of the road visible above the held items.
+                    hand.position.x += side * 0.075 * (1 - punch);
+                    hand.position.y -= 0.105 * (1 - punch);
                     hand.rotation.set(0.12, side * 0.12, side * 0.12);
                 }
             }

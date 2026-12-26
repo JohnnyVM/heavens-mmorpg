@@ -2,12 +2,26 @@ import * as THREE from 'three/webgpu';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 
 const sphere = new THREE.SphereGeometry(1, 24, 16);
-const skin = new THREE.MeshStandardMaterial({ color: 0xe9a477, roughness: 0.78 });
-const cloth = new THREE.MeshStandardMaterial({ color: 0x265375 });
-const edge = new THREE.MeshStandardMaterial({ color: 0xf0bb65 });
-const leather = new THREE.MeshStandardMaterial({ color: 0x653832 });
-const hair = new THREE.MeshStandardMaterial({ color: 0x432538 });
-const dark = new THREE.MeshStandardMaterial({ color: 0x241d37 });
+const skin = new THREE.MeshStandardMaterial({ color: 0xe2a47c, roughness: 0.78 });
+const fabric = document.createElement('canvas');
+fabric.width = fabric.height = 128;
+const weave = fabric.getContext('2d')!;
+weave.fillStyle = '#e5e5e5';
+weave.fillRect(0, 0, 128, 128);
+for (let i = 0; i < 128; i += 2) {
+    weave.fillStyle = '#ffffff88';
+    weave.fillRect(i, 0, 1, 128);
+    weave.fillStyle = '#a8a8a855';
+    weave.fillRect(0, i, 128, 1);
+}
+const linen = new THREE.CanvasTexture(fabric);
+linen.wrapS = linen.wrapT = THREE.RepeatWrapping;
+linen.repeat.set(3, 3);
+const cloth = new THREE.MeshStandardMaterial({ color: 0x354e74, map: linen });
+const edge = new THREE.MeshStandardMaterial({ color: 0xc5984d, metalness: 0.3, roughness: 0.45 });
+const leather = new THREE.MeshStandardMaterial({ color: 0x593320 });
+const hair = new THREE.MeshStandardMaterial({ color: 0x301f19 });
+const dark = new THREE.MeshStandardMaterial({ color: 0x292321 });
 
 function mesh(parent: THREE.Object3D, geometry: THREE.BufferGeometry, material: THREE.Material,
     x: number, y: number, z: number) {
@@ -37,7 +51,7 @@ function slime() {
     ];
     const gel = new THREE.LatheGeometry(profile.map(([r, y]) => new THREE.Vector2(r, y)), 40);
     const colors = [];
-    const lower = new THREE.Color(0xf53c88);
+    const lower = new THREE.Color(0xf9618a);
     const upper = new THREE.Color(0xffb5dc);
     const position = gel.getAttribute('position');
     for (let i = 0; i < position.count; i++) {
@@ -47,7 +61,7 @@ function slime() {
     gel.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
     const surface = new THREE.MeshPhysicalMaterial({
         vertexColors: true, roughness: 0.18, clearcoat: 1, clearcoatRoughness: 0.12,
-        transparent: true, opacity: 0.57, depthWrite: false,
+        transparent: true, opacity: 0.43, depthWrite: false,
         emissive: 0x94104b, emissiveIntensity: 0.3,
     });
     mesh(model, gel, surface, 0, 0, 0).name = 'gel';
@@ -55,12 +69,14 @@ function slime() {
     const core = new THREE.MeshStandardMaterial({
         color: 0xa50c4e, emissive: 0xd61553, emissiveIntensity: 0.55, roughness: 0.32,
     });
-    mesh(model, new THREE.IcosahedronGeometry(0.113, 1), core, 0, 0.235, 0).name = 'core';
+    const gem = mesh(model, new THREE.OctahedronGeometry(0.103), core, 0, 0.235, 0);
+    gem.name = 'core';
+    gem.scale.y = 1.25;
     return model;
 }
 
-const metal = new THREE.MeshStandardMaterial({ color: 0xb9cbd5, metalness: 0.45, roughness: 0.32 });
-const crystal = new THREE.MeshStandardMaterial({ color: 0x75edff, emissive: 0x157aaa });
+const metal = new THREE.MeshStandardMaterial({ color: 0xb6b8b8, metalness: 0.45, roughness: 0.32 });
+const crystal = new THREE.MeshStandardMaterial({ color: 0x5da7d2, emissive: 0x134758 });
 const straw = new THREE.MeshStandardMaterial({ color: 0xd7ae5e });
 
 function equipment(hand: THREE.Group, side: number) {
@@ -70,9 +86,16 @@ function equipment(hand: THREE.Group, side: number) {
             weapon.name = name;
             hand.add(weapon);
             block(weapon, leather, 0, 0, 0, 0.038, 0.2, 0.04, 0.01);
-            block(weapon, edge, 0, 0.095, 0, 0.16, 0.035, 0.055, 0.009);
+            block(weapon, edge, 0, 0.095, 0, 0.15, 0.024, 0.036, 0.009);
+            for (const sign of [-1, 1]) {
+                oval(weapon, edge, sign*.073, .095, 0, .016, .017, .019);
+            }
+            oval(weapon, edge, 0, -.11, 0, .025, .025, .025);
             const length = name === 'dagger' ? 0.25 : 0.54;
-            block(weapon, metal, 0, 0.1 + length / 2, 0, 0.06, length, 0.022, 0.008);
+            block(weapon, metal, 0, 0.1 + length / 2, 0, 0.049, length, 0.014, 0.006);
+            if (name !== 'mace') {
+                block(weapon, dark, 0, 0.1 + length / 2, 0, 0.011, length-.035, 0.0145, 0.004);
+            }
             if (name === 'mace') {
                 mesh(weapon, new THREE.IcosahedronGeometry(0.1), metal, 0, length + 0.1, 0);
             } else {
@@ -88,7 +111,16 @@ function equipment(hand: THREE.Group, side: number) {
     block(book, leather, 0, 0.12, -0.04, 0.25, 0.32, 0.06, 0.012);
     block(book, edge, 0, 0.12, -0.04, 0.23, 0.305, 0.065, 0.008);
     block(book, cloth, 0, 0.12, 0, 0.24, 0.31, 0.02, 0.008);
-    mesh(book, new THREE.OctahedronGeometry(0.055), crystal, 0, 0.13, 0.023);
+    for (const sign of [-1, 1]) {
+        block(book, edge, 0, .12 + sign*.137, .011, .208, .006, .004, .002);
+        block(book, edge, sign*.101, .12, .011, .006, .27, .004, .002);
+        for (const end of [-1, 1]) {
+            block(book, edge, sign*.1, .12 + end*.136, .013, .031, .031, .008, .004);
+            oval(book, leather, sign*.1, .12 + end*.136, .018, .008, .008, .003);
+        }
+    }
+    block(book, edge, 0, .13, .014, .09, .09, .009, .008).rotation.z = Math.PI / 4;
+    mesh(book, new THREE.OctahedronGeometry(0.048), crystal, 0, 0.13, 0.024);
     const bow = new THREE.Group();
     bow.name = 'bow';
     hand.add(bow);
@@ -148,7 +180,14 @@ function sleeve(parent: THREE.Group, length: number) {
         cloth, 0, -length / 2, 0);
     fabric.scale.z = 1.08;
     mesh(parent, new THREE.CylinderGeometry(0.051, 0.048, 0.065, 20), leather, 0, -length + 0.03, 0);
-    mesh(parent, new THREE.CylinderGeometry(0.052, 0.052, 0.012, 20), edge, 0, -length + 0.05, 0);
+    for (const offset of [.012, .051]) {
+        mesh(parent, new THREE.CylinderGeometry(0.053, 0.053, 0.007, 20), edge, 0, -length + offset, 0);
+    }
+    for (let i = 0; i < 3; i++) {
+        const fold = mesh(parent, new THREE.TorusGeometry(.051 + i*.003, .005, 8, 24),
+            cloth, 0, -length + .085 + i*.03, 0);
+        fold.rotation.set(Math.PI/2, .14 * (i-1), 0);
+    }
 }
 
 function firstPersonArm(side: number) {
@@ -200,18 +239,58 @@ function leg(side: number) {
 function head() {
     const group = new THREE.Group();
     group.position.y = 0.687;
-    mesh(group, new THREE.CylinderGeometry(0.065, 0.072, 0.16, 20), skin, 0, -0.12, 0);
-    oval(group, skin, 0, 0, 0, 0.116, 0.147, 0.127);
-    oval(group, skin, 0, -0.014, -0.119, 0.019, 0.029, 0.018);
-    oval(group, hair, 0, 0.092, 0.012, 0.128, 0.079, 0.135);
-    oval(group, hair, 0, 0.025, 0.073, 0.122, 0.11, 0.078);
+    mesh(group, new THREE.CylinderGeometry(0.055, 0.069, 0.16, 20), skin, 0, -0.12, 0);
+    const profile = [
+        [0,-.126], [.032,-.122], [.055,-.108], [.075,-.084], [.09,-.054],
+        [.101,-.021], [.102,.012], [.105,.041], [.104,.079], [.093,.115],
+        [.063,.139], [0,.148],
+    ];
+    const face = new THREE.LatheGeometry(profile.map(([r,y]) => new THREE.Vector2(r,y)), 64);
+    const vertices = face.getAttribute('position');
+    for (let i = 0; i < vertices.count; i++) {
+        const y = vertices.getY(i);
+        const z = vertices.getZ(i);
+        const x = vertices.getX(i);
+        const front = Math.max(0, -z / .1);
+        const socket = Math.exp(-(((Math.abs(x)-.042)/.028)**2 + ((y-.018)/.022)**2));
+        vertices.setZ(i, z*1.12 + .014*socket*front - .01*Math.max(0,-y/.126)*front);
+    }
+    face.computeVertexNormals();
+    mesh(group, face, skin, 0, 0, 0);
+    const white = new THREE.MeshStandardMaterial({ color: 0xffe6cf });
+    const iris = new THREE.MeshStandardMaterial({ color: 0x613720 });
+    const lips = new THREE.MeshStandardMaterial({ color: 0x8e4637 });
+    const highlight = new THREE.MeshBasicMaterial({ color: 0xfff5e5 });
+    const strands = new THREE.MeshStandardMaterial({ color: 0x483126 });
+    oval(group, skin, 0, -.009, -.106, .014, .032, .015).rotation.x = .27;
+    oval(group, skin, 0, -.029, -.116, .015, .012, .011);
+    const smile = new THREE.CatmullRomCurve3([
+        new THREE.Vector3(-.031, -.059, -.098), new THREE.Vector3(-.015, -.065, -.1),
+        new THREE.Vector3(0, -.066, -.101), new THREE.Vector3(.015, -.065, -.1),
+        new THREE.Vector3(.031, -.059, -.098),
+    ]);
+    mesh(group, new THREE.TubeGeometry(smile, 16, .002, 6), lips, 0, 0, 0);
+    oval(group, hair, 0, .09, .012, .118, .078, .128);
+    oval(group, hair, 0, .026, .067, .113, .105, .066);
     for (const side of [-1, 1]) {
-        oval(group, skin, side * 0.112, -0.013, 0, 0.019, 0.035, 0.017);
-        oval(group, dark, side * 0.045, 0.008, -0.116, 0.012, 0.016, 0.009);
-        const brow = oval(group, hair, side * 0.047, 0.033, -0.109, 0.025, 0.006, 0.009);
-        brow.rotation.z = side * 0.13;
-        const lock = oval(group, hair, side * 0.074, 0.087, -0.069, 0.045, 0.073, 0.06);
-        lock.rotation.z = side * 0.65;
+        oval(group, skin, side*.099, -.014, 0, .014, .032, .016);
+        oval(group, lips, side*.108, -.014, -.006, .006, .018, .009);
+        const eye = new THREE.Group();
+        eye.position.set(side*.042, .014, -.096);
+        eye.rotation.y = -side*.36;
+        group.add(eye);
+        oval(eye, white, 0, 0, 0, .022, .011, .009);
+        oval(eye, iris, 0, 0, -.007, .01, .01, .004);
+        oval(eye, dark, 0, .001, -.01, .0055, .006, .002);
+        oval(eye, highlight, -.003, .004, -.012, .0024, .0024, .001);
+        oval(eye, hair, 0, .009, -.003, .023, .002, .006).rotation.z = side*.05;
+        oval(group, hair, side*.044, .038, -.1, .026, .005, .006).rotation.z = side*.06;
+        oval(group, hair, side*.099, .053, -.039, .017, .055, .029).rotation.x = .28;
+        for (let i = 0; i < 5; i++) {
+            const lock = oval(group, i % 2 ? strands : hair, side*(.019+i*.019),
+                .13-i*.012, -.084+i*.011, .019, .064, .032);
+            lock.rotation.set(.43, 0, side*(.42+i*.09));
+        }
     }
     return group;
 }
@@ -233,11 +312,26 @@ function adventurer() {
     tunic.scale.z = 0.68;
     const skirt = mesh(torso, new THREE.CylinderGeometry(0.176, 0.217, 0.16, 24), cloth, 0, -0.077, 0);
     skirt.scale.z = 0.72;
+    const hem = mesh(torso, new THREE.CylinderGeometry(.209, .214, .016, 24), edge, 0, -.136, 0);
+    hem.scale.z = .72;
     const belt = mesh(torso, new THREE.CylinderGeometry(0.185, 0.185, 0.069, 24), leather, 0, 0.003, 0);
     belt.scale.z = 0.75;
     block(torso, edge, 0, 0.007, -0.141, 0.085, 0.058, 0.015, 0.006);
-    const scarf = new THREE.MeshStandardMaterial({ color: 0xc14b33 });
+    block(torso, leather, 0, .007, -.15, .057, .033, .006, .003);
+    block(torso, edge, 0, .007, -.154, .051, .009, .006, .003);
+    block(torso, leather, .173, -.035, -.074, .1, .142, .09, .025).rotation.y = -.4;
+    oval(torso, edge, .18, -.03, -.119, .014, .014, .008);
+    for (const sign of [-1, 1]) {
+        block(torso, edge, sign*.022, .31, -.146, .009, .29, .012, .003).rotation.x = .095;
+        for (let i = 0; i < 3; i++) {
+            block(torso, edge, sign*.042, .25+i*.06, -.145-i*.004, .05, .009, .009, .003).rotation.z = sign*.7;
+        }
+    }
+    const scarf = new THREE.MeshStandardMaterial({ color: 0xa64032, map: linen });
     oval(torso, scarf, 0, 0.479, 0, 0.151, 0.056, 0.137);
+    oval(torso, scarf, 0, .455, -.026, .146, .042, .13).rotation.z = -.16;
+    oval(torso, scarf, -.018, .488, -.044, .132, .034, .119).rotation.z = .21;
+    oval(torso, edge, .095, .465, -.119, .029, .029, .013);
     block(torso, scarf, 0.065, 0.303, 0.143, 0.101, 0.33, 0.035, 0.015).rotation.z = 0.12;
     torso.add(head());
     for (const side of [-1, 1]) {

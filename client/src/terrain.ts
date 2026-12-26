@@ -25,10 +25,10 @@ function texture(ctx: CanvasRenderingContext2D) {
 function sky() {
     const ctx = canvas(1024);
     const gradient = ctx.createLinearGradient(0, 0, 0, 1024);
-    gradient.addColorStop(0, '#225990');
-    gradient.addColorStop(0.33, '#64b2dd');
-    gradient.addColorStop(0.5, '#fff4d6');
-    gradient.addColorStop(1, '#fff4d6');
+    gradient.addColorStop(0, '#386999');
+    gradient.addColorStop(0.33, '#83afd4');
+    gradient.addColorStop(0.5, '#e5e3d6');
+    gradient.addColorStop(1, '#e5e3d6');
     ctx.fillStyle = gradient;
     ctx.fillRect(0, 0, 1024, 1024);
     const rng = random(17);
@@ -36,9 +36,9 @@ function sky() {
         const x = rng() * 1024, y = 265 + rng() * 202;
         for (let j = 0; j < 12; j++) {
             const cx = x + rng() * 55, cy = y - rng() * 9;
-            const radius = 4 + rng() * 16;
+            const radius = 4 + rng() * 13;
             const cloud = ctx.createRadialGradient(cx, cy, 0, cx, cy, radius);
-            cloud.addColorStop(0, 'rgba(255,255,255,0.68)');
+            cloud.addColorStop(0, 'rgba(255,255,255,0.38)');
             cloud.addColorStop(1, 'rgba(255,255,255,0)');
             ctx.fillStyle = cloud;
             ctx.fillRect(cx - radius, cy - radius, radius * 2, radius * 2);
@@ -52,14 +52,14 @@ function sky() {
 function grass() {
     const ctx = canvas(512);
     const rng = random(67);
-    ctx.fillStyle = '#9bae58';
+    ctx.fillStyle = '#899244';
     ctx.fillRect(0, 0, 512, 512);
     for (let i = 0; i < 1800; i++) {
         const radius = 5 + rng() * 48;
         const x = rng() * 512, y = rng() * 512;
         const patch = ctx.createRadialGradient(x, y, 0, x, y, radius);
-        patch.addColorStop(0, rng() > 0.4 ? '#f0d97830' : '#13553c42');
-        patch.addColorStop(1, '#78ae5800');
+        patch.addColorStop(0, rng() > 0.4 ? '#dbbb6930' : '#253c2342');
+        patch.addColorStop(1, '#79814200');
         ctx.fillStyle = patch;
         ctx.fillRect(x - radius, y - radius, radius * 2, radius * 2);
     }
@@ -68,37 +68,127 @@ function grass() {
         ctx.fillStyle = rng() > 0.5 ? '#f7ec9960' : '#3d662166';
         ctx.fillRect(x, y, 1 + rng() * 2, 1 + rng() * 4);
     }
+    return weather(ctx, rng);
+}
+
+function weather(ctx: CanvasRenderingContext2D, rng: () => number) {
+    const size = ctx.canvas.width;
+    const image = ctx.getImageData(0, 0, size, size);
+    const pixels = image.data;
+    const noise = new Float32Array(size * size);
+    // Wrap every octave so weathering continues across the texture edges.
+    for (let cells = 4; cells <= size; cells *= 2) {
+        const grid = Float32Array.from({ length: cells * cells }, () => rng() - 0.5);
+        const amplitude = cells < 32 ? 26 : 17;
+        for (let y = 0; y < size; y++) {
+            const row = y * cells / size;
+            const a = Math.floor(row) * cells, b = (a + cells) % grid.length;
+            const v = row % 1;
+            for (let x = 0; x < size; x++) {
+                const col = x * cells / size;
+                const i = Math.floor(col), j = (i + 1) % cells;
+                const u = col % 1;
+                const top = grid[a+i] * (1-u) + grid[a+j] * u;
+                const bottom = grid[b+i] * (1-u) + grid[b+j] * u;
+                noise[y * size + x] += (top * (1-v) + bottom * v) * amplitude;
+            }
+        }
+    }
+    for (let i = 0; i < noise.length; i++) {
+        const value = noise[i] + (rng() - 0.5) * 22;
+        for (let c = 0; c < 3; c++) pixels[i*4+c] += value;
+    }
+    ctx.putImageData(image, 0, 0);
     return texture(ctx);
 }
 
 function paving(plaza: boolean) {
     const ctx = canvas(512);
     const rng = random(10);
-    ctx.fillStyle = plaza ? '#507c89' : '#725b46';
+    ctx.fillStyle = '#514b3d';
     ctx.fillRect(0, 0, 512, 512);
-    for (let row = 0; row < 8; row++) {
-        for (let col = -1; col < 4; col++) {
-            const x = col * 128 + (row % 2) * 64, y = row * 64;
-            const tint = Math.floor(rng() * 17);
-            ctx.fillStyle = plaza ? `rgb(${133+tint},${183+tint},${190+tint})` : `rgb(${161+tint},${137+tint},${109+tint})`;
+    for (let row = 0; row < 12; row++) {
+        const y = row * 512 / 12;
+        let x = -rng() * 76;
+        const widths = Array.from({ length: 8 }, () => 37 + rng() * 54);
+        const scale = 512 / widths.reduce((a,b) => a+b);
+        for (const width of widths) {
+            const w = width * scale;
+            const tint = Math.floor(rng() * 36);
+            const radius = 4 + rng() * 8;
+            const stone = plaza ? `rgb(${133+tint},${137+tint},${139+tint})` :
+                `rgb(${131+tint},${115+tint},${93+tint})`;
+            for (const left of [x, x+512]) {
+                ctx.fillStyle = '#342e24';
+                ctx.beginPath();
+                ctx.roundRect(left+1, y+1, w-2, 41, radius);
+                ctx.fill();
+                ctx.fillStyle = stone;
+                ctx.beginPath();
+                ctx.roundRect(left+1, y+1, w-3, 38, radius);
+                ctx.fill();
+                ctx.fillStyle = '#fff6db55';
+                ctx.fillRect(left+radius, y+1, w-2*radius, 2);
+                ctx.fillStyle = '#49412b33';
+                ctx.fillRect(left+4, y+34, w-9, 3);
+            }
+            x += w;
+        }
+    }
+    for (let i = 0; i < 650; i++) {
+        const x = rng() * 512, y = rng() * 512;
+        ctx.fillStyle = rng() > .5 ? '#745f3255' : '#383b2844';
+        ctx.fillRect(x, y, rng()*5, rng()*3);
+    }
+    return weather(ctx, rng);
+}
+
+function finish(kind: 'wood' | 'plaster' | 'tile' | 'stone' | 'brick') {
+    const ctx = canvas(512);
+    const rng = random(89);
+    ctx.fillStyle = { wood: '#795234', plaster: '#e2cca9', tile: '#a94e32', stone: '#9e927c', brick: '#a86143' }[kind];
+    ctx.fillRect(0, 0, 512, 512);
+    if (kind === 'wood') {
+        for (let i = 0; i < 750; i++) {
+            const x = rng()*512, y = rng()*512;
+            ctx.strokeStyle = rng() > .5 ? '#40281e65' : '#d4ae7350';
+            ctx.lineWidth = rng()*2;
             ctx.beginPath();
-            ctx.roundRect(x + 1, y + 1, 126, 62, 4);
-            ctx.fill();
-            ctx.fillStyle = '#ffffff43';
-            ctx.fillRect(x + 4, y + 2, 120, 2);
-            ctx.fillStyle = '#142c4130';
-            ctx.fillRect(x + 4, y + 60, 120, 2);
-            for (let k = 0; k < 150; k++) {
-                ctx.fillStyle = rng() > 0.5 ? '#5d4c431c' : '#ffffff28';
-                ctx.fillRect(x + 4 + rng() * 116, y + 4 + rng() * 54, 1 + rng() * 3, 1 + rng() * 2);
+            ctx.moveTo(x, y);
+            ctx.bezierCurveTo(x+6, y+42, x-6, y+75, x, y+150);
+            ctx.stroke();
+        }
+    } else if (kind === 'tile') {
+        for (let x = 0; x < 512; x += 64) {
+            const shade = ctx.createLinearGradient(x, 0, x+64, 0);
+            shade.addColorStop(0, '#38180c99');
+            shade.addColorStop(.28, '#ffb07955');
+            shade.addColorStop(.68, '#ffb07922');
+            shade.addColorStop(1, '#38180c55');
+            ctx.fillStyle = shade;
+            ctx.fillRect(x, 0, 64, 512);
+            ctx.fillStyle = '#421f1588';
+            ctx.fillRect(x, 0, 2, 512);
+        }
+    } else if (kind !== 'plaster') {
+        const h = kind === 'stone' ? 64 : 32;
+        for (let y = 0; y < 512; y += h) {
+            ctx.fillStyle = '#584b3e';
+            ctx.fillRect(0, y, 512, 3);
+            for (let x = (y/h % 2)*h; x < 512; x += h*2) {
+                ctx.fillStyle = '#665746';
+                ctx.fillRect(x, y, 3, h);
+                ctx.fillStyle = '#fff6df55';
+                ctx.fillRect(x+3, y+3, h*2-3, 2);
+                ctx.fillStyle = rng() > .5 ? '#382e2418' : '#fee8c91c';
+                ctx.fillRect(x+3, y+5, h*2-3, h-5);
             }
         }
     }
-    return texture(ctx);
+    return weather(ctx, rng);
 }
 
-function surface(object: THREE.Object3D, map: THREE.Texture, color: number, scale: number) {
-    const mesh = object as THREE.Mesh;
+function surface(mesh: THREE.Mesh, material: THREE.MeshStandardMaterial, scale: number) {
     const geometry = mesh.geometry;
     const pos = geometry.getAttribute('position');
     const normal = geometry.getAttribute('normal');
@@ -109,7 +199,7 @@ function surface(object: THREE.Object3D, map: THREE.Texture, color: number, scal
         uv[i * 2 + 1] = (top ? pos.getZ(i) : pos.getY(i)) / scale;
     }
     geometry.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
-    mesh.material = new THREE.MeshStandardMaterial({ color, map });
+    mesh.material = material;
 }
 
 function contains(rect: Rect, x: number, z: number, margin = 0) {
@@ -120,9 +210,11 @@ function contains(rect: Rect, x: number, z: number, margin = 0) {
 function landscape(scene: THREE.Scene, definition: MapDefinition) {
     const rng = random(634);
     const { bounds, areas, obstacles } = definition;
-    const tree = new THREE.IcosahedronGeometry(1, 0);
+    const tree = new THREE.DodecahedronGeometry(1, 1);
+    const leaves = new THREE.DodecahedronGeometry(1, 0);
     const trunk = new THREE.CylinderGeometry(0.13, 0.23, 1, 7);
-    const peak = new THREE.ConeGeometry(1, 1, 7);
+    const peak = new THREE.ConeGeometry(1, 1, 10);
+    const hill = new THREE.DodecahedronGeometry(1, 1);
     const clump = new THREE.BufferGeometry();
     clump.setAttribute('position', new THREE.Float32BufferAttribute([
         -0.07,0,0, 0,0.23,0, 0.02,0,0, 0.01,0,0, 0.13,0.17,0.04, 0.087,0,0,
@@ -146,13 +238,21 @@ function landscape(scene: THREE.Scene, definition: MapDefinition) {
         if (pine) {
             for (let i = 0; i < 3; i++) {
                 const r = height * (0.27 - i * 0.055);
-                plant(peak, [0x245449,0x327056,0x4b8e63][i], x, height * (0.46 + i * 0.175), z, r, height * 0.44, r);
+                plant(peak, [0x284332,0x385739,0x556b3e][i], x, height * (0.46 + i * 0.175), z, r, height * 0.44, r);
             }
         } else {
             const r = height * 0.25;
-            plant(tree, 0x609340, x, height * 0.75, z, r, r, r);
-            plant(tree, 0x416f3c, x - r * 0.59, height * 0.62, z, r * 0.94, r * 0.77, r * 0.91);
-            plant(tree, 0x89ae42, x + r * 0.6, height * 0.69, z + r * 0.26, r * 0.8, r * 0.8, r * 0.8);
+            for (let i = 0; i < 48; i++) {
+                const angle = i * 2.4;
+                const radius = r * (0.6 + rng() * 0.55);
+                const size = r * (0.17 + rng() * 0.28);
+                plant(leaves, [0x536b32, 0x6d8039, 0x80873e][i % 3],
+                    x + Math.cos(angle) * radius, height * (0.57 + rng() * 0.29),
+                    z + Math.sin(angle) * radius, size, size * 0.92, size);
+            }
+            plant(tree, 0x647b39, x, height * 0.75, z, r, r, r);
+            plant(tree, 0x3e5630, x - r * 0.59, height * 0.62, z, r * 0.94, r * 0.77, r * 0.91);
+            plant(tree, 0x7d913f, x + r * 0.6, height * 0.69, z + r * 0.26, r * 0.8, r * 0.8, r * 0.8);
         }
     }
     const midX = (bounds.min[0] + bounds.max[0]) / 2;
@@ -161,9 +261,9 @@ function landscape(scene: THREE.Scene, definition: MapDefinition) {
     for (let i = 0; i < 48; i++) {
         const angle = i * Math.PI / 24;
         const radius = span * (0.91 + rng() * 0.27);
-        const h = span * (0.22 + rng() * 0.32);
-        plant(peak, 0x698c94, midX + Math.cos(angle) * radius, h * 0.5 - 1,
-            midZ + Math.sin(angle) * radius, span * 0.31, h, span * 0.32);
+        const h = span * (0.1 + rng() * 0.19);
+        plant(hill, 0x526e6b, midX + Math.cos(angle) * radius, h * 0.35 - 1,
+            midZ + Math.sin(angle) * radius, span * 0.28, h * 0.65, span * 0.29);
     }
     for (let i = 0; i < 200; i++) {
         const x = midX + (rng() - 0.5) * span * 1.65;
@@ -176,23 +276,38 @@ function landscape(scene: THREE.Scene, definition: MapDefinition) {
         const z = (rect.min[1] + rect.max[1]) / 2;
         const w = rect.max[0] - rect.min[0], d = rect.max[1] - rect.min[1];
         if (w <= 2 && d <= 2) {
-            plant(peak, 0x648268, x, 3.2, z, w * 0.75, 0.85, d * 0.75);
+            continue;
         } else {
             const count = Math.ceil(w / 3);
             for (let i = 0; i < count; i++) {
-            const h = 2.4 + rng() * 1.8;
-                plant(tree, 0x558743, rect.min[0] + w * (i + 0.5) / count, 2.65, z,
+                const h = 2.4 + rng() * 1.8;
+                plant(tree, 0x516331, rect.min[0] + w * (i + 0.5) / count, 2.65, z,
                     w / count * 0.6, 0.8, d * 0.55);
                 grove(rect.min[0] + w * (i + 0.5) / count, z, h + 3, rng() > 0.5);
             }
         }
     }
-    for (let i = 0; i < 7500; i++) {
+    const road = areas.find(r => r.kind === 'spawn');
+    const roadX = road ? (road.min[0] + road.max[0]) / 2 : 0;
+    if (definition.id === 'village') {
+        for (let i = 0; i < 62; i++) {
+            const x = bounds.min[0] + i * 2;
+            grove(x, bounds.min[1] - 3 - rng() * 9, 3 + rng() * 6, rng() > .65);
+        }
+    }
+    for (let i = 0; i < 32000; i++) {
         const x = bounds.min[0] + rng() * (bounds.max[0] - bounds.min[0]);
         const z = bounds.min[1] + rng() * (bounds.max[1] - bounds.min[1]);
         if (areas.some(r => (r.kind === 'safe' || r.kind === 'training') && contains(r, x, z)) || obstacles.some(r => contains(r, x, z))) continue;
-        const size = 0.45 + rng() * 0.95;
-        plant(clump, rng() > 0.45 ? 0x578e39 : 0xb5c54a, x, 0, z, size,size,size);
+        if (definition.id === 'village' && Math.abs(x - roadX) < 1.9) continue;
+        const size = 0.4 + rng() * 0.85;
+        const color = rng() > 0.45 ? 0x667637 : 0x9b9e50;
+        plant(clump, color, x, 0, z, size, size, size);
+        if (Math.abs(x-roadX) < 6) {
+            for (let n = 0; n < 6; n++) {
+                plant(clump, color, x + rng()*.15, 0, z + rng()*.15, size, size*(.6+rng()*.6), size);
+            }
+        }
         if (rng() < 0.08) {
             const color = [0xffe6a4, 0xfffcf6, 0xed8168, 0xb386e8][Math.floor(rng() * 4)];
             plant(bloom, color, x + 0.015, size * 0.19, z, 0.05,0.041,0.05);
@@ -204,27 +319,57 @@ function landscape(scene: THREE.Scene, definition: MapDefinition) {
             mesh.setMatrixAt(index, item.matrix);
             mesh.setColorAt(index, item.color);
         });
+        mesh.receiveShadow = true;
+        mesh.castShadow = geometry === tree || geometry === trunk || geometry === leaves;
         scene.add(mesh);
     }
 }
 
 export function decorate(scene: THREE.Scene, map: THREE.Object3D, definition: MapDefinition) {
     scene.background = sky();
-    scene.fog = new THREE.FogExp2(0xc5e0ed, 0.012);
-    scene.add(new THREE.HemisphereLight(0xfff9e9, 0xc3bbac, 1.65));
-    const sun = new THREE.DirectionalLight(0xffecd0, 2.05);
+    scene.fog = new THREE.FogExp2(0xb9cbd6, 0.009);
+    scene.add(new THREE.HemisphereLight(0xfff9ef, 0xb9aa97, 1.6));
+    const sun = new THREE.DirectionalLight(0xffedce, 2.4);
     sun.position.set(-15, 24, 10);
-    const rim = new THREE.DirectionalLight(0xbde9ff, 1.3);
-    rim.position.set(6, 7, -15);
-    scene.add(sun, rim);
-    const lawn = grass(), stone = paving(false), plaza = paving(true);
+    sun.castShadow = true;
+    sun.shadow.mapSize.set(2048, 2048);
+    Object.assign(sun.shadow.camera, { left: -32, right: 32, top: 32, bottom: -32, near: 1, far: 85 });
+    sun.shadow.camera.updateProjectionMatrix();
+    sun.shadow.normalBias = 0.026;
+    sun.shadow.bias = -0.0002;
+    const daylight = new THREE.Group();
+    daylight.add(sun, sun.target);
+    scene.add(daylight);
+    const lawn = grass(), stone = paving(false);
+    const ground = new THREE.MeshStandardMaterial({ map: lawn });
+    const roadStone = new THREE.MeshStandardMaterial({ map: stone });
+    const plaza = new THREE.MeshStandardMaterial({ map: paving(true) });
+    const pasture = new THREE.MeshStandardMaterial({ map: lawn, color: 0xe7efd6 });
+    const yard = new THREE.MeshStandardMaterial({ map: stone, color: 0xd7ae7b });
+    const oak = finish('wood');
+    const materials = new Map<string, THREE.MeshStandardMaterial>([
+        ['Timber', new THREE.MeshStandardMaterial({ map: oak })],
+        ['Oak', new THREE.MeshStandardMaterial({ map: oak, color: 0xc9bdaf })],
+        ['Lime plaster', new THREE.MeshStandardMaterial({ map: finish('plaster') })],
+        ['Terracotta', new THREE.MeshStandardMaterial({ map: finish('tile') })],
+        ['Obstacle stone', new THREE.MeshStandardMaterial({ map: finish('stone') })],
+        ['Brick', new THREE.MeshStandardMaterial({ map: finish('brick') })],
+    ]);
     map.traverse(child => {
         if (!(child instanceof THREE.Mesh)) return;
+        child.receiveShadow = true;
+        const source = child.material as THREE.MeshStandardMaterial;
+        const material = materials.get(source.name);
+        if (material) {
+            child.castShadow = true;
+            const scale = source.name === 'Terracotta' ? 1.6 : source.name === 'Brick' ? 1.2 : 2.4;
+            surface(child, material, scale);
+        }
         const zone = definition.zones.find(zone => zone.name === child.name);
         if (zone) {
-            surface(child, lawn, 0xffffff, 5);
+            surface(child, ground, 5);
         } else if (child.name === 'Training_yard') {
-            surface(child, stone, 0xd7ae7b, 5);
+            surface(child, yard, 5);
         } else if (/^\d+_m$/.test(child.name)) {
             const label = canvas(128);
             label.fillStyle = '#45301b';
@@ -241,13 +386,25 @@ export function decorate(scene: THREE.Scene, map: THREE.Object3D, definition: Ma
             sign.rotation.x = -Math.PI / 2;
             scene.add(sign);
         } else if (child.name === 'Safe_zone') {
-            surface(child, plaza, 0xffffff, 6);
+            surface(child, plaza, 4.2);
         } else if (child.name === 'Pasture') {
-            surface(child, lawn, 0xb9db84, 4);
-        } else if (child.name.startsWith('Obstacle') && !definition.obstacles[Number(child.name.split('_')[1]) - 1]?.kind) {
-            surface(child, stone, 0xffffff, 4);
+            surface(child, pasture, 4);
         }
     });
+    const safe = definition.areas.find(area => area.kind === 'safe');
+    const spawn = definition.areas.find(area => area.kind === 'spawn');
+    if (definition.id === 'village' && safe && spawn) {
+        const x = (spawn.min[0] + spawn.max[0]) / 2;
+        for (const [start, end] of [[definition.bounds.min[1], safe.min[1]], [safe.max[1], definition.bounds.max[1]]]) {
+            const geometry = new THREE.PlaneGeometry(3.8, end-start);
+            geometry.rotateX(-Math.PI / 2);
+            geometry.translate(x, 0.008, (start+end)/2);
+            const road = new THREE.Mesh(geometry, roadStone);
+            road.receiveShadow = true;
+            surface(road, roadStone, 4.2);
+            scene.add(road);
+        }
+    }
     for (const { min, max, kind } of definition.areas) {
         if (kind !== 'safe') continue;
         const [x0, z0] = min, [x1, z1] = max;
@@ -259,8 +416,10 @@ export function decorate(scene: THREE.Scene, map: THREE.Object3D, definition: Ma
             x1 - inset, 0.019, z1 - inset, x1 - inset, 0.019, z0 + inset,
         ], 3));
         ring.setIndex([0, 1, 5, 0, 5, 4, 1, 2, 6, 1, 6, 5, 2, 3, 7, 2, 7, 6, 3, 0, 4, 3, 4, 7]);
-        const trim = new THREE.Mesh(ring, new THREE.MeshBasicMaterial({ color: 0xc9fdff }));
+        ring.computeVertexNormals();
+        const trim = new THREE.Mesh(ring, new THREE.MeshBasicMaterial({ color: 0x83b9d1 }));
         scene.add(trim);
     }
     landscape(scene, definition);
+    return daylight;
 }
