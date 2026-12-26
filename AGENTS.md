@@ -7,6 +7,7 @@ Heavens is a browser-based first-person fantasy MMORPG. Read [architecture.md](a
 ## Redesign priorities
 
 - Make avoiding technical debt the top priority. Break backward compatibility when needed and remove obsolete code. Add compatibility layers only when explicitly requested.
+- Assume unlimited resources during development. Prioritize correct behavior and optimize measured bottlenecks when they arise. Keep each actor's latest compatible orders and avoid arbitrary instance-wide order budgets.
 - Write or modify tests only when explicitly requested.
 - Add or update documentation only to explain a specific detail that needs clarification or to provide a relevant URL or link to external documentation.
 

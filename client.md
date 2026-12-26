@@ -42,7 +42,7 @@ The browser sends `/move` every 50 ms while moving and sends zero axes on releas
 
 Mouse movement changes yaw and pitch. A yaw change sends `/aim`, and projectile attacks include pitch. F and locked left click send melee attacks. Holding the right mouse button routes pointer movement to the drawing canvas. Bow draws allow movement. Spell gestures require standing still. The client starts at the centre, scales pointer deltas by 180 pixels and clamps coordinates to the range −1 to 1. At 64 samples it keeps every other point before appending the next. On release, the client recognizes the stroke and sends the corresponding attack with its aim and spell draw timing. Draws expire after three seconds.
 
-The connection skips a gameplay send when the socket has more than 8192 bytes buffered. Movement gets another opportunity on the next timer interval. Action messages are sent once. On disconnect, the client clears the session, entity models and overlays and offers a new join.
+The browser includes the controlled actor's alias from the latest snapshot in gameplay commands. If control changes before a command arrives, the server rejects an alias that no longer belongs to the controlled actor. On disconnect, the client clears the session, entity models and overlays and offers a new join.
 
 ## Snapshots and rendering
 

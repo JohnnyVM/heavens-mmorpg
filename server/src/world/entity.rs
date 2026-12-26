@@ -89,7 +89,7 @@ pub(super) trait Entity: Send {
             return None;
         }
         match input {
-            Input::Aim(angle) => body.yaw = angle,
+            Input::Aim(angle) | Input::Draw(angle) => body.yaw = angle,
             Input::Move(forward, strafe) => {
                 if !body.immobilized {
                     body.movement = Some((forward, strafe, tick));
@@ -568,13 +568,13 @@ impl Entity for Practice {
 
 pub(super) struct Npc {
     pub(super) body: Body,
-    guide: Option<super::guide::Guide>,
+    guide: Option<super::route::Guide>,
 }
 
 impl Npc {
     pub fn new(mut placement: Placement) -> Self {
         Self {
-            guide: placement.route.take().map(super::guide::Guide::new),
+            guide: placement.route.take().map(super::route::Guide::new),
             body: Body::new(placement, PLAYER_HP, PLAYER_SPEED, 50, true),
         }
     }
@@ -615,7 +615,7 @@ impl Entity for Npc {
         }
     }
     fn route(&self) -> Option<&[[f32; 2]]> {
-        self.guide.as_ref().map(|guide| guide.route.as_slice())
+        self.guide.as_ref().map(|guide| guide.route.points())
     }
     fn action(&mut self, input: Input, map: &Map, tick: u64, _: u32) -> Option<Strike> {
         self.adventurer_action(input, map, tick)

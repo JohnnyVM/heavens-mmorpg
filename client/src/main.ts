@@ -37,9 +37,7 @@ async function main(): Promise<void> {
     const characterStats = element('character-stats');
     const invitation = element('invitation');
     let inviter: number | null = null;
-    const rpg = new RpgMenu(line => {
-        if (snapshot?.controlled_id != null) connection?.command(line);
-    });
+    const rpg = new RpgMenu((name, args) => connection?.gameplay(name, args));
     const debugPanel = element('debug');
     const geometry = element<HTMLInputElement>('geometry');
     const markers = element<HTMLInputElement>('markers');
@@ -170,7 +168,7 @@ async function main(): Promise<void> {
     }
 
     function choose(option: Choice): void {
-        if (snapshot?.controlled_id != null) connection?.command('/choose ' + JSON.stringify({ choice: option }));
+        connection?.gameplay('/choose', { choice: option });
     }
 
     function updateCombat(player: EntityState, controlled: boolean, frame: Snapshot): void {
@@ -231,18 +229,18 @@ async function main(): Promise<void> {
         output.scrollTop = output.scrollHeight;
     }
     function applyControl(frame: Snapshot): EntityState | undefined {
-        const previous = snapshot?.controlled_id;
         const viewedId = frame.controlled_id ?? noviceId;
-        if (playerId !== viewedId || (previous !== undefined && previous !== frame.controlled_id)) {
+        const player = frame.entities.find(entity => entity.id === viewedId);
+        if (playerId !== viewedId || snapshot?.controlled_id !== frame.controlled_id) {
             playerId = viewedId;
-            const angle = frame.entities.find(entity => entity.id === viewedId)?.yaw ?? 0;
+            const angle = player?.yaw ?? 0;
             input.reset(angle);
-            connection?.resetInput(angle);
+            connection?.resetInput(frame.controlled_id === player?.id ? player.alias : null, angle);
             rpg.clear();
             inviter = null;
             invitation.hidden = true;
         }
-        return frame.entities.find(entity => entity.id === viewedId);
+        return player;
     }
 
     function onMessage(message: ServerMessage): void {
@@ -410,7 +408,7 @@ async function main(): Promise<void> {
         command.value = '';
     });
     function respond(accept: boolean) {
-        if (snapshot?.controlled_id != null && inviter !== null) connection?.command('/party ' + JSON.stringify({ action: accept ? 'accept' : 'decline', inviter }));
+        if (inviter !== null) connection?.gameplay('/party', { action: accept ? 'accept' : 'decline', inviter });
         if (hud.hidden && terminal.hidden) input.focus();
     }
     element('accept').onclick = () => respond(true);

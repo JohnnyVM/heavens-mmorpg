@@ -1,6 +1,7 @@
 use super::{
     combat::{Strike, MOB_HP},
     entity::{distance, Body, Entities, Entity, Target},
+    route::Route,
     AreaKind, Controller, Input, Map, DT, MOB_SPEED, RADIUS,
 };
 use crate::{
@@ -18,9 +19,8 @@ pub(super) struct Monster {
     body: Body,
     peaceful: bool,
     state: MobState,
-    route: Vec<[f32; 2]>,
+    route: Option<Route>,
     target: Option<u32>,
-    waypoint: usize,
     home: [f32; 2],
     idle_goal: Option<[f32; 2]>,
     idle_until: u64,
@@ -28,21 +28,20 @@ pub(super) struct Monster {
 }
 
 impl Monster {
-    pub fn new(placement: Placement, route: Vec<[f32; 2]>) -> Self {
+    pub fn new(placement: Placement, route: Option<Vec<[f32; 2]>>) -> Self {
         Self {
             home: placement.position,
             peaceful: placement.peaceful,
             idle_goal: None,
             idle_until: 10,
             body: Body::new(placement, MOB_HP, MOB_SPEED, 100, false),
-            state: if route.is_empty() {
+            state: if route.is_none() {
                 MobState::Guard
             } else {
                 MobState::Patrol
             },
-            route,
+            route: route.map(Route::new),
             target: None,
-            waypoint: 1,
             threat: Default::default(),
         }
     }
@@ -125,18 +124,14 @@ impl Monster {
         }
         self.body.combat.health.hp = MOB_HP;
         self.threat.clear();
-        if self.route.is_empty() {
+        let Some(route) = &mut self.route else {
             self.state = MobState::Guard;
             self.roam(map, others, tick);
             return;
-        }
+        };
         self.state = MobState::Patrol;
-        let destination = self.route[self.waypoint];
-        self.walk(map, others, destination, MOB_SPEED);
+        route.patrol(&mut self.body, map, others);
         self.home = self.body.position;
-        if distance(self.body.position, destination) < 0.001 {
-            self.waypoint = (self.waypoint + 1) % self.route.len();
-        }
     }
 }
 
@@ -148,7 +143,7 @@ impl Entity for Monster {
         &mut self.body
     }
     fn kind(&self) -> EntityKind {
-        if self.route.is_empty() {
+        if self.route.is_none() {
             EntityKind::Guard
         } else {
             EntityKind::Patrol
@@ -179,7 +174,7 @@ impl Entity for Monster {
         snapshot
     }
     fn route(&self) -> Option<&[[f32; 2]]> {
-        (!self.route.is_empty()).then_some(self.route.as_slice())
+        self.route.as_ref().map(Route::points)
     }
     fn on_control_change(&mut self) {
         self.target = None;
@@ -187,7 +182,7 @@ impl Entity for Monster {
         if self.body.combat.health.hp > 0 {
             self.state = if self.body.controller.is_some() {
                 MobState::Controlled
-            } else if self.route.is_empty() {
+            } else if self.route.is_none() {
                 MobState::Guard
             } else {
                 MobState::Patrol
@@ -201,7 +196,9 @@ impl Entity for Monster {
         }
     }
     fn on_respawn(&mut self) {
-        self.waypoint = 1;
+        if let Some(route) = &mut self.route {
+            route.reset();
+        }
         self.home = self.body.position;
         self.threat.clear();
         self.on_control_change();

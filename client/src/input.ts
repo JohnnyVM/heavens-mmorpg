@@ -46,7 +46,7 @@ export class Input {
         canvas.addEventListener('pointerdown', event => {
             if (event.pointerType === 'touch') return;
             this.focus();
-            if (event.button === 2 && this.combatEnabled && !this.viewPointer) this.startDrawing(event);
+            if (event.button === 2 && this.combatEnabled && !this.viewPointer && !this.drawing) this.startDrawing(event);
             if (this.locked && event.button === 0) this.use('melee');
         });
         canvas.addEventListener('contextmenu', event => event.preventDefault());
@@ -129,7 +129,7 @@ export class Input {
 
         const bindView = (target: HTMLElement, drawing: boolean) => {
             target.addEventListener('pointerdown', event => {
-                if (!this.touchEnabled || event.pointerType !== 'touch' || this.viewPointer || (drawing && !this.combatEnabled)) return;
+                if (!this.touchEnabled || event.pointerType !== 'touch' || this.viewPointer || this.drawing || (drawing && !this.combatEnabled)) return;
                 target.setPointerCapture(event.pointerId);
                 this.pointer = [event.clientX, event.clientY];
                 this.viewPointer = { id: event.pointerId, target, drawing, distance: 0 };
@@ -224,6 +224,7 @@ export class Input {
     }
 
     private startDrawing(event: PointerEvent): void {
+        this.act({ type: 'draw', yaw: this.yaw });
         this.drawStarted = performance.now();
         this.drawStartedAt = Date.now();
         this.movedDuringDraw = !!(this.forward || this.strafe);

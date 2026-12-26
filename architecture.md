@@ -39,7 +39,7 @@ When a change crosses the wire, update both message definitions and the protocol
 
 1. Holding W sends a `/move` command every 50 ms. Mouse movement sends `/aim` when yaw changes. The in-game terminal and scripts use these same commands.
 2. The portal identifies the session and checks permissions. Each instance has one Tokio task that owns mutable simulation state. It resolves the controlled NPC and validates input before queuing it.
-3. At the next tick the instance applies queued commands in order, advances movement and resolves autonomous behavior. Pausing an instance leaves its queue available.
+3. Before the next tick, each actor's newer orders replace duplicate or incompatible ones. The instance applies the remaining commands in order, advances movement and resolves autonomous behavior. Pausing an instance leaves its queue available.
 4. The runtime publishes a complete frame through a Tokio watch channel. A slow connection can skip frames and recover from the next complete list. A revision distinguishes changes made at the same tick.
 5. The browser updates the HUD from the frame. WebAssembly smooths the models and Three.js draws the scene at the browser's frame rate.
 

@@ -8,20 +8,101 @@ const WALK_SPEED: f32 = 0.8;
 const CELL: f32 = 0.25;
 const SIZE: usize = 17;
 
-pub(super) struct Guide {
-    pub route: Vec<[f32; 2]>,
+pub(super) struct Route {
+    points: Vec<[f32; 2]>,
     waypoint: usize,
-    pause_until: u64,
     detour: Vec<[f32; 2]>,
 }
 
-impl Guide {
-    pub fn new(route: Vec<[f32; 2]>) -> Self {
+enum Progress {
+    Moving,
+    Waypoint,
+    Blocked,
+}
+
+impl Route {
+    pub fn new(points: Vec<[f32; 2]>) -> Self {
         Self {
-            route,
+            points,
             waypoint: 1,
-            pause_until: 30,
             detour: Vec::new(),
+        }
+    }
+
+    pub fn points(&self) -> &[[f32; 2]] {
+        &self.points
+    }
+
+    pub fn reset(&mut self) {
+        self.waypoint = 1;
+        self.detour.clear();
+    }
+
+    fn next_waypoint(&mut self) {
+        self.waypoint = (self.waypoint + 1) % self.points.len();
+        self.detour.clear();
+    }
+
+    fn advance(&mut self, body: &mut Body, map: &Map, others: &Entities, speed: f32) -> Progress {
+        let goal = self.points[self.waypoint];
+        let from = body.position;
+        // An occupied waypoint cannot be reached. Continue with the next leg.
+        if from == goal || !free(others, goal, None) {
+            self.next_waypoint();
+            return Progress::Waypoint;
+        }
+        if body.clear_step(map, others, from, goal) {
+            self.detour.clear();
+        } else if self
+            .detour
+            .last()
+            .is_none_or(|&next| !body.clear_step(map, others, from, next))
+        {
+            self.detour = find_detour(body, map, others, goal);
+            if self.detour.is_empty() {
+                return Progress::Blocked;
+            }
+        }
+        let next = self.detour.last().copied().unwrap_or(goal);
+        let delta = [next[0] - from[0], next[1] - from[1]];
+        let length = distance(from, next);
+        body.yaw = (-delta[0]).atan2(-delta[1]);
+        // Avoid spending another tick on rounding error at the end of a leg.
+        if length <= speed * DT + 0.00001 {
+            body.position = next;
+            if next == goal {
+                self.next_waypoint();
+                return Progress::Waypoint;
+            }
+            self.detour.pop();
+        } else {
+            let scale = speed * DT / length;
+            body.position = [from[0] + delta[0] * scale, from[1] + delta[1] * scale];
+        }
+        Progress::Moving
+    }
+
+    pub fn patrol(&mut self, body: &mut Body, map: &Map, others: &Entities) {
+        if body.immobilized {
+            return;
+        }
+        // A blocked leg can have a clear exit toward the next waypoint.
+        if let Progress::Blocked = self.advance(body, map, others, super::MOB_SPEED) {
+            self.next_waypoint();
+        }
+    }
+}
+
+pub(super) struct Guide {
+    pub route: Route,
+    pause_until: u64,
+}
+
+impl Guide {
+    pub fn new(points: Vec<[f32; 2]>) -> Self {
+        Self {
+            route: Route::new(points),
+            pause_until: 30,
         }
     }
 
@@ -35,42 +116,15 @@ impl Guide {
         {
             return;
         }
-        let goal = self.route[self.waypoint];
-        let from = body.position;
-        if from == goal || !free(others, goal, None) {
-            self.waypoint = (self.waypoint + 1) % self.route.len();
-            self.pause_until = tick + 20;
-            self.detour.clear();
-            return;
-        }
-        if body.clear_step(map, others, from, goal) {
-            self.detour.clear();
-        } else if self
-            .detour
-            .last()
-            .is_none_or(|&next| !body.clear_step(map, others, from, next))
-        {
-            self.detour = find_detour(body, map, others, goal);
-            if self.detour.is_empty() {
-                self.pause_until = tick + 10;
-                return;
-            }
-        }
-        let next = self.detour.last().copied().unwrap_or(goal);
-        let delta = [next[0] - from[0], next[1] - from[1]];
-        let length = distance(from, next);
-        body.yaw = (-delta[0]).atan2(-delta[1]);
-        if length <= WALK_SPEED * DT {
-            body.position = next;
-            self.detour.pop();
-        } else {
-            let scale = WALK_SPEED * DT / length;
-            body.position = [from[0] + delta[0] * scale, from[1] + delta[1] * scale];
+        match self.route.advance(body, map, others, WALK_SPEED) {
+            Progress::Moving => {}
+            Progress::Waypoint => self.pause_until = tick + 20,
+            Progress::Blocked => self.pause_until = tick + 10,
         }
     }
 }
 
-// Only search near the guide. A moving blocker can invalidate a waypoint on the next tick.
+// Search locally. Each step is checked again because blockers can move between ticks.
 fn find_detour(body: &Body, map: &Map, others: &Entities, goal: [f32; 2]) -> Vec<[f32; 2]> {
     let start = SIZE * SIZE / 2;
     let point = |index: usize| {

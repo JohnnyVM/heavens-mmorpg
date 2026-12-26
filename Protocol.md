@@ -20,6 +20,7 @@ Each command uses the [same syntax as the terminal](server.md#commands-and-start
 
 ```json
 {"type":"command","line":"/aim {\"angle\":0.5}"}
+{"type":"command","line":"/draw {\"angle\":0.5,\"alias\":\"novice-9\"}"}
 {"type":"command","line":"/move {\"forward\":1,\"strafe\":0}"}
 {"type":"command","line":"/attack {\"kind\":\"melee\"}"}
 {"type":"command","line":"/talk"}
@@ -32,7 +33,9 @@ Each command uses the [same syntax as the terminal](server.md#commands-and-start
 {"type":"command","line":"/attack {\"kind\":\"bolt\",\"data\":{\"pitch\":0,\"draw_started_at_ms\":1700000000000,\"draw_ms\":400}}"}
 ```
 
-A successful command returns `{"type":"command_result","result":{"queued":4}}` for gameplay input or a result specific to the command. Queued input executes on the next tick. An invalid command returns an `error` with a code and message. A failed handshake closes the connection.
+A successful command returns `{"type":"command_result","result":{"queued":4}}` for gameplay input or a result specific to the command. The ID identifies the actor. A later incompatible order from that actor can replace the queued input before the next tick. An invalid command returns an `error` with a code and message. A failed handshake closes the connection.
+
+The browser sends `/draw` with the current yaw when a gesture begins. This replaces any pending shot. The client recognizes the gesture locally and sends `/attack` on release. Superusers use `/control` with `args` set to `take` or `release` and exactly one of `id` or `alias`.
 
 Forward and strafe accept values from −1 to 1. Angles are radians around Y in [−2π, 2π]. At yaw zero, forward means −Z and right means +X. The client recognizes strokes and sends the attack kind. Ranged attacks supply strength from 0.1 to 1, horizontal offset in radians and pitch from −1.5 to 1.5 radians. Double Shot supplies strength and pitch. Bolt and Fire Bolt supply pitch, draw_started_at_ms and draw_ms. Mend and Greater Mend supply the two draw timing fields. Melee and Heavy Strike take no data. Spell draw durations must be at most 3000 ms. Wait for `character.change` to become null before drawing. The server resolves [movement and combat](server.md#combat-and-gestures).
 

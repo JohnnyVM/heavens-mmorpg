@@ -100,7 +100,7 @@ export type ServerMessage = Snapshot
     | { type: 'command_result'; result: unknown }
     | { type: 'error'; code: string; message: string };
 export type CombatInput =
-    | { type: 'talk'; yaw: number }
+    | { type: 'talk' | 'draw'; yaw: number }
     | ({ type: 'attack'; yaw: number } & (
         | { kind: 'melee' | 'heavy_strike'; data?: never }
         | { kind: 'ranged'; data: { strength: number; offset: number; pitch: number } }

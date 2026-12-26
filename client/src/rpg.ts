@@ -46,7 +46,7 @@ export class RpgMenu {
     private readonly confirm = element('confirm') as HTMLDialogElement;
     private key = '';
 
-    constructor(private readonly send: (line: string) => void) {
+    constructor(private readonly send: (name: string, args: object) => void) {
         element('character-tab').onclick = () => this.select(false);
         element('inventory-tab').onclick = () => this.select(true);
         element('cancel').onclick = () => this.confirm.close();
@@ -70,11 +70,11 @@ export class RpgMenu {
         element('rpg').hidden = true;
     }
 
-    private ask(text: string, command: string) {
+    private ask(text: string, command: string, args: object) {
         element('confirm-text').textContent = text;
         element('confirm-action').onclick = () => {
             this.confirm.close();
-            this.send(command);
+            this.send(command, args);
         };
         this.confirm.showModal();
     }
@@ -103,7 +103,7 @@ export class RpgMenu {
             for (const name of ['warrior', 'archer', 'mage', 'cleric'] as const) {
                 row(this.character, title(name), canSpend ? 'Choose' : 'Safe plaza', canSpend ? () =>
                     this.ask('Become a ' + title(name) + ' for this session? Your spent points carry over.',
-                        '/class ' + JSON.stringify({ class: name })) : undefined);
+                        '/class', { class: name }) : undefined);
             }
         }
         paragraph(this.character, points + ' attribute points' + (points && !safe_zone ? ' · Spend in the safe plaza' : ''));
@@ -111,7 +111,7 @@ export class RpgMenu {
             const value = stats[attribute];
             row(this.character, title(attribute) + ' · ' + value, points && canSpend ? '+1' : '',
                 points && canSpend ? () => this.ask('Spend one point on ' + title(attribute) + '?',
-                    '/spend ' + JSON.stringify({ attribute })) : undefined);
+                    '/spend', { attribute }) : undefined);
         }
         const details = document.createElement('details');
         const summary = document.createElement('summary');
@@ -130,7 +130,7 @@ export class RpgMenu {
         for (const item of character.inventory) {
             const equipped = Object.values(equipment).includes(item);
             row(this.inventory, names[item], change ? 'Changing gear' : equipped ? 'Unequip' : 'Equip',
-                change || !player.hp ? undefined : () => this.send('/equip ' + JSON.stringify({ item, equip: !equipped })));
+                change || !player.hp ? undefined : () => this.send('/equip', { item, equip: !equipped }));
         }
         if (character.inventory.includes('book')) {
             const book = document.createElement('details');
@@ -145,7 +145,7 @@ export class RpgMenu {
         this.party.replaceChildren();
         if (members.length) {
             paragraph(this.party, 'Party · ' + members.join(', '));
-            row(this.party, 'Shared XP within 20 m', 'Leave', () => this.send('/party {"action":"leave"}'));
+            row(this.party, 'Shared XP within 20 m', 'Leave', () => this.send('/party', { action: 'leave' }));
         }
     }
 }

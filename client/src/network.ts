@@ -4,6 +4,7 @@ export class Connection {
     private readonly socket: WebSocket;
     private moving = false;
     private angle = 0;
+    private actor: string | null = null;
     private joined = false;
 
     constructor(role: Role, token: string, onMessage: (message: ServerMessage) => void, onClose: () => void, onError: (message: string) => void) {
@@ -62,7 +63,8 @@ export class Connection {
         if (this.socket.readyState === WebSocket.OPEN) this.socket.send(JSON.stringify(message));
     }
 
-    resetInput(angle: number): void {
+    resetInput(actor: string | null, angle: number): void {
+        this.actor = actor;
         this.angle = angle;
         this.moving = false;
     }
@@ -71,29 +73,40 @@ export class Connection {
         if (this.joined) this.send({ type: 'command', line });
     }
 
+    gameplay(name: string, args: object): void {
+        if (this.actor !== null) {
+            this.command(name + ' ' + JSON.stringify({ ...args, alias: this.actor }));
+        }
+    }
+
     private aim(angle: number): void {
         if (angle !== this.angle) {
-            this.command('/aim ' + JSON.stringify({ angle }));
+            this.gameplay('/aim', { angle });
             this.angle = angle;
         }
     }
 
     move(forward: number, strafe: number, yaw: number): void {
-        if (!this.joined || this.socket.bufferedAmount > 8192) return;
+        if (!this.joined || this.actor === null) return;
         this.aim(yaw);
         const moving = !!(forward || strafe);
-        if (moving || this.moving) this.command('/move ' + JSON.stringify({ forward, strafe }));
+        if (moving || this.moving) this.gameplay('/move', { forward, strafe });
         this.moving = moving;
     }
 
     act(input: CombatInput): void {
-        if (!this.joined || this.socket.bufferedAmount > 8192) return;
-        this.aim(input.yaw);
-        if (input.type === 'talk') {
-            this.command('/talk');
+        if (!this.joined || this.actor === null) return;
+        if (input.type === 'draw') {
+            this.gameplay('/draw', { angle: input.yaw });
+            this.angle = input.yaw;
             return;
         }
-        this.command('/attack ' + JSON.stringify({ kind: input.kind, ...(input.data ? { data: input.data } : {}) }));
+        this.aim(input.yaw);
+        if (input.type !== 'attack') {
+            this.gameplay('/talk', {});
+            return;
+        }
+        this.gameplay('/attack', { kind: input.kind, data: input.data });
     }
 
     close(): void { this.socket.close(); }

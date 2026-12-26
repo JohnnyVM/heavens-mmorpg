@@ -19,7 +19,7 @@ def run(page, witness, url):
         return entity(messages, player)
 
     def draw(*path):
-        page.mouse.move(600, 350)
+        page.mouse.move(500, 350)
         page.mouse.down(button="right")
         page.locator("#gesture").wait_for()
         for x, y in path:
@@ -34,7 +34,12 @@ def run(page, witness, url):
         page.keyboard.up("w")
     page.wait_for_timeout(500)
 
-    draw((600, 260))
+    # Drag the view down to the slime before drawing the upward Bolt gesture.
+    page.mouse.move(500, 280)
+    page.mouse.down()
+    page.mouse.move(500, 350, steps=7)
+    page.mouse.up()
+    draw((500, 260))
     wait_for(page, lambda: any(
         message.get("type") == "command" and '"kind":"bolt"' in message.get("line", "")
         for message in sent
@@ -43,8 +48,10 @@ def run(page, witness, url):
                    if message.get("type") == "command" and '"kind":"bolt"' in message.get("line", ""))
     assert command["data"]["draw_started_at_ms"] > 0
     assert 0 <= command["data"]["draw_ms"] <= 3000
+    assert command["data"]["pitch"] < 0
     wait_for(page, lambda: any(
-        impact["source_id"] == player and impact["kind"] == "bolt" and impact["result"] == "hit"
+        impact["source_id"] == player and impact["kind"] == "bolt"
+        and impact["target_id"] == 2 and impact["result"] == "hit"
         for message in messages if message["type"] == "snapshot"
         for impact in message["projectile_impacts"]
     ))
@@ -58,7 +65,7 @@ def run(page, witness, url):
     page.keyboard.press("Escape")
     canvas.focus()
     page.wait_for_timeout(300)
-    draw((600, 260))
+    draw((500, 260))
     wait_for(page, lambda: any(
         message.get("type") == "command" and '"kind":"ranged"' in message.get("line", "")
         for message in sent

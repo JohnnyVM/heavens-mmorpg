@@ -1,6 +1,6 @@
 use super::{
     damage::{Damage, DamageType},
-    entity::{distance, Body, Npc},
+    entity::{distance, Body, Entity, Npc},
     rpg::{Class, Derived, Gear},
     Input, Instance, Map, RADIUS, TICK_HZ,
 };
@@ -254,7 +254,12 @@ fn box_contact(from: [f32; 3], to: [f32; 3], min: [f32; 3], max: [f32; 3]) -> Op
     (enter <= exit).then_some(enter)
 }
 
-fn actor_contact(from: [f32; 3], to: [f32; 3], center: [f32; 2]) -> Option<f32> {
+fn actor_contact(from: [f32; 3], to: [f32; 3], actor: &dyn Entity) -> Option<f32> {
+    let center = actor.body().position;
+    let height = match actor.kind() {
+        EntityKind::Guard | EntityKind::Patrol => 0.5,
+        _ => 1.8,
+    };
     let dx = to[0] - from[0];
     let dz = to[2] - from[2];
     let x = from[0] - center[0];
@@ -280,12 +285,12 @@ fn actor_contact(from: [f32; 3], to: [f32; 3], center: [f32; 2]) -> Option<f32> 
     };
     let dy = to[1] - from[1];
     if dy == 0. {
-        if !(0. ..=1.8).contains(&from[1]) {
+        if !(0. ..=height).contains(&from[1]) {
             return None;
         }
     } else {
         let a = -from[1] / dy;
-        let b = (1.8 - from[1]) / dy;
+        let b = (height - from[1]) / dy;
         enter = enter.max(a.min(b));
         exit = exit.min(a.max(b));
     }
@@ -552,7 +557,7 @@ impl Instance {
                 if id == projectile.source || entity.body().combat.health.hp == 0 {
                     continue;
                 }
-                if let Some(t) = actor_contact(from, to, entity.body().position)
+                if let Some(t) = actor_contact(from, to, entity.as_ref())
                     .filter(|&t| t < contact || t == contact && !stopped)
                 {
                     contact = t;

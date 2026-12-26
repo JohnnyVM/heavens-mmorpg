@@ -2,18 +2,20 @@ mod combat;
 mod conversation;
 pub mod damage;
 mod entity;
-mod guide;
 mod monsters;
+mod orders;
 mod party;
+mod route;
 pub mod rpg;
 mod verify;
 
 use crate::{
     command::{validate_name, Command, ControlAction, Item, Patch, Placement, Result},
-    protocol::{AttackData, AttackKind, DebugState, ProjectileImpact, Snapshot, Stats},
+    protocol::{AttackKind, DebugState, ProjectileImpact, Snapshot, Stats},
 };
 use entity::{Entities, Entity, Npc};
 use monsters::Monster;
+use orders::{Input, Orders};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, VecDeque};
@@ -225,26 +227,13 @@ pub enum Controller {
     User(u32),
 }
 
-#[derive(Debug)]
-enum Input {
-    Move(f32, f32),
-    Aim(f32),
-    UseAttack(AttackKind, Option<AttackData>),
-    Equip(rpg::Gear, bool),
-    Spend(rpg::Attribute),
-    Class(rpg::Class),
-    Party(crate::command::PartyAction, Option<u32>),
-    Talk,
-    Choose(crate::protocol::Choice),
-}
-
 pub struct Instance {
     map: Map,
     spawn: [f32; 2],
     tick: u64,
     next_id: u32,
     entities: Entities,
-    pending: VecDeque<(u32, Input)>,
+    pending: Orders,
     conversations: BTreeMap<u32, conversation::Conversation>,
     parties: party::Parties,
     projectiles: Vec<combat::Projectile>,
@@ -268,7 +257,7 @@ impl Instance {
             tick: 0,
             next_id: 1,
             entities: BTreeMap::new(),
-            pending: VecDeque::new(),
+            pending: Orders::default(),
             conversations: BTreeMap::new(),
             parties: party::Parties::default(),
             projectiles: Vec::new(),
@@ -331,7 +320,7 @@ impl Instance {
                 Box::new(Npc::new(placement))
             }
             (Item::Dummy | Item::Bullseye, None) => Box::new(entity::Practice::new(placement)),
-            (Item::Guard, None) => Box::new(Monster::new(placement, vec![])),
+            (Item::Guard, None) => Box::new(Monster::new(placement, None)),
             (Item::Patrol, Some(route))
                 if (2..=256).contains(&route.len())
                     && route[0] == placement.position
@@ -345,7 +334,7 @@ impl Instance {
                                 .clear_path(point, route[(i + 1) % route.len()], RADIUS)
                     }) =>
             {
-                Box::new(Monster::new(placement, route))
+                Box::new(Monster::new(placement, Some(route)))
             }
             _ => return Err("invalid patrol route".into()),
         };
@@ -418,7 +407,7 @@ impl Instance {
 
     fn assign(&mut self, id: u32, controller: Option<Controller>) {
         self.end_conversation(id);
-        self.pending.retain(|(target, _)| *target != id);
+        self.pending.clear(id);
         self.entities
             .get_mut(&id)
             .unwrap()
@@ -487,7 +476,7 @@ impl Instance {
         self.end_conversation(id);
         self.parties.leave(id);
         self.entities.remove(&id);
-        self.pending.retain(|(target, _)| *target != id);
+        self.pending.clear(id);
         for entity in self.entities.values_mut() {
             entity.forget(id);
             entity.body_mut().combat.forget(id);
@@ -502,8 +491,7 @@ impl Instance {
         }
         let entity = self.entities.get_mut(&id).unwrap();
         if entity.apply_patch(&self.map, p)? {
-            self.pending
-                .retain(|(target, input)| *target != id || !matches!(input, Input::Move(..)));
+            self.pending.clear_movement(id);
         }
         self.check_conversations();
         Ok(())
@@ -529,8 +517,17 @@ impl Instance {
                 return Ok((json!({"removed":a.alias}), true));
             }
             Command::Control(a) => {
-                self.control(self.id(&a.alias)?, controller, a.args)?;
-                return Ok((json!({"alias":a.alias}), true));
+                let id = match (a.id, a.alias) {
+                    (Some(id), None) if self.entities.contains_key(&id) => id,
+                    (Some(id), None) => return Err(format!("unknown entity ID {id}")),
+                    (None, Some(alias)) => self.id(&alias)?,
+                    _ => return Err("specify exactly one of id or alias".into()),
+                };
+                self.control(id, controller, a.args)?;
+                return Ok((
+                    json!({"id":id,"alias":self.entities[&id].body().alias}),
+                    true,
+                ));
             }
             Command::Stats(a) => {
                 let Controller::User(user) = controller else {
@@ -595,6 +592,7 @@ impl Instance {
                 (a.alias, Input::Move(a.forward, a.strafe))
             }
             Command::Aim(a) if valid_angle(a.angle) => (a.alias, Input::Aim(a.angle)),
+            Command::Draw(a) if valid_angle(a.angle) => (a.alias, Input::Draw(a.angle)),
             Command::Talk(a) => (a.alias, Input::Talk),
             Command::Choose(a) => (a.alias, Input::Choose(a.choice)),
             Command::Attack(a) => {
@@ -621,15 +619,12 @@ impl Instance {
         if !entity.accepts(&input) {
             return Err("ability unavailable".into());
         }
-        if self.pending.len() >= 1024 {
-            return Err("input queue full".into());
-        }
-        self.pending.push_back((id, input));
+        self.pending.push(id, input);
         Ok((json!({"queued":id}), false))
     }
 
     pub fn step(&mut self) {
-        while let Some((id, input)) = self.pending.pop_front() {
+        for (id, input) in self.pending.take() {
             match input {
                 Input::Party(action, inviter) => self.party_action(id, action, inviter),
                 Input::Talk => self.talk(id),
@@ -709,7 +704,7 @@ fn valid_angle(angle: f32) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::protocol::{AttackKind, MobState};
+    use crate::protocol::{AttackData, AttackKind, MobState};
 
     fn village() -> Instance {
         let definition =
@@ -1054,6 +1049,23 @@ mod tests {
     }
 
     #[test]
+    fn level_bolt_passes_over_a_slime() {
+        let (mut world, attacker) = encounter([-20., 5.]);
+        let command = Command::parse(
+            r#"/attack {"kind":"bolt","data":{"pitch":0,"draw_started_at_ms":1,"draw_ms":200}}"#,
+            crate::command::Privilege::Guest,
+        )
+        .unwrap();
+        world
+            .execute(command, Controller::User(attacker), true)
+            .unwrap();
+        advance(&mut world, 15);
+        let snapshot = world.snapshot("test", true, 1);
+        assert_eq!(snapshot.projectile_impacts[0].result, "miss");
+        assert_eq!(world.entities[&2].body().combat.health.hp, 60);
+    }
+
+    #[test]
     fn allies_assist_and_damage_threat_outweighs_proximity() {
         let (mut world, first) = encounter([-20., 5.]);
         world
@@ -1071,7 +1083,7 @@ mod tests {
                 Some(AttackData {
                     strength: None,
                     offset: None,
-                    pitch: Some(0.),
+                    pitch: Some(-0.14),
                     draw_started_at_ms: Some(1),
                     draw_ms: Some(100),
                 }),

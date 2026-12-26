@@ -24,7 +24,7 @@ pub enum Gear {
     Armor,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Attribute {
     Strength,

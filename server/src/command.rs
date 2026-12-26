@@ -174,7 +174,7 @@ commands! {
     }
     "/remove" => Remove(RemoveArgs, Superuser) { #[serde(flatten)] pub scope: Scope, pub alias: String }
     "/control" => Control(ControlArgs, Superuser) {
-        #[serde(flatten)] pub scope: Scope, pub alias: String, pub args: ControlAction
+        #[serde(flatten)] pub scope: Scope, pub id: Option<u32>, pub alias: Option<String>, pub args: ControlAction
     }
     "/stats" => Stats(StatsArgs, Superuser) {
         #[serde(flatten)] pub scope: Scope,
@@ -208,6 +208,9 @@ commands! {
     "/aim" => Aim(AimArgs, Guest) {
         #[serde(flatten)] pub scope: Scope, pub alias: Option<String>, pub angle: f32
     }
+    "/draw" => Draw(DrawArgs, Guest) {
+        #[serde(flatten)] pub scope: Scope, pub alias: Option<String>, pub angle: f32
+    }
     "/talk" => Talk(TalkArgs, Guest) {
         #[serde(flatten)] pub scope: Scope, pub alias: Option<String>
     }
@@ -238,6 +241,7 @@ impl Command {
             Self::Verify(a) => Some(&a.scope),
             Self::Move(a) => Some(&a.scope),
             Self::Aim(a) => Some(&a.scope),
+            Self::Draw(a) => Some(&a.scope),
             Self::Attack(a) => Some(&a.scope),
             _ => None,
         }
