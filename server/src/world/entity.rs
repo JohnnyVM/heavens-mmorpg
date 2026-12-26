@@ -670,14 +670,7 @@ impl Instance {
             let attack = entity.autonomous_turn(&self.map, &self.entities, self.tick, target);
             self.entities.insert(id, entity);
             if let Some((victim, strike)) = attack {
-                let target = self.entities[&victim].body();
-                let damage = strike
-                    .damage
-                    .resolve(target.derived(), target.resistances, false);
-                self.entities
-                    .get_mut(&victim)
-                    .unwrap()
-                    .damage(id, damage, self.tick);
+                self.resolve_hit(id, victim, strike.damage, false, 1);
             }
         }
         let defeated: Vec<_> = self

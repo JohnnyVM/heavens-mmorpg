@@ -6,7 +6,7 @@ use super::{
 };
 use crate::{
     command::Placement,
-    protocol::{AttackKind, EntityKind, EntityState, MobState, MobStatus},
+    protocol::{EntityKind, EntityState, MobState, MobStatus},
 };
 
 const SIGHT: f32 = 6.0;
@@ -157,11 +157,11 @@ impl Entity for Monster {
     }
     fn accepts(&self, input: &Input) -> bool {
         matches!(input, Input::Aim(_) | Input::Move(..))
-            || (!self.peaceful && matches!(input, Input::UseAttack(AttackKind::Melee, _)))
+            || (!self.peaceful && matches!(input, Input::Attack(super::orders::Attack::Melee)))
     }
     fn action(&mut self, input: Input, _map: &Map, tick: u64, _id: u32) -> Option<Strike> {
         match input {
-            Input::UseAttack(AttackKind::Melee, _) => self.melee(tick),
+            Input::Attack(super::orders::Attack::Melee) => self.melee(tick),
             _ => None,
         }
     }

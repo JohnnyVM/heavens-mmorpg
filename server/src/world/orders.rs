@@ -10,6 +10,7 @@ pub(super) enum Input {
     Aim(f32),
     Draw(f32),
     UseAttack(AttackKind, Option<AttackData>),
+    Attack(Attack),
     Equip(Gear, bool),
     Spend(Attribute),
     Class(Class),
@@ -18,14 +19,71 @@ pub(super) enum Input {
     Choose(Choice),
 }
 
+#[derive(Debug)]
+pub(super) enum Attack {
+    Melee,
+    HeavyStrike,
+    Arrow {
+        strength: f32,
+        offset: f32,
+        pitch: f32,
+        double: bool,
+    },
+    Spell {
+        kind: AttackKind,
+        pitch: f32,
+        started_at_ms: u64,
+        duration_ms: u32,
+    },
+}
+
+impl Attack {
+    fn new(kind: AttackKind, data: Option<AttackData>) -> Option<Self> {
+        match (kind, data) {
+            (AttackKind::Melee, None) => Some(Self::Melee),
+            (AttackKind::HeavyStrike, None) => Some(Self::HeavyStrike),
+            (kind, Some(data)) if data.valid_for(kind) => match kind {
+                AttackKind::Ranged => Some(Self::Arrow {
+                    strength: data.strength?,
+                    offset: data.offset?,
+                    pitch: data.pitch?,
+                    double: false,
+                }),
+                AttackKind::DoubleShot => Some(Self::Arrow {
+                    strength: data.strength?,
+                    offset: 0.,
+                    pitch: data.pitch?,
+                    double: true,
+                }),
+                kind => Some(Self::Spell {
+                    kind,
+                    pitch: data.pitch.unwrap_or(0.),
+                    started_at_ms: data.draw_started_at_ms?,
+                    duration_ms: data.draw_ms?,
+                }),
+            },
+            _ => None,
+        }
+    }
+}
+
 impl Input {
+    pub fn validated(self) -> Option<Self> {
+        match self {
+            Input::UseAttack(kind, data) => Attack::new(kind, data).map(Input::Attack),
+            input => Some(input),
+        }
+    }
+
     fn replaces(&self, earlier: &Self) -> bool {
         use Input::*;
         match self {
             Move(..) => matches!(earlier, Move(..)),
             // A shot uses the preceding facing. A new aim or draw cancels a pending shot.
-            Aim(_) | Draw(_) => matches!(earlier, Aim(_) | Draw(_) | UseAttack(..)),
-            UseAttack(..) | Equip(..) | Talk => matches!(earlier, UseAttack(..) | Equip(..) | Talk),
+            Aim(_) | Draw(_) => matches!(earlier, Aim(_) | Draw(_) | UseAttack(..) | Attack(..)),
+            UseAttack(..) | Attack(..) | Equip(..) | Talk => {
+                matches!(earlier, UseAttack(..) | Attack(..) | Equip(..) | Talk)
+            }
             Choose(_) => matches!(earlier, Choose(_)),
             Party(..) => matches!(earlier, Party(..)),
             Class(_) => matches!(earlier, Class(_)),

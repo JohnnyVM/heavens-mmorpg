@@ -11,7 +11,7 @@ mod verify;
 
 use crate::{
     command::{validate_name, Command, ControlAction, Item, Patch, Placement, Result},
-    protocol::{AttackKind, DebugState, ProjectileImpact, Snapshot, Stats},
+    protocol::{DebugState, ProjectileImpact, Snapshot, Stats},
 };
 use entity::{Entities, Entity, Npc};
 use monsters::Monster;
@@ -595,16 +595,12 @@ impl Instance {
             Command::Draw(a) if valid_angle(a.angle) => (a.alias, Input::Draw(a.angle)),
             Command::Talk(a) => (a.alias, Input::Talk),
             Command::Choose(a) => (a.alias, Input::Choose(a.choice)),
-            Command::Attack(a) => {
-                let valid = match a.kind {
-                    AttackKind::Melee | AttackKind::HeavyStrike => a.data.is_none(),
-                    kind => a.data.is_some_and(|data| data.valid_for(kind)),
-                };
-                if !valid {
-                    return Err("invalid attack data".into());
-                }
-                (a.alias, Input::UseAttack(a.kind, a.data))
-            }
+            Command::Attack(a) => (
+                a.alias,
+                Input::UseAttack(a.kind, a.data)
+                    .validated()
+                    .ok_or("invalid attack data")?,
+            ),
             _ => return Err("invalid input".into()),
         };
         let id = match controller {
