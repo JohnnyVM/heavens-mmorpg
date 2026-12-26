@@ -2,6 +2,7 @@ import type { CombatInput } from './protocol';
 import { recognizeBow, recognizeSpell } from './gestures';
 
 const keys = new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ShiftLeft', 'KeyQ', 'KeyE', 'KeyC', 'KeyF']);
+const TOUCH_LOOK_SPEED = 2.5; // Radians per second at full deflection.
 
 interface TouchControls {
     stick: HTMLElement;
@@ -25,6 +26,8 @@ export class Input {
     private viewPointer: { id: number; target: HTMLElement; drawing: boolean; distance: number } | null = null;
     private touchForward = 0;
     private touchStrafe = 0;
+    private touchLookX = 0;
+    private touchLookY = 0;
     combatEnabled = false;
     bow = false;
     melee = false;
@@ -96,6 +99,10 @@ export class Input {
         if (!enabled) this.reset(this.yaw, this.pitch);
     }
 
+    update(dt: number): void {
+        this.look(this.touchLookX, this.touchLookY, dt * TOUCH_LOOK_SPEED);
+    }
+
     use(action: 'talk' | 'melee'): void {
         if (!this.combatEnabled || this.drawing) return;
         if (action === 'talk') this.act({ type: 'talk', yaw: this.yaw });
@@ -103,7 +110,7 @@ export class Input {
     }
 
     private bindTouch(): void {
-        const { stick, look, lookThumb, drawZone } = this.touch;
+        const { stick, look, drawZone } = this.touch;
         stick.addEventListener('pointerdown', event => {
             if (!this.touchEnabled || event.pointerType !== 'touch' || this.stickPointer !== null) return;
             this.stickPointer = event.pointerId;
@@ -127,6 +134,7 @@ export class Input {
                 this.pointer = [event.clientX, event.clientY];
                 this.viewPointer = { id: event.pointerId, target, drawing, distance: 0 };
                 if (drawing) this.startDrawing(event);
+                else this.moveLook(event);
             });
             target.addEventListener('pointermove', event => {
                 if (event.pointerId !== this.viewPointer?.id) return;
@@ -138,13 +146,7 @@ export class Input {
                     const scale = this.gesture.width / drawZone.getBoundingClientRect().width;
                     this.draw(dx * scale, dy * scale);
                 } else if (!drawing) {
-                    this.look(dx, dy, 0.005);
-                    const rect = look.getBoundingClientRect();
-                    const x = event.clientX - rect.left - rect.width / 2;
-                    const y = event.clientY - rect.top - rect.height / 2;
-                    const travel = (rect.width - lookThumb.offsetWidth) / 2;
-                    const factor = Math.min(1, travel / Math.max(1, Math.hypot(x, y)));
-                    lookThumb.style.transform = `translate(${x * factor}px, ${y * factor}px)`;
+                    this.moveLook(event);
                 }
             });
             target.addEventListener('pointerup', event => {
@@ -165,6 +167,21 @@ export class Input {
         };
         bindView(look, false);
         bindView(drawZone, true);
+    }
+
+    private moveLook(event: PointerEvent): void {
+        const { look, lookThumb } = this.touch;
+        const rect = look.getBoundingClientRect();
+        const x = event.clientX - rect.left - rect.width / 2;
+        const y = event.clientY - rect.top - rect.height / 2;
+        const travel = (rect.width - lookThumb.offsetWidth) / 2;
+        const distance = Math.hypot(x, y);
+        const factor = Math.min(1, travel / Math.max(1, distance));
+        lookThumb.style.transform = `translate(${x * factor}px, ${y * factor}px)`;
+        const deadZone = travel * 0.15;
+        const strength = Math.min(1, Math.max(0, (distance - deadZone) / (travel - deadZone)));
+        this.touchLookX = strength ? x / distance * strength : 0;
+        this.touchLookY = strength ? y / distance * strength : 0;
     }
 
     private moveStick(event: PointerEvent): void {
@@ -194,6 +211,7 @@ export class Input {
     private clearView(): void {
         const pointer = this.viewPointer;
         this.viewPointer = null;
+        this.touchLookX = this.touchLookY = 0;
         if (!pointer) return;
         if (pointer.drawing) this.clearDrawing();
         this.touch.lookThumb.style.transform = '';
