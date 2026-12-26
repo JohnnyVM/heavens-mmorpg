@@ -20,6 +20,7 @@ export class Input {
     private drawStarted = 0;
     private drawStartedAt = 0;
     private movedDuringDraw = false;
+    private drawBow = false;
     private drawTimer: number | undefined;
     private touchEnabled = false;
     private stickPointer: number | null = null;
@@ -28,9 +29,9 @@ export class Input {
     private touchStrafe = 0;
     private touchLookX = 0;
     private touchLookY = 0;
-    combatEnabled = false;
+    private combatEnabled = false;
     bow = false;
-    melee = false;
+    private melee = false;
     yaw = 0;
     pitch = 0;
 
@@ -97,6 +98,13 @@ export class Input {
         this.touchEnabled = enabled;
         this.canvas.classList.toggle('touch-view', enabled);
         if (!enabled) this.reset(this.yaw, this.pitch);
+    }
+
+    setCombatState(enabled: boolean, bow = false, melee = false): void {
+        if (this.drawing && (!enabled || bow !== this.drawBow)) this.clearDrawing();
+        this.combatEnabled = enabled;
+        this.bow = bow;
+        this.melee = melee;
     }
 
     update(dt: number): void {
@@ -225,6 +233,7 @@ export class Input {
 
     private startDrawing(event: PointerEvent): void {
         this.act({ type: 'draw', yaw: this.yaw });
+        this.drawBow = this.bow;
         this.drawStarted = performance.now();
         this.drawStartedAt = Date.now();
         this.movedDuringDraw = !!(this.forward || this.strafe);
@@ -240,8 +249,8 @@ export class Input {
 
     private finishDrawing(): void {
         const duration = Math.round(performance.now() - this.drawStarted);
-        const gesture = this.points.length >= 2 && duration <= 3000
-            ? this.bow ? recognizeBow(this.points) : recognizeSpell(this.points)
+        const gesture = this.combatEnabled && this.bow === this.drawBow && this.points.length >= 2 && duration <= 3000
+            ? this.drawBow ? recognizeBow(this.points) : recognizeSpell(this.points)
             : null;
         this.clearDrawing();
         if (!gesture || (this.movedDuringDraw && !this.bow && gesture.kind !== 'heavy_strike')) return;

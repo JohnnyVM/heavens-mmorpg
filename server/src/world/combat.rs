@@ -1,6 +1,7 @@
 use super::{
     damage::{Damage, DamageType},
     entity::{distance, Body, Entity, Npc},
+    orders::Attack,
     rpg::{Class, Derived, Gear},
     Input, Instance, Map, RADIUS, TICK_HZ,
 };
@@ -318,8 +319,7 @@ impl Npc {
             combat.report(tick, "equipment", "changing", None, 0);
             return None;
         }
-        let attack_data;
-        let ability = match action {
+        let (ability, pitch, draw) = match action {
             Input::Equip(item, equip) => {
                 let result = if character.switch(item, equip) {
                     "changing"
@@ -355,26 +355,36 @@ impl Npc {
                 combat.report(tick, "class", result, None, 0);
                 return None;
             }
-            Input::UseAttack(kind, data) => {
-                attack_data = data;
-                match kind {
-                    AttackKind::Melee => Ability::Melee,
-                    AttackKind::Ranged => Ability::Arrow {
-                        strength: data.unwrap().strength.unwrap(),
-                        offset: data.unwrap().offset.unwrap(),
-                        double: false,
-                    },
-                    AttackKind::DoubleShot => Ability::Arrow {
-                        strength: data.unwrap().strength.unwrap(),
-                        offset: 0.,
-                        double: true,
-                    },
+            Input::Attack(Attack::Melee) => (Ability::Melee, 0., None),
+            Input::Attack(Attack::HeavyStrike) => (Ability::HeavyStrike, 0., None),
+            Input::Attack(Attack::Arrow {
+                strength,
+                offset,
+                pitch,
+                double,
+            }) => (
+                Ability::Arrow {
+                    strength,
+                    offset,
+                    double,
+                },
+                pitch,
+                None,
+            ),
+            Input::Attack(Attack::Spell {
+                kind,
+                pitch,
+                started_at_ms,
+                duration_ms,
+            }) => {
+                let ability = match kind {
                     AttackKind::Bolt => Ability::Bolt,
                     AttackKind::Mend => Ability::Mend,
-                    AttackKind::HeavyStrike => Ability::HeavyStrike,
                     AttackKind::FireBolt => Ability::FireBolt,
                     AttackKind::GreaterMend => Ability::GreaterMend,
-                }
+                    _ => return None,
+                };
+                (ability, pitch, Some((started_at_ms, duration_ms)))
             }
             _ => return None,
         };
@@ -426,14 +436,12 @@ impl Npc {
             return None;
         }
         *resource -= cost;
-        if spell {
-            if let Some(data) = attack_data {
-                combat.spell_draw = Some(SpellDraw {
-                    started_at_ms: data.draw_started_at_ms.unwrap(),
-                    duration_ms: data.draw_ms.unwrap(),
-                    cast_tick: tick,
-                });
-            }
+        if let Some((started_at_ms, duration_ms)) = draw {
+            combat.spell_draw = Some(SpellDraw {
+                started_at_ms,
+                duration_ms,
+                cast_tick: tick,
+            });
         }
         let cooldown = if spell {
             derived.spell_cooldown
@@ -462,7 +470,7 @@ impl Npc {
                 Ability::Arrow { .. } | Ability::Bolt | Ability::FireBolt
             ),
             gravity: matches!(ability, Ability::Arrow { .. }),
-            pitch: attack_data.and_then(|data| data.pitch).unwrap_or(0.),
+            pitch,
         };
         match ability {
             Ability::Melee | Ability::HeavyStrike => {
@@ -571,34 +579,15 @@ impl Instance {
             if let Some(target_id) = hit {
                 let target = &self.entities[&target_id];
                 let protected = self.map.safe(target.body().position);
-                let damage = if protected {
-                    0
-                } else {
-                    projectile
-                        .damage
-                        .resolve(
-                            target.body().derived(),
-                            target.body().resistances,
-                            projectile.critical,
-                        )
-                        .saturating_mul(u32::from(projectile.multiplier))
-                };
-                let dealt = self.entities.get_mut(&target_id).unwrap().damage(
+                let dealt = self.resolve_hit(
                     projectile.source,
-                    damage,
-                    self.tick,
+                    target_id,
+                    projectile.damage,
+                    projectile.critical,
+                    projectile.multiplier,
                 );
                 outcome = if protected { "protected" } else { "hit" };
                 amount = dealt;
-                if self.entities[&target_id].body().combat.health.hp == 0 {
-                    self.end_conversation(target_id);
-                    if matches!(
-                        self.entities[&target_id].kind(),
-                        EntityKind::Guard | EntityKind::Patrol
-                    ) {
-                        self.award_xp(projectile.source, target_id);
-                    }
-                }
                 let combat = &mut self
                     .entities
                     .get_mut(&projectile.source)
@@ -658,6 +647,9 @@ impl Instance {
     }
 
     pub(super) fn act(&mut self, id: u32, input: Input) {
+        let Some(input) = input.validated() else {
+            return;
+        };
         let entity = self.entities.get_mut(&id).unwrap();
         let Some(strike) = entity.receive_command(input, &self.map, self.tick, id) else {
             return;
@@ -760,32 +752,47 @@ impl Instance {
             return;
         }
         let critical_percent = body.derived().map_or(0, |stats| stats.critical_percent);
-        let target = self.entities[&other].body();
         let critical = rand::random_range(0..100) < critical_percent;
-        let damage = strike
-            .damage
-            .resolve(target.derived(), target.resistances, critical)
-            .saturating_mul(u32::from(strike.hits));
-        let total = self
-            .entities
-            .get_mut(&other)
-            .unwrap()
-            .damage(id, damage, self.tick);
-        if self.entities[&other].body().combat.health.hp == 0 {
-            self.end_conversation(other);
-            if matches!(
-                self.entities[&other].kind(),
-                EntityKind::Guard | EntityKind::Patrol
-            ) {
-                self.award_xp(id, other);
-            }
-        }
+        let total = self.resolve_hit(id, other, strike.damage, critical, strike.hits);
         let combat = &mut self.entities.get_mut(&id).unwrap().body_mut().combat;
         combat.report(self.tick, strike.name, "hit", Some(other), total);
         if let Some(result) = &mut combat.last_action {
             result.damage_type = Some(strike.damage.kind);
             result.critical = critical;
         }
+    }
+
+    pub(super) fn resolve_hit(
+        &mut self,
+        source: u32,
+        target: u32,
+        damage: Damage,
+        critical: bool,
+        multiplier: u8,
+    ) -> u32 {
+        let body = self.entities[&target].body();
+        let amount = if self.map.safe(body.position) {
+            0
+        } else {
+            damage
+                .resolve(body.derived(), body.resistances, critical)
+                .saturating_mul(u32::from(multiplier))
+        };
+        let dealt = self
+            .entities
+            .get_mut(&target)
+            .unwrap()
+            .damage(source, amount, self.tick);
+        if self.entities[&target].body().combat.health.hp == 0 {
+            self.end_conversation(target);
+            if matches!(
+                self.entities[&target].kind(),
+                EntityKind::Guard | EntityKind::Patrol
+            ) {
+                self.award_xp(source, target);
+            }
+        }
+        dealt
     }
 
     fn award_xp(&mut self, killer: u32, victim: u32) {

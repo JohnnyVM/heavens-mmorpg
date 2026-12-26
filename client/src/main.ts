@@ -1,5 +1,6 @@
 import './style.css';
 import { CameraManager } from './camera';
+import { Control } from './control';
 import { Input } from './input';
 import { Connection } from './network';
 import { RpgMenu, attributes } from './rpg';
@@ -67,8 +68,6 @@ async function main(): Promise<void> {
     const world = await WorldRenderer.create(viewport, message => { status.textContent = message; });
     let connection: Connection | null = null;
     let role: Role | null = null;
-    let noviceId: number | null = null;
-    let playerId: number | null = null;
     let snapshot: Snapshot | null = null;
     let joined = false;
     let lastError = '';
@@ -173,10 +172,12 @@ async function main(): Promise<void> {
 
     function updateCombat(player: EntityState, controlled: boolean, frame: Snapshot): void {
         const status = player.adventurer;
-        input.combatEnabled = controlled && player.hp > 0 && !player.character?.change;
-        input.bow = controlled && player.character?.equipment.left === 'bow';
-        input.melee = controlled && [player.character?.equipment.left, player.character?.equipment.right]
-            .some(item => item === 'dagger' || item === 'sword' || item === 'mace');
+        input.setCombatState(
+            controlled && player.hp > 0 && !player.character?.change,
+            controlled && player.character?.equipment.left === 'bow',
+            controlled && [player.character?.equipment.left, player.character?.equipment.right]
+                .some(item => item === 'dagger' || item === 'sword' || item === 'mace'),
+        );
         if (controlled) rpg.update(player, frame);
         else rpg.clear();
         inviter = controlled ? status?.invitation ?? null : null;
@@ -228,20 +229,15 @@ async function main(): Promise<void> {
         output.textContent = (output.textContent + text + '\n').slice(-8000);
         output.scrollTop = output.scrollHeight;
     }
-    function applyControl(frame: Snapshot): EntityState | undefined {
-        const viewedId = frame.controlled_id ?? noviceId;
-        const player = frame.entities.find(entity => entity.id === viewedId);
-        if (playerId !== viewedId || snapshot?.controlled_id !== frame.controlled_id) {
-            playerId = viewedId;
-            const angle = player?.yaw ?? 0;
-            input.reset(angle);
-            connection?.resetInput(frame.controlled_id === player?.id ? player.alias : null, angle);
-            rpg.clear();
-            inviter = null;
-            invitation.hidden = true;
-        }
-        return player;
+    function resetControl(actor: string | null, angle: number): void {
+        input.reset(angle);
+        input.setCombatState(false);
+        connection?.resetInput(actor, angle);
+        rpg.clear();
+        inviter = null;
+        invitation.hidden = true;
     }
+    const control = new Control(resetControl);
 
     function onMessage(message: ServerMessage): void {
         if (message.type === 'command_result') {
@@ -258,8 +254,7 @@ async function main(): Promise<void> {
         }
         if (message.type === 'joined') {
             joined = true;
-            noviceId = message.npc_id;
-            playerId = noviceId;
+            control.join(message.npc_id);
             element('instance').textContent = message.instance_id;
             if (role === 'observer') cameras.startObserver(); else cameras.startPlayer();
             connectPanel.hidden = true;
@@ -279,7 +274,7 @@ async function main(): Promise<void> {
                 connection?.close();
                 return;
             }
-            const player = applyControl(message);
+            const player = control.apply(message);
             snapshot = message;
             lastSnapshotTime = performance.now();
             const debug = message.debug;
@@ -297,9 +292,7 @@ async function main(): Promise<void> {
                 metrics.textContent += ` · Position [${player.position.map(v => v.toFixed(2)).join(', ')}]`;
                 updateCombat(player, message.controlled_id === player.id, message);
             } else {
-                input.combatEnabled = false;
-                input.bow = false;
-                input.melee = false;
+                input.setCombatState(false);
                 rpg.clear();
                 inviter = null;
                 invitation.hidden = true;
@@ -322,21 +315,18 @@ async function main(): Promise<void> {
         status.textContent = 'Connecting to the Heavens server…';
         playerButton.disabled = observerButton.disabled = superuserButton.disabled = true;
         connection = new Connection(selectedRole, token.value, onMessage, () => {
+            control.clear();
             connection = null;
             role = null;
             joined = false;
-            noviceId = playerId = null;
             terminal.hidden = true;
             output.textContent = command.value = '';
             snapshot = null;
-            input.combatEnabled = false;
             world.clear();
             cameras.startObserver();
             if (document.pointerLockElement) document.exitPointerLock();
             hud.hidden = crosshair.hidden = notice.hidden = dialogue.hidden = combat.hidden = true;
             overlay.hidden = prompt.hidden = invitation.hidden = true;
-            inviter = null;
-            rpg.clear();
             connectPanel.hidden = false;
             playerButton.disabled = observerButton.disabled = superuserButton.disabled = renderFailed;
             status.textContent = lastError || 'Disconnected. You can connect again.';
@@ -456,14 +446,14 @@ async function main(): Promise<void> {
             sampleStart = now;
         }
         if (!overlay.hidden && snapshot) {
-            const player = snapshot.entities.find(entity => entity.id === playerId);
+            const player = snapshot.entities.find(entity => entity.id === control.viewedId);
             const position = player?.position ?? cameras.camera.position.toArray();
             frameRate.textContent = fps + ' FPS';
             mapInfo.textContent = snapshot.map_id + ' / ' + (player?.zone ?? snapshot.instance_id);
             positionInfo.textContent = 'XYZ ' + position.map(value => value.toFixed(2)).join('  ');
         }
-        world.update(dt, playerId, cameras.mode === 'first_person', input.drawing && input.bow);
-        cameras.update(dt, world.position(playerId));
+        world.update(dt, control.viewedId, cameras.mode === 'first_person', input.drawing && input.bow);
+        cameras.update(dt, world.position(control.viewedId));
         try {
             world.renderer.render(world.scene, cameras.camera);
         } catch (error) {
