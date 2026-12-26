@@ -59,7 +59,7 @@ Compose runs the normal script and publishes its portal on **http://localhost:51
 
 Normal players use first person in every zone. Superusers can press C to switch between first and third person anywhere. The game focuses the canvas when you join, so WASD works immediately without pointer lock. If the browser denies pointer lock, keep the canvas focused and drag the mouse to look around. The player menu shows the actual position reported by the server. Players start in the blue safe zone. Walking forward from spawn leaves it in roughly two seconds. Debug overlays display the map bounds, obstacles, safe zone, patrol route, entity markers, entity IDs/positions, mob AI state and simulation step duration. The observer never spawns or moves an entity.
 
-On a phone, open the game over HTTPS in a WebGPU-capable browser, rotate to landscape and choose **Join as player**. Use the left joystick to move and drag the world view to look. Tap **Melee** or **Talk** to act. To use a bow or skill, aim first, tap **Draw**, then swipe in the world view and release. Spell gestures still require standing still.
+On a phone, open the game over HTTPS in a WebGPU-capable browser, rotate to landscape and choose **Join as player**. Use the left joystick to move and the right joystick to look. Draw in the gray area above the right joystick to use a bow or skill, or tap it to attack with an equipped melee weapon. Tap **Talk** when it appears to speak to a nearby NPC. The top-left menu opens character and inventory options. Spell gestures still require standing still.
 
 ## Verify
 

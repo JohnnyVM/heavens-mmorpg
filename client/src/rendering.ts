@@ -16,7 +16,7 @@ export class WorldRenderer {
     private readonly impactTrails: { line: THREE.Line; remaining: number }[] = [];
     private readonly impactMaterial = new THREE.LineBasicMaterial({ color: 0xffe6a1 });
     private readonly arrowGeometry = new THREE.CapsuleGeometry(0.025, 0.45, 3, 6);
-    private readonly spellGeometry = new THREE.SphereGeometry(0.12, 12, 8);
+    private readonly spellGeometry = new THREE.SphereGeometry(0.18, 16, 12);
     private readonly arrowMaterial = new THREE.MeshBasicMaterial({ color: 0xcaa776 });
     private readonly spellMaterial = new THREE.MeshBasicMaterial({ color: 0x78dfff });
     private readonly overlay = new THREE.Group();

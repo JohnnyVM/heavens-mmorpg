@@ -57,9 +57,9 @@ async function main(): Promise<void> {
     const landscape = window.matchMedia('(orientation: landscape)');
     const touchControls = element('touch-controls');
     const rotate = element('rotate');
-    const touchTalk = element<HTMLButtonElement>('touch-talk');
-    const touchMelee = element<HTMLButtonElement>('touch-melee');
-    const touchDraw = element<HTMLButtonElement>('touch-draw');
+    const gameMenu = element('game-menu');
+    const menuOptions = element('menu-options');
+    const menuToggle = element<HTMLButtonElement>('menu-toggle');
     const confirm = element<HTMLDialogElement>('confirm');
     playerButton.disabled = observerButton.disabled = superuserButton.disabled = true;
     document.body.classList.toggle('touch-player', touchDevice.matches);
@@ -76,7 +76,8 @@ async function main(): Promise<void> {
     let renderFailed = false;
     const input = new Input(world.renderer.domElement, toggleCamera,
         element<HTMLCanvasElement>('gesture'), action => connection?.act(action), {
-            stick: element('touch-stick'), thumb: element('touch-thumb'), drawButton: touchDraw,
+            stick: element('touch-stick'), thumb: element('touch-thumb'),
+            look: element('touch-look'), lookThumb: element('touch-look-thumb'), drawZone: element('touch-draw-zone'),
         });
     const cameras = new CameraManager(input, world.map);
     world.attachCamera(cameras.camera);
@@ -97,7 +98,8 @@ async function main(): Promise<void> {
         for (const panel of [viewport, connectPanel, hud, dialogue, invitation]) panel.inert = portrait;
         touchControls.hidden = !touchPlayer || portrait || !joined || !hud.hidden || !dialogue.hidden;
         input.setTouchEnabled(!touchControls.hidden);
-        touchTalk.disabled = touchMelee.disabled = touchDraw.disabled = !input.combatEnabled;
+        gameMenu.hidden = !joined || role === 'observer' || portrait || !hud.hidden || !dialogue.hidden;
+        if (gameMenu.hidden) { menuOptions.hidden = true; menuToggle.setAttribute('aria-expanded', 'false'); }
     }
 
     function updateHud(): void {
@@ -110,7 +112,7 @@ async function main(): Promise<void> {
         prompt.hidden = !player?.adventurer?.can_talk || !dialogue.hidden || !terminal.hidden ||
             (role === 'player' && !hud.hidden) || input.drawing;
         controls.textContent = role === 'player' && touchDevice.matches
-            ? 'Use the joystick to move and drag the world view to look. Tap Draw, then swipe and release to use a bow or skill.'
+            ? 'Use the left joystick to move and the right joystick to look. Draw in the gray area, or tap it to attack with a melee weapon.'
             : role === 'observer'
             ? 'WASD fly · Q/E down/up · Shift boost · Click scene to lock mouse, or drag to look · Esc unlock'
             : 'WASD move · Click to lock mouse or drag to look · Esc menu · E talk\n' +
@@ -173,6 +175,7 @@ async function main(): Promise<void> {
         const status = player.adventurer;
         input.combatEnabled = player.hp > 0 && !player.character?.change;
         input.bow = player.character?.equipment.left === 'bow';
+        input.melee = [player.character?.equipment.left, player.character?.equipment.right].some(item => item === 'dagger' || item === 'sword' || item === 'mace');
         rpg.update(player, frame);
         inviter = status?.invitation ?? null;
         invitation.hidden = inviter === null;
@@ -402,10 +405,14 @@ async function main(): Promise<void> {
     geometry.addEventListener('change', updateDebug);
     markers.addEventListener('change', updateDebug);
     resume.addEventListener('click', () => showMenu(false));
-    element('touch-character').addEventListener('click', () => { rpg.select(false); showMenu(true); });
-    element('touch-inventory').addEventListener('click', () => { rpg.select(true); showMenu(true); });
-    touchTalk.addEventListener('click', () => input.use('talk'));
-    touchMelee.addEventListener('click', () => input.use('melee'));
+    menuToggle.addEventListener('click', () => {
+        menuOptions.hidden = !menuOptions.hidden;
+        menuToggle.setAttribute('aria-expanded', String(!menuOptions.hidden));
+    });
+    element('menu-character').addEventListener('click', () => { rpg.select(false); showMenu(true); });
+    element('menu-inventory').addEventListener('click', () => { rpg.select(true); showMenu(true); });
+    element('menu-settings').addEventListener('click', () => { rpg.select(false); showMenu(true); });
+    prompt.addEventListener('click', () => input.use('talk'));
     ask.addEventListener('click', () => choose(choice));
     element('exit-conversation').addEventListener('click', () => choose('exit'));
     element('disconnect').addEventListener('click', () => connection?.close());

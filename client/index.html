@@ -80,7 +80,7 @@
         <input id="command" aria-label="Command" placeholder="/help" autocomplete="off" spellcheck="false">
     </form>
     <div id="crosshair" hidden>+</div>
-    <div id="talk-prompt" hidden><kbd>E</kbd> Talk</div>
+    <button id="talk-prompt" type="button" hidden><kbd>E</kbd> Talk</button>
     <aside id="performance" class="panel" hidden>
         <div id="frame-rate"></div>
         <div id="map-info"></div>
@@ -95,18 +95,18 @@
         </dl>
     </aside>
     <canvas id="gesture" width="360" height="360" hidden></canvas>
+    <div id="game-menu" hidden>
+        <button type="button" id="menu-toggle" aria-expanded="false" aria-controls="menu-options">Menu</button>
+        <div id="menu-options" class="panel" hidden>
+            <button type="button" id="menu-character">Character</button>
+            <button type="button" id="menu-inventory">Inventory</button>
+            <button type="button" id="menu-settings">Options</button>
+        </div>
+    </div>
     <div id="touch-controls" hidden>
-        <div id="touch-stick" aria-hidden="true"><div id="touch-thumb"></div></div>
-        <div id="touch-menu">
-            <button type="button" id="touch-character">Character</button>
-            <button type="button" id="touch-inventory">Inventory</button>
-        </div>
-        <div id="touch-actions">
-            <button type="button" id="touch-talk">Talk</button>
-            <button type="button" id="touch-melee">Melee</button>
-            <button type="button" id="touch-draw" aria-pressed="false">Draw</button>
-            <p id="touch-draw-hint" role="status">Swipe in the world view, then release.</p>
-        </div>
+        <div id="touch-stick" aria-label="Move"><div id="touch-thumb"></div></div>
+        <div id="touch-look" aria-label="Look"><div id="touch-look-thumb"></div></div>
+        <div id="touch-draw-zone" aria-label="Draw a skill or tap to attack"></div>
     </div>
     <div id="rotate" role="status" hidden>Rotate your device to play in landscape.</div>
     <div id="notice" role="status" hidden></div>

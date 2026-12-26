@@ -6,7 +6,9 @@ const keys = new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ShiftLeft', 'KeyQ', 'KeyE
 interface TouchControls {
     stick: HTMLElement;
     thumb: HTMLElement;
-    drawButton: HTMLButtonElement;
+    look: HTMLElement;
+    lookThumb: HTMLElement;
+    drawZone: HTMLElement;
 }
 
 export class Input {
@@ -20,11 +22,12 @@ export class Input {
     private drawTimer: number | undefined;
     private touchEnabled = false;
     private stickPointer: number | null = null;
-    private viewPointer: { id: number; drawScale: number } | null = null;
+    private viewPointer: { id: number; target: HTMLElement; drawing: boolean; distance: number } | null = null;
     private touchForward = 0;
     private touchStrafe = 0;
     combatEnabled = false;
     bow = false;
+    melee = false;
     yaw = 0;
     pitch = 0;
 
@@ -100,7 +103,7 @@ export class Input {
     }
 
     private bindTouch(): void {
-        const { stick, drawButton } = this.touch;
+        const { stick, look, lookThumb, drawZone } = this.touch;
         stick.addEventListener('pointerdown', event => {
             if (!this.touchEnabled || event.pointerType !== 'touch' || this.stickPointer !== null) return;
             this.stickPointer = event.pointerId;
@@ -117,42 +120,51 @@ export class Input {
         stick.addEventListener('pointercancel', endStick);
         stick.addEventListener('lostpointercapture', endStick);
 
-        drawButton.addEventListener('click', () => {
-            if (!this.touchEnabled || !this.combatEnabled || this.drawing) return;
-            drawButton.setAttribute('aria-pressed', String(drawButton.getAttribute('aria-pressed') !== 'true'));
-        });
-        this.canvas.addEventListener('pointerdown', event => {
-            if (!this.touchEnabled || event.pointerType !== 'touch' || this.viewPointer || this.drawing) return;
-            this.canvas.setPointerCapture(event.pointerId);
-            this.pointer = [event.clientX, event.clientY];
-            const armed = drawButton.getAttribute('aria-pressed') === 'true';
-            drawButton.setAttribute('aria-pressed', 'false');
-            let drawScale = 0;
-            if (armed && this.combatEnabled) {
-                this.startDrawing(event);
-                drawScale = this.gesture.width / this.gesture.getBoundingClientRect().width;
-            }
-            this.viewPointer = { id: event.pointerId, drawScale };
-        });
-        this.canvas.addEventListener('pointermove', event => {
-            if (event.pointerId !== this.viewPointer?.id) return;
-            const dx = event.clientX - this.pointer[0];
-            const dy = event.clientY - this.pointer[1];
-            this.pointer = [event.clientX, event.clientY];
-            const { drawScale } = this.viewPointer;
-            if (!drawScale) this.look(dx, dy, 0.005);
-            else if (this.drawing) this.draw(dx * drawScale, dy * drawScale);
-        });
-        this.canvas.addEventListener('pointerup', event => {
-            if (event.pointerId !== this.viewPointer?.id) return;
-            if (this.viewPointer.drawScale && this.drawing && this.combatEnabled) this.finishDrawing();
-            this.clearView();
-        });
-        const cancelView = (event: PointerEvent) => {
-            if (event.pointerId === this.viewPointer?.id) this.clearView();
+        const bindView = (target: HTMLElement, drawing: boolean) => {
+            target.addEventListener('pointerdown', event => {
+                if (!this.touchEnabled || event.pointerType !== 'touch' || this.viewPointer || (drawing && !this.combatEnabled)) return;
+                target.setPointerCapture(event.pointerId);
+                this.pointer = [event.clientX, event.clientY];
+                this.viewPointer = { id: event.pointerId, target, drawing, distance: 0 };
+                if (drawing) this.startDrawing(event);
+            });
+            target.addEventListener('pointermove', event => {
+                if (event.pointerId !== this.viewPointer?.id) return;
+                const dx = event.clientX - this.pointer[0];
+                const dy = event.clientY - this.pointer[1];
+                this.pointer = [event.clientX, event.clientY];
+                this.viewPointer.distance += Math.hypot(dx, dy);
+                if (drawing && this.drawing) {
+                    const scale = this.gesture.width / drawZone.getBoundingClientRect().width;
+                    this.draw(dx * scale, dy * scale);
+                } else if (!drawing) {
+                    this.look(dx, dy, 0.005);
+                    const rect = look.getBoundingClientRect();
+                    const x = event.clientX - rect.left - rect.width / 2;
+                    const y = event.clientY - rect.top - rect.height / 2;
+                    const travel = (rect.width - lookThumb.offsetWidth) / 2;
+                    const factor = Math.min(1, travel / Math.max(1, Math.hypot(x, y)));
+                    lookThumb.style.transform = `translate(${x * factor}px, ${y * factor}px)`;
+                }
+            });
+            target.addEventListener('pointerup', event => {
+                if (event.pointerId !== this.viewPointer?.id) return;
+                if (drawing && this.drawing && this.combatEnabled) {
+                    if (this.viewPointer.distance < 10 && performance.now() - this.drawStarted < 500 && this.melee) {
+                        this.clearDrawing();
+                        this.use('melee');
+                    } else this.finishDrawing();
+                }
+                this.clearView();
+            });
+            const cancel = (event: PointerEvent) => {
+                if (event.pointerId === this.viewPointer?.id) this.clearView();
+            };
+            target.addEventListener('pointercancel', cancel);
+            target.addEventListener('lostpointercapture', cancel);
         };
-        this.canvas.addEventListener('pointercancel', cancelView);
-        this.canvas.addEventListener('lostpointercapture', cancelView);
+        bindView(look, false);
+        bindView(drawZone, true);
     }
 
     private moveStick(event: PointerEvent): void {
@@ -183,8 +195,9 @@ export class Input {
         const pointer = this.viewPointer;
         this.viewPointer = null;
         if (!pointer) return;
-        if (pointer.drawScale) this.clearDrawing();
-        if (this.canvas.hasPointerCapture(pointer.id)) this.canvas.releasePointerCapture(pointer.id);
+        if (pointer.drawing) this.clearDrawing();
+        this.touch.lookThumb.style.transform = '';
+        if (pointer.target.hasPointerCapture(pointer.id)) pointer.target.releasePointerCapture(pointer.id);
     }
 
     private look(dx: number, dy: number, sensitivity: number): void {
@@ -277,7 +290,6 @@ export class Input {
         this.keys.clear();
         this.clearStick();
         this.clearView();
-        this.touch.drawButton.setAttribute('aria-pressed', 'false');
         this.clearDrawing();
         this.yaw = yaw;
         this.pitch = pitch;

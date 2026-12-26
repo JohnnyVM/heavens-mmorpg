@@ -663,6 +663,7 @@ impl Instance {
             let yaw = body.yaw + strike.offset;
             let critical = rand::random_range(0..100)
                 < body.derived().map_or(0, |stats| stats.critical_percent);
+            let speed = if strike.gravity { 20. } else { 8. };
             let projectile = Projectile {
                 id: self.next_projectile_id,
                 source: id,
@@ -670,11 +671,11 @@ impl Instance {
                 position: [body.position[0], 1.65, body.position[1]],
                 origin: [body.position[0], 1.65, body.position[1]],
                 velocity: [
-                    -yaw.sin() * strike.pitch.cos() * 20.,
-                    strike.pitch.sin() * 20.,
-                    -yaw.cos() * strike.pitch.cos() * 20.,
+                    -yaw.sin() * strike.pitch.cos() * speed,
+                    strike.pitch.sin() * speed,
+                    -yaw.cos() * strike.pitch.cos() * speed,
                 ],
-                remaining: strike.range / 20.,
+                remaining: strike.range / speed,
                 damage: strike.damage,
                 multiplier: strike.hits,
                 critical,

@@ -72,7 +72,7 @@ These are the current encounter values. A controlled guard or patrol monster can
 | --- | --- | --- | --- |
 | Melee | F or locked left click | 12 stamina | 24 damage within 2.5 m, lateral tolerance 1.1 m |
 | Ranged | Draw with a bow | 18 stamina | Arrow with 15 base damage and up to 0.7 seconds of flight |
-| Bolt | Upward stroke | 25 mana | Electric projectile with 30 base damage and up to 0.6 seconds of flight |
+| Bolt | Upward stroke | 25 mana | Electric projectile with 30 base damage and up to 1.5 seconds of flight |
 | Mend | Left-to-right V | 20 mana | Restore up to 30 HP to the caster |
 | Heavy Strike | Warrior, down | 24 stamina | 1.75× melee damage |
 | Double Shot | Archer, right then left | 30 stamina | A single impact dealing twice the resolved arrow damage |
