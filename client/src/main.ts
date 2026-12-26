@@ -436,6 +436,7 @@ async function main(): Promise<void> {
         const now = performance.now();
         const dt = Math.min(0.1, (now - previous) / 1000);
         previous = now;
+        input.update(dt);
         frames++;
         if (now - sampleStart >= 500) {
             fps = Math.round(frames * 1000 / (now - sampleStart));
