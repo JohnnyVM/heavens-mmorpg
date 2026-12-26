@@ -30,6 +30,7 @@ struct AppState {
     world: Arc<RwLock<World>>,
     observer_token: Option<Arc<str>>,
     superuser_token: Option<Arc<str>>,
+    public_origin: Option<Arc<str>>,
     browser_port: u16,
     port: u16,
     client: PathBuf,
@@ -68,6 +69,7 @@ pub async fn portal(
         world,
         observer_token: token("HEAVENS_OBSERVER_TOKEN"),
         superuser_token: token("HEAVENS_SUPERUSER_TOKEN"),
+        public_origin: token("HEAVENS_PUBLIC_ORIGIN"),
         browser_port: std::env::var("HEAVENS_BROWSER_PORT")
             .ok()
             .and_then(|s| s.parse().ok())
@@ -163,7 +165,9 @@ async fn upgrade(
 ) -> Response {
     if let Some(origin) = headers.get("origin") {
         if !origin.to_str().is_ok_and(|origin| {
-            allowed_origin(origin, state.browser_port) || allowed_origin(origin, state.port)
+            allowed_origin(origin, state.browser_port)
+                || allowed_origin(origin, state.port)
+                || state.public_origin.as_deref() == Some(origin)
         }) {
             return StatusCode::FORBIDDEN.into_response();
         }
