@@ -48,8 +48,14 @@ async function main(): Promise<void> {
     const dialogue = element('dialogue');
     const ask = element<HTMLButtonElement>('ask');
     const resume = element('resume');
+    const shop = element('shop');
+    const weapons = [
+        ['buy_sword', 'Sword · 30 base damage', 'sword'],
+        ['buy_longbow', 'Longbow · 20 damage at full draw', 'longbow'],
+        ['buy_wand', 'Mage wand · +25% Bolt and Fire Bolt damage', 'wand'],
+    ] as const;
     const labels = { information: 'Get information', another: 'Ask another question', again: 'Ask again', invite: 'Invite to party', exit: 'Exit conversation' };
-    let choice: Choice = 'information';
+    let choice: keyof typeof labels = 'information';
     const feedback = element('feedback');
     const encounter = element('encounter');
     const meters = ['health', 'mana', 'stamina'].map(id => element<HTMLMeterElement>(id));
@@ -65,7 +71,10 @@ async function main(): Promise<void> {
     playerButton.disabled = observerButton.disabled = superuserButton.disabled = true;
     document.body.classList.toggle('touch-player', touchDevice.matches);
 
-    const world = await WorldRenderer.create(viewport, message => { status.textContent = message; });
+    const entry = await WorldRenderer.create(viewport, message => { status.textContent = message; });
+    let world = entry;
+    let loading: Promise<WorldRenderer> | null = null;
+    let latest: Snapshot | null = null;
     let connection: Connection | null = null;
     let role: Role | null = null;
     let snapshot: Snapshot | null = null;
@@ -153,16 +162,34 @@ async function main(): Promise<void> {
             releaseInput();
             hud.hidden = terminal.hidden = true;
             dialogue.hidden = false;
-            ask.focus();
+            (state.price === null ? ask : element("buy-sword")).focus();
         }
         const partner = frame.entities.find(e => e.id === state.partner_id);
         const text = (node: HTMLElement, value: string) => {
             if (node.textContent !== value) node.textContent = value;
         };
-        text(element('partner'), partner?.alias ?? '');
+        text(element('partner'), state.price !== null ? 'Weapon smith' : partner?.alias ?? '');
+        shop.hidden = state.price === null;
+        ask.hidden = !shop.hidden;
+        const exit = element('exit-conversation');
+        if (state.price !== null) {
+            const character = frame.entities.find(e => e.id === frame.controlled_id)?.character;
+            text(element('question'), character?.gold + ' gold');
+            text(element('reply'), state.reply ?? '');
+            text(exit, 'Esc    Leave shop');
+            for (const [option, label, gear] of weapons) {
+                const button = element<HTMLButtonElement>(option.replace('_', '-'));
+                const owned = character?.inventory.includes(gear);
+                text(button, label + ' · ' + (owned ? 'Owned' : state.price + ' gold'));
+                button.disabled = !!owned;
+                button.onclick = () => choose(option);
+            }
+            return;
+        }
+        text(exit, '2    Exit conversation');
         text(element('question'), state.question ?? '');
         text(element('reply'), state.reply ?? '');
-        choice = state.options[0];
+        choice = state.options[0] as keyof typeof labels;
         text(ask, (role === 'player' && touchDevice.matches ? '' : '1    ') + labels[choice]);
     }
 
@@ -174,7 +201,7 @@ async function main(): Promise<void> {
         const status = player.adventurer;
         input.setCombatState(
             controlled && player.hp > 0 && !player.character?.change,
-            controlled && player.character?.equipment.left === 'bow',
+            controlled && (player.character?.equipment.left === 'bow' || player.character?.equipment.left === 'longbow'),
             controlled && [player.character?.equipment.left, player.character?.equipment.right]
                 .some(item => item === 'dagger' || item === 'sword' || item === 'mace'),
         );
@@ -217,6 +244,17 @@ async function main(): Promise<void> {
             if (last.result === 'busy') feedback.textContent = 'Already in conversation.';
             if (last.result === 'out_of_reach') feedback.textContent = 'No NPC in reach.';
         }
+        if (controlled && player.hp > 0 && !status?.dialogue && world.definition.passage) {
+            const door = world.definition.passage;
+            const dx = (door.max[0] + door.min[0]) / 2 - player.position[0];
+            const dz = (door.max[1] + door.min[1]) / 2 - player.position[2];
+            if (Math.hypot(dx, dz) < 4 && dx * Math.sin(player.yaw) + dz * Math.cos(player.yaw) < 0) {
+                feedback.textContent = last?.action === 'travel' && frame.tick - last.tick < 25
+                    ? 'Entrance unavailable. Step back and try again.'
+                    : 'Walk through to enter the ' + door.destination;
+            }
+        }
+        if (status?.dialogue) feedback.textContent = '';
         if (!controlled && role !== 'observer') feedback.textContent = 'Another controller has taken over this NPC.';
         crosshair.style.color = last?.result === 'hit' && frame.tick - last.tick < 4 ? '#ff866a' : 'white';
     }
@@ -246,6 +284,7 @@ async function main(): Promise<void> {
             return;
         }
         if (message.type === 'error') {
+            if (message.code === 'travel_unavailable') { feedback.textContent = message.message; return; }
             if (joined && !terminal.hidden) { log(message.message); return; }
             lastError = `${message.code}: ${message.message}`;
             if (joined) { notice.hidden = false; notice.textContent = lastError; }
@@ -253,6 +292,14 @@ async function main(): Promise<void> {
             return;
         }
         if (message.type === 'joined') {
+            if (joined) {
+                snapshot = null;
+                lastSnapshotTime = performance.now();
+                control.clear();
+                world.clear();
+                dialogue.hidden = true;
+                notice.hidden = true;
+            }
             joined = true;
             control.join(message.npc_id);
             element('instance').textContent = message.instance_id;
@@ -268,6 +315,31 @@ async function main(): Promise<void> {
         }
         if (message.type === 'snapshot') {
             if (snapshot && message.revision <= snapshot.revision) return;
+            if (world.definition.id !== message.map_id) {
+                latest = message;
+                if (loading) return;
+                const current = connection;
+                notice.textContent = 'Entering ' + message.instance_id + '…';
+                notice.hidden = false;
+                loading = entry.loadMap(message.map_id);
+                loading.then(next => {
+                    if (connection !== current || !latest) return;
+                    world = next;
+                    cameras.map = next.map;
+                    world.attachCamera(cameras.camera);
+                    notice.hidden = true;
+                    updateDebug();
+                    const frame = latest;
+                    latest = null;
+                    loading = null;
+                    onMessage(frame);
+                }).catch(error => {
+                    if (connection !== current) return;
+                    lastError = String(error);
+                    connection?.close();
+                });
+                return;
+            }
             try { world.apply(message); }
             catch (error) {
                 lastError = String(error);
@@ -321,8 +393,12 @@ async function main(): Promise<void> {
             joined = false;
             terminal.hidden = true;
             output.textContent = command.value = '';
-            snapshot = null;
+            snapshot = latest = null;
+            loading = null;
             world.clear();
+            world = entry;
+            cameras.map = entry.map;
+            world.attachCamera(cameras.camera);
             cameras.startObserver();
             if (document.pointerLockElement) document.exitPointerLock();
             hud.hidden = crosshair.hidden = notice.hidden = dialogue.hidden = combat.hidden = true;
@@ -347,7 +423,7 @@ async function main(): Promise<void> {
             return;
         }
         if (!dialogue.hidden) {
-            if (event.key === 'Escape' || event.code === 'Digit2' || event.code === 'Digit1') {
+            if (event.key === 'Escape' || (shop.hidden && (event.code === 'Digit2' || event.code === 'Digit1'))) {
                 event.preventDefault();
                 choose(event.code === 'Digit1' ? choice : 'exit');
             }
@@ -469,7 +545,7 @@ async function main(): Promise<void> {
             console.error(error);
             return;
         }
-        if (joined && !snapshot?.paused && now - lastSnapshotTime > 2000) {
+        if (joined && !loading && !snapshot?.paused && now - lastSnapshotTime > 2000) {
             notice.textContent = 'Waiting for live server snapshots…';
             notice.hidden = false;
         } else if (notice.textContent === 'Waiting for live server snapshots…') notice.hidden = true;

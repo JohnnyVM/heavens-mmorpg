@@ -2,14 +2,14 @@ import type { Class, EntityState, Gear, Snapshot } from './protocol';
 
 export const attributes = ['strength', 'agility', 'vitality', 'intelligence', 'dexterity', 'luck'] as const;
 const skills: Record<Class, string> = {
-    novice: 'Choose a class at level 5 in the safe plaza.',
+    novice: 'Choose a class at level 5 in the safe area.',
     warrior: 'Heavy Strike · Draw ↓ with a melee weapon.',
     archer: 'Double Shot · Draw right, then back left to fire straight ahead.',
-    mage: 'Fire Bolt · Draw a triangle with the book equipped.',
+    mage: 'Fire Bolt · Draw a triangle with the book or wand equipped.',
     cleric: 'Greater Mend · Draw a heart to heal an aimed party member or yourself.',
 };
 const names: Record<Gear, string> = {
-    book: 'Crystal book', bow: 'Basic bow', dagger: 'Dagger', sword: 'Sword', mace: 'Mace', armor: 'Body armor',
+    book: 'Crystal book', bow: 'Basic bow', longbow: 'Longbow', wand: 'Mage wand', dagger: 'Dagger', sword: 'Sword', mace: 'Mace', armor: 'Body armor',
 };
 const title = (name: string) => name[0].toUpperCase() + name.slice(1);
 const element = (id: string) => document.getElementById(id)!;
@@ -90,7 +90,7 @@ export class RpgMenu {
             progress.max = change.total;
             progress.value = change.total - change.remaining;
         }
-        const members = frame.entities.filter(entity => party.includes(entity.id)).map(entity => entity.alias);
+        const members = party.map(id => frame.entities.find(entity => entity.id === id)?.alias ?? '#' + id + ' · Away');
         const key = JSON.stringify([player.id, { ...character, change: !!change }, stats, level, safe_zone, members, player.hp > 0]);
         if (key === this.key) return;
         this.key = key;
@@ -106,7 +106,7 @@ export class RpgMenu {
                         '/class', { class: name }) : undefined);
             }
         }
-        paragraph(this.character, points + ' attribute points' + (points && !safe_zone ? ' · Spend in the safe plaza' : ''));
+        paragraph(this.character, points + ' attribute points' + (points && !safe_zone ? ' · Spend in the safe area' : ''));
         for (const attribute of attributes) {
             const value = stats[attribute];
             row(this.character, title(attribute) + ' · ' + value, points && canSpend ? '+1' : '',
@@ -122,6 +122,7 @@ export class RpgMenu {
         }
         this.character.append(details);
         this.inventory.replaceChildren();
+        paragraph(this.inventory, character.gold + ' gold');
         for (const slot of ['left', 'right', 'armor'] as const) {
             const gear = equipment[slot];
             row(this.inventory, slot === 'armor' ? 'Body' : title(slot) + ' hand', gear ? names[gear] : 'Empty');
@@ -145,7 +146,7 @@ export class RpgMenu {
         this.party.replaceChildren();
         if (members.length) {
             paragraph(this.party, 'Party · ' + members.join(', '));
-            row(this.party, 'Shared XP within 20 m', 'Leave', () => this.send('/party', { action: 'leave' }));
+            row(this.party, 'Shared XP and gold within 20 m', 'Leave', () => this.send('/party', { action: 'leave' }));
         }
     }
 }

@@ -50,22 +50,34 @@
     {
       "item": "dummy",
       "alias": "dummy-west",
-      "position": [-4, 16]
+      "position": [
+        -4,
+        16
+      ]
     },
     {
       "item": "dummy",
       "alias": "dummy-east",
-      "position": [0, 16]
+      "position": [
+        0,
+        16
+      ]
     },
     {
       "item": "bullseye",
       "alias": "bullseye",
-      "position": [6, 11]
+      "position": [
+        6,
+        11
+      ]
     },
     {
       "item": "guard",
       "alias": "dungeon-guard",
-      "position": [-20, -19],
+      "position": [
+        -20,
+        -19
+      ],
       "level": 5
     },
     {
@@ -90,6 +102,15 @@
           15.2
         ]
       ]
+    },
+    {
+      "item": "adventurer",
+      "alias": "weapon-smith",
+      "position": [
+        -25,
+        18.3
+      ],
+      "dialogue": "smith"
     }
   ]
 }

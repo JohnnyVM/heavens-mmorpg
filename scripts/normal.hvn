@@ -1,3 +1,4 @@
 /world {"resource":"world1","alias":"live"}
 /time {"world":"live","instance":"village","args":"resume"}
+/time {"world":"live","instance":"sewer","args":"resume"}
 /portal {"world":"live"}

@@ -51,7 +51,7 @@ To change the map, edit the JSON, increment `revision` and run `python tools/gen
 
 ## Current scope and open decisions
 
-Each instance supports up to 32 connected users and read-only observers. Each session receives only its instance. Restarting the process clears all worlds. The observer and superuser tokens and local origin checks serve development sessions.
+Entity IDs and parties span a world. Each session receives snapshots of its current instance. The Village and sewer share characters through a two-way passage and use separate clocks. Restarting the process clears all worlds. The observer and superuser tokens and local origin checks serve development sessions.
 
 The current encounter values are provisional. The following decisions remain open.
 

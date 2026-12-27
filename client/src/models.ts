@@ -149,6 +149,15 @@ function equipment(hand: THREE.Group, side: number) {
     }
     block(book, edge, 0, .13, .014, .09, .09, .009, .008).rotation.z = Math.PI / 4;
     mesh(book, new THREE.OctahedronGeometry(0.048), crystal, 0, 0.13, 0.024);
+    const wand = new THREE.Group();
+    wand.name = 'wand';
+    wand.rotation.x = -.35;
+    hand.add(wand);
+    mesh(wand, new THREE.CylinderGeometry(.012, .023, .48, 10), leather, 0, .17, 0);
+    for (const y of [.05, .34, .4]) {
+        mesh(wand, new THREE.CylinderGeometry(.028, .028, .03, 10), edge, 0, y, 0);
+    }
+    mesh(wand, new THREE.OctahedronGeometry(.065), crystal, 0, .47, 0).scale.y = 1.4;
     const bow = new THREE.Group();
     bow.name = 'bow';
     hand.add(bow);
@@ -164,6 +173,12 @@ function equipment(hand: THREE.Group, side: number) {
     bow.add(arrow);
     mesh(arrow, new THREE.CylinderGeometry(0.009, 0.009, 0.65, 6), straw, 0, 0, 0).rotation.x = Math.PI / 2;
     mesh(arrow, new THREE.ConeGeometry(0.024, 0.07, 6), metal, 0, 0, -0.36).rotation.x = -Math.PI / 2;
+    const longbow = bow.clone();
+    longbow.name = 'longbow';
+    for (const sign of [-1, 1]) {
+        block(longbow, edge, 0, sign * .43, .115, .045, .09, .05, .01).rotation.x = sign * .5;
+    }
+    hand.add(longbow);
 }
 
 function practice(bullseye: boolean) {
@@ -372,5 +387,36 @@ function adventurer() {
 export const dummyModel = practice(false);
 export const bullseyeModel = practice(true);
 export const slimeModel = slime();
+
+function cockroach() {
+    const model = new THREE.Group();
+    const shell = new THREE.MeshStandardMaterial({ color: 0x9b4422, roughness: .34 });
+    const eye = new THREE.MeshStandardMaterial({ color: 0xffb03a, emissive: 0x9c4109 });
+    oval(model, dark, 0, .17, .03, .207, .115, .33);
+    oval(model, hair, 0, .18, -.26, .132, .108, .125);
+    for (const side of [-1, 1]) {
+        oval(model, shell, side * .086, .236, .068, .105, .083, .293);
+        oval(model, eye, side * .096, .214, -.334, .035, .036, .035);
+        const antenna = new THREE.CatmullRomCurve3([
+            new THREE.Vector3(side * .06, .23, -.33),
+            new THREE.Vector3(side * .13, .36, -.43),
+            new THREE.Vector3(side * .31, .38, -.57),
+        ]);
+        mesh(model, new THREE.TubeGeometry(antenna, 12, .009, 5), dark, 0, 0, 0);
+        for (const i of [-1, 0, 1]) {
+            const leg = new THREE.Group();
+            leg.name = 'leg' + side + i;
+            leg.position.set(side * .15, .16, i * .15);
+            model.add(leg);
+            const curve = new THREE.CatmullRomCurve3([
+                new THREE.Vector3(), new THREE.Vector3(side * .145, .074, i * .09),
+                new THREE.Vector3(side * .24, -.15, i * .16),
+            ]);
+            mesh(leg, new THREE.TubeGeometry(curve, 8, .019, 6), hair, 0, 0, 0);
+        }
+    }
+    return model;
+}
+export const cockroachModel = cockroach();
 export const adventurerModel = adventurer();
 export const hands = [-1, 1].map(firstPersonArm);

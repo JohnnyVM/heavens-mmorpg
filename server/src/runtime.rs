@@ -1,7 +1,7 @@
 use crate::{
     command::{ClockAction, Command, Result, TimeArgs},
     protocol::{DebugState, Snapshot},
-    world::{Controller, Instance, TICK_HZ},
+    world::{Controller, Instance, Traveler, TICK_HZ},
 };
 use serde_json::{json, Value};
 use std::{
@@ -16,6 +16,7 @@ use tokio::{
 pub struct Frame {
     pub snapshot: Snapshot,
     pub debug: DebugState,
+    pub destinations: std::collections::BTreeMap<u32, String>,
     pub controlled: std::collections::BTreeMap<u32, u32>,
 }
 
@@ -29,6 +30,9 @@ enum Request {
     Execute(Box<Command>, Controller, oneshot::Sender<Result<Value>>),
     Login(oneshot::Sender<Result<u32>>),
     Logout(u32),
+    Depart(u32, oneshot::Sender<Option<Traveler>>),
+    Arrive(Traveler, oneshot::Sender<Option<Traveler>>),
+    Restore(Traveler),
 }
 
 struct State {
@@ -46,6 +50,7 @@ impl State {
             .snapshot(&self.alias, self.paused, self.revision);
         let controlled = self.instance.controllers().collect();
         Arc::new(Frame {
+            destinations: self.instance.destinations(),
             snapshot,
             debug: self.instance.debug(self.tick_ms),
             controlled,
@@ -117,6 +122,27 @@ impl Runtime {
                             state.publish(&publisher);
                         }
                     }
+                    Some(Request::Depart(id, sender)) => {
+                        let traveler = state.instance.depart(id);
+                        if traveler.is_some() {
+                            state.publish(&publisher);
+                        }
+                        if let Err(Some(traveler)) = sender.send(traveler) {
+                            state.instance.restore(traveler);
+                            state.publish(&publisher);
+                        }
+                    }
+                    Some(Request::Arrive(traveler, sender)) => {
+                        let rejected = state.instance.arrive(traveler, state.paused).err();
+                        if rejected.is_none() {
+                            state.publish(&publisher);
+                        }
+                        let _ = sender.send(rejected);
+                    }
+                    Some(Request::Restore(traveler)) => {
+                        state.instance.restore(traveler);
+                        state.publish(&publisher);
+                    }
                     Some(Request::Logout(id)) => {
                         state.instance.logout(id);
                         state.publish(&publisher);
@@ -161,6 +187,27 @@ impl Runtime {
             .map_err(|_| "instance closed")?;
         rx.await.map_err(|_| "instance closed")?
     }
+    pub async fn transfer(&self, user: u32, destination: &Runtime) -> bool {
+        let (tx, rx) = oneshot::channel();
+        if self.tx.send(Request::Depart(user, tx)).await.is_err() {
+            return false;
+        }
+        let Ok(Some(traveler)) = rx.await else {
+            return false;
+        };
+        let (tx, rx) = oneshot::channel();
+        let rejected = match destination.tx.send(Request::Arrive(traveler, tx)).await {
+            Ok(()) => rx.await.ok().flatten(),
+            Err(mpsc::error::SendError(Request::Arrive(traveler, _))) => Some(traveler),
+            Err(_) => unreachable!(),
+        };
+        if let Some(traveler) = rejected {
+            let _ = self.tx.send(Request::Restore(traveler)).await;
+            return false;
+        }
+        true
+    }
+
     pub async fn logout(&self, id: u32) {
         let _ = self.tx.send(Request::Logout(id)).await;
     }

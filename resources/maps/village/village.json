@@ -1,6 +1,6 @@
 {
   "id": "village",
-  "revision": 6,
+  "revision": 7,
   "bounds": {
     "min": [
       -60,
@@ -120,35 +120,11 @@
     {
       "kind": "cottage",
       "min": [
-        -27,
-        10
-      ],
-      "max": [
-        -23,
-        14
-      ],
-      "height": 4.32
-    },
-    {
-      "kind": "cottage",
-      "min": [
         -15,
         18
       ],
       "max": [
         -10,
-        22
-      ],
-      "height": 4.32
-    },
-    {
-      "kind": "cottage",
-      "min": [
-        -27,
-        18
-      ],
-      "max": [
-        -23,
         22
       ],
       "height": 4.32
@@ -457,18 +433,102 @@
         7
       ],
       "height": 1.18
+    },
+    {
+      "kind": "smithy",
+      "min": [
+        -30,
+        19
+      ],
+      "max": [
+        -24,
+        24
+      ],
+      "height": 4.32
+    },
+    {
+      "kind": "fountain",
+      "min": [
+        -18,
+        14.7
+      ],
+      "max": [
+        -15.5,
+        17.3
+      ],
+      "height": 1.2
+    },
+    {
+      "kind": "pump_house",
+      "min": [
+        -28,
+        10
+      ],
+      "max": [
+        -26.4,
+        14
+      ],
+      "height": 4
+    },
+    {
+      "kind": "pump_house",
+      "min": [
+        -23.6,
+        10
+      ],
+      "max": [
+        -22,
+        14
+      ],
+      "height": 4
+    },
+    {
+      "kind": "pump_house",
+      "min": [
+        -26.4,
+        10
+      ],
+      "max": [
+        -23.6,
+        11
+      ],
+      "height": 4
+    },
+    {
+      "kind": "gate",
+      "min": [
+        -23,
+        8
+      ],
+      "max": [
+        -22,
+        9
+      ],
+      "height": 4
+    },
+    {
+      "kind": "gate",
+      "min": [
+        -18,
+        8
+      ],
+      "max": [
+        -17,
+        9
+      ],
+      "height": 4
     }
   ],
   "areas": [
     {
       "kind": "safe",
       "min": [
-        -29,
+        -60,
         8
       ],
       "max": [
-        -8,
-        24
+        60,
+        93
       ]
     },
     {
@@ -504,5 +564,21 @@
         7
       ]
     }
-  ]
+  ],
+  "passage": {
+    "min": [
+      -26,
+      13.8
+    ],
+    "max": [
+      -24,
+      14.7
+    ],
+    "destination": "sewer",
+    "arrival": [
+      -25,
+      16.3
+    ],
+    "angle": 3.14159265
+  }
 }

@@ -1,14 +1,17 @@
-use super::{entity::distance, Instance};
+use super::{entity::distance, rpg::Gear, Instance};
 use crate::{
     command::{DialogueKind, PartyAction},
     protocol::{Choice, Dialogue, EntityKind},
 };
 
+const PRICE: u64 = 50;
 const REACH: f32 = 2.5;
 
 pub(super) struct Conversation {
     partner: u32,
     guide: bool,
+    smith: bool,
+    feedback: Option<&'static str>,
     player: bool,
     invited: bool,
     turn: u8,
@@ -16,17 +19,31 @@ pub(super) struct Conversation {
 
 impl Conversation {
     pub fn dialogue(&self) -> Dialogue {
+        if self.smith {
+            return Dialogue {
+                partner_id: self.partner,
+                question: None,
+                reply: self.feedback,
+                options: vec![
+                    Choice::BuySword,
+                    Choice::BuyLongbow,
+                    Choice::BuyWand,
+                    Choice::Exit,
+                ],
+                price: Some(PRICE),
+            };
+        }
         let (question, reply, next) = match (self.guide, self.turn) {
             (_, 0) if self.player => (None, self.invited.then_some("Waiting for a reply…"), Choice::Invite),
             (_, 0) => (None, None, Choice::Information),
             (true, 1) => (
                 Some("Where can I find the Porings?"),
-                Some("Follow the road north past the plaza. The farm gate is on your right."),
+                Some("Go north through the town gate. The Poring pasture is on your right. Bring your gold to the smith west of the square."),
                 Choice::Another,
             ),
             (true, _) => (
                 Some("Where does the road lead?"),
-                Some("Cross the Meadow and walk between the stone pillars to reach the Dungeon Entrance."),
+                Some("Cross the Meadow to reach the Dungeon Entrance. For the sewer, enter the pump house west of the fountain."),
                 Choice::Again,
             ),
             (false, _) => (
@@ -39,14 +56,19 @@ impl Conversation {
             partner_id: self.partner,
             question,
             reply,
-            options: [next, Choice::Exit],
+            options: vec![next, Choice::Exit],
+            price: None,
         }
     }
 }
 
 impl Instance {
     pub(super) fn busy(&self, id: u32) -> bool {
-        self.conversations.contains_key(&id) || self.conversations.values().any(|c| c.partner == id)
+        self.conversations.contains_key(&id)
+            || self
+                .conversations
+                .values()
+                .any(|c| c.partner == id && !c.smith)
     }
 
     pub(super) fn in_dialogue(&self, id: u32) -> bool {
@@ -99,6 +121,11 @@ impl Instance {
                     Conversation {
                         partner,
                         guide,
+                        smith: matches!(
+                            self.entities[&partner].body().dialogue,
+                            Some(DialogueKind::Smith)
+                        ),
+                        feedback: None,
                         player: self.entities[&id].body().owner.is_some()
                             && self.entities[&partner].body().owner.is_some(),
                         invited: false,
@@ -123,6 +150,41 @@ impl Instance {
             return;
         };
         let partner = conversation.partner;
+        if conversation.smith && !matches!(choice, Choice::Exit) {
+            let buyer = self.entities[&id].body();
+            let smith = self.entities[&partner].body();
+            if buyer.combat.health.hp == 0
+                || smith.combat.health.hp == 0
+                || distance(buyer.position, smith.position) > REACH
+                || !self.map.clear_path(buyer.position, smith.position, 0.)
+            {
+                return;
+            }
+            let item = match choice {
+                Choice::BuySword => Gear::Sword,
+                Choice::BuyLongbow => Gear::Longbow,
+                Choice::BuyWand => Gear::Wand,
+                _ => return,
+            };
+            let character = self
+                .entities
+                .get_mut(&id)
+                .unwrap()
+                .body_mut()
+                .character
+                .as_mut()
+                .unwrap();
+            conversation.feedback = Some(if character.inventory.contains(&item) {
+                "You already own this weapon."
+            } else if character.gold < PRICE {
+                "You need more gold."
+            } else {
+                character.gold -= PRICE;
+                character.inventory.push(item);
+                "Purchased. Equip it in your inventory."
+            });
+            return;
+        }
         let result = match choice {
             Choice::Exit => {
                 self.conversations.remove(&id);

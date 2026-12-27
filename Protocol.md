@@ -1,4 +1,4 @@
-# Heavens Protocol v5
+# Heavens Protocol v6
 
 [Architecture](architecture.md) · [Server](server.md) · [Client](client.md)
 
@@ -8,11 +8,11 @@ Each portal serves a single world. `GET /portal` returns the world alias, entry 
 
 Send one JSON object per WebSocket text message. The server limits messages to 4096 bytes and allows 10 seconds for each handshake step.
 
-1. Send `{"type":"hello","version":5,"role":"player"}`. The roles `observer` and `superuser` require a matching `token` configured on the server.
-2. Receive `{"type":"welcome","version":5,"role":"player","tick_hz":10}`.
+1. Send `{"type":"hello","version":6,"role":"player"}`. The roles `observer` and `superuser` require a matching `token` configured on the server.
+2. Receive `{"type":"welcome","version":6,"role":"player","tick_hz":10}`.
 3. Send `{"type":"join_instance"}` to enter the default instance. Superusers and observers may specify `instance_id` within this world.
 4. Receive `{"type":"joined","instance_id":"village","npc_id":9}`. Observers receive a null ID and have read-only access.
-5. The server sends the latest snapshot and streams updates from the selected instance.
+5. The server sends the latest snapshot and streams updates from the selected instance. Walking through a passage or reviving in town after a sewer defeat sends another `joined` on the same socket with the same NPC ID. Reset the snapshot revision and load the map named by the next snapshot. Revisions and ticks belong to each instance.
 
 ## Commands
 
@@ -43,8 +43,8 @@ Forward and strafe accept values from −1 to 1. Angles are radians around Y in 
 
 Each snapshot replaces the instance's entity list. Match by ID and remove absent entities. `revision` increases on every published change, including joins, placements and control transfers while `tick` is paused. Slow clients can skip intermediate revisions. The `controlled_id` field identifies the NPC this session can command, or null during a takeover or observation.
 
-Coordinates are metres with Y up. `map_id` and `map_revision` must match the loaded assets. `safe_zone` indicates combat protection. Each entity has a `stats` object with unsigned `strength`, `agility`, `vitality`, `intelligence`, `dexterity` and `luck` values. Each defaults to 1. Every entity has an alias, a type (`adventurer`, `guard`, `patrol`, `dummy` or `bullseye`), level, position, yaw, zone, HP and respawn timing. A defeated NPC remains in the list with zero HP.
+Coordinates are metres with Y up. `map_id` and `map_revision` must match the loaded assets. `safe_zone` indicates combat protection. Each entity has a `stats` object with unsigned `strength`, `agility`, `vitality`, `intelligence`, `dexterity` and `luck` values. Each defaults to 1. Every entity has an alias, a type (`adventurer`, `guard`, `patrol`, `cockroach`, `dummy` or `bullseye`), level, position, yaw, zone, HP and respawn timing. A defeated NPC remains in the list with zero HP.
 
-Each entity has a `resistances` object with a percentage per damage type. Adventurers also have `character` with class, XP, next threshold, points, inventory, equipment, pending change and party IDs, plus `derived` stats. A hit includes `damage_type` and `critical` in the latest action result.
+Each entity has a `resistances` object with a percentage per damage type. Adventurers also have `character` with class, gold, XP, next threshold, points, inventory, equipment, pending change and party IDs, plus `derived` stats. A hit includes `damage_type` and `critical` in the latest action result.
 
-Snapshots include active projectiles with IDs, positions and velocities, plus recent projectile impacts with launch and impact positions, results and damage. Adventurers carry an `adventurer` block with stamina, mana, cooldown, the latest spell draw timing and the latest action result. `can_talk` tells the client when E can start a conversation with the selected NPC. The initiator's `dialogue` is null outside a conversation. During a conversation it contains `partner_id`, nullable `question` and `reply` strings, and two `options`. The client sends the selected option via `/choose`. The first option is `information`, `another`, `again` or `invite`. The second is always `exit`. The recipient sees the inviter’s ID in `adventurer.invitation` and responds with `/party {"action":"accept","inviter":9}` or `decline`. Use `/party {"action":"leave"}` to leave. A failed `/talk` reports `out_of_reach` or `busy` in `last_action`. Guards and patrols carry a `mob` block with behavior and current target ID. Observers additionally receive `debug` with patrol routes and simulation step duration.
+Snapshots include active projectiles with IDs, positions and velocities, plus recent projectile impacts with launch and impact positions, results and damage. Adventurers carry an `adventurer` block with stamina, mana, cooldown, the latest spell draw timing and the latest action result. `can_talk` tells the client when E can start a conversation with the selected NPC. The initiator's `dialogue` is null outside a conversation. During a conversation it contains `partner_id`, nullable `question` and `reply` strings, and an `options` list ending in `exit`. The client sends the selected option via `/choose`. The smith supplies a gold `price` and offers `buy_sword`, `buy_longbow` and `buy_wand`. Other conversations have a null price and offer `information`, `another`, `again` or `invite`. The recipient sees the inviter’s ID in `adventurer.invitation` and responds with `/party {"action":"accept","inviter":9}` or `decline`. Use `/party {"action":"leave"}` to leave. A failed `/talk` reports `out_of_reach` or `busy` in `last_action`. Guards, patrols and cockroaches carry a `mob` block with behavior and current target ID. Observers additionally receive `debug` with patrol routes and simulation step duration.

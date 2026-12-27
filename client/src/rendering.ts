@@ -61,6 +61,22 @@ export class WorldRenderer {
         const portal = await fetch('/portal', { cache: 'no-store', signal: AbortSignal.timeout(15000) });
         if (!portal.ok) throw new Error('Cannot load the portal.');
         const { map } = await portal.json() as { map: string };
+        viewport.appendChild(renderer.domElement);
+        return WorldRenderer.load(renderer, display, map, report);
+    }
+
+    private readonly maps = new Map<string, WorldRenderer>();
+
+    async loadMap(id: string) {
+        if (id === this.definition.id) return this;
+        const cached = this.maps.get(id);
+        if (cached) return cached;
+        const world = await WorldRenderer.load(this.renderer, this.display, id, () => {});
+        this.maps.set(id, world);
+        return world;
+    }
+
+    private static async load(renderer: THREE.WebGPURenderer, display: WorldDisplay, map: string, report: (message: string) => void) {
         const path = '/maps/' + encodeURIComponent(map) + '/';
         const response = await fetch(path + map + '.json', { cache: 'no-store', signal: AbortSignal.timeout(15000) });
         if (!response.ok) throw new Error(`Cannot load map metadata (HTTP ${response.status}). Check /health and Docker logs.`);
@@ -73,7 +89,6 @@ export class WorldRenderer {
         if (extras?.map_id !== definition.id || extras?.revision !== definition.revision) {
             throw new Error('Map visual and simulation revisions do not match.');
         }
-        viewport.appendChild(renderer.domElement);
         return new WorldRenderer(renderer, gltf.scene, definition, display);
     }
 

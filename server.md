@@ -6,7 +6,7 @@
 
 The [command registry](server/src/command.rs) defines syntax and privileges for the terminal, startup scripts and browser. Use one command per line with a JSON object. Blank lines and lines beginning with `#` are ignored in scripts. `/help` lists the available commands. The server awaits each result. A script failure reports the file and line and exits with a nonzero status. A terminal error leaves the session open.
 
-The [normal startup script](scripts/normal.hvn) loads World 1, resumes Village and opens its portal. To start from an empty world instead, use these commands.
+The [normal startup script](scripts/normal.hvn) loads World 1, resumes Village and the sewer, and opens its portal. To start from an empty world instead, use these commands.
 
 ```text
 /world {"alias":"demo"}
@@ -19,7 +19,7 @@ The [normal startup script](scripts/normal.hvn) loads World 1, resumes Village a
 
 A world resource in `resources/worlds` maps instance aliases to definitions in `resources/instances`. The first dynamically created instance is the entry unless another is selected with `"entry":true` before opening the portal. Each portal needs its own port. The default comes from `HEAVENS_BIND_ADDR` (127.0.0.1:3000). A port of zero selects an available port.
 
-A saved instance's `elements` use the same placement fields as `/create`. The supported items are `adventurer`, `guard`, `patrol`, `dummy` and `bullseye`. Practice targets require a training area. A patrol needs a closed route with at least two points starting at its position. `/remove` takes an alias. Changes affect the running instance. Terminal commands targeting an instance require `world` and `instance`. Browser commands use the joined instance automatically.
+A saved instance's `elements` use the same placement fields as `/create`. The supported items are `adventurer`, `guard`, `patrol`, `cockroach`, `dummy` and `bullseye`. Practice targets require a training area. A patrol needs a closed route with at least two points starting at its position. `/remove` takes an alias. Changes affect the running instance. Terminal commands targeting an instance require `world` and `instance`. Browser commands use the joined instance automatically.
 
 ## Control and time
 
@@ -29,7 +29,7 @@ In the superuser terminal, enter `/stats {"strength":4}` to push strength-1 Pori
 
 The [Entity interface](server/src/world/entity.rs) handles movement and aim for every actor. Each type defines its abilities. An NPC can use ranged attacks and gestures. A guard or patrol monster can use melee. Both accept the same commands from a script or a user in control.
 
-Login creates a basic novice at the instance spawn and assigns control in the same instance task. Disconnect removes that novice. An operator or superuser must specify exactly one instance-local ID or alias for each takeover or release. For example, `/control {"args":"take","id":3}` and `/control {"args":"release","alias":"west"}` target the same guard if its ID is 3. A takeover clears pending input and suspends autonomous behavior. The previous user can watch until control returns. An operator-created adventurer starts under script control. Guards and patrols start with autonomous behavior.
+Login creates a basic novice at the instance spawn and assigns control in the same instance task. Disconnect removes that novice. An operator or superuser must specify exactly one entity ID or local alias for each takeover or release. For example, `/control {"args":"take","id":3}` and `/control {"args":"release","alias":"west"}` target the same guard if its ID is 3. A takeover clears pending input and suspends autonomous behavior. The previous user can watch until control returns. An operator-created adventurer starts under script control. Guards and patrols start with autonomous behavior.
 
 Every instance starts paused at tick zero. `/time` accepts `stop`, `resume` and `advance` with 1–1000 `ticks` while paused. At 10 Hz the [runtime](server/src/runtime.rs) prioritizes due ticks over commands. During a pause, joins, setup changes and control transfers publish new snapshot revisions immediately. Gameplay commands wait for the next tick. Each actor keeps its latest movement, facing, and choice of attack, equipment change or conversation start. A later aim or draw cancels a pending attack. The remaining orders run in arrival order before movement and autonomous behavior.
 
@@ -46,7 +46,7 @@ The [test script](scripts/test.hvn) loads the [test world](resources/worlds/test
 
 `/set` accepts level, position, angle, HP, stamina, mana and immobilization where applicable. A `stats` object on placement or `/set` supplies the six attributes, with omitted values defaulting to 1. A guard with `"peaceful":true` stays in place and does not initiate combat. `/verify` checks all supplied fields, including existence, tick, pause state, target alias, behavior, action and result. Position tolerance defaults to 0.001 m. Use `distance_from` with `min_distance` or `max_distance` for relative checks. Failed checks report expected and actual values.
 
-Defeat keeps the NPC and its level. Adventurers return to their spawn after 50 ticks with full health and resources. Monsters return after 100 ticks. IDs are local to an instance and increase across disconnects.
+Defeat keeps the NPC and its level. Adventurers return to their spawn after 50 ticks with full health and resources. Players defeated in the sewer revive in Village. Monsters return after 100 ticks. IDs are unique within the world and persist across passages.
 
 ## Map and movement
 
@@ -79,20 +79,20 @@ These are the current encounter values. A controlled guard or patrol monster can
 | Fire Bolt | Mage, triangle | 35 mana | 45 base Fire damage |
 | Greater Mend | Cleric, heart | 35 mana | Restore 60 base HP to an aimed party member or the caster |
 
-The server checks cooldown, plaza protection and resources before spending the cost. The plaza permits healing. Accepted abilities share a cooldown, including misses. The base is six ticks. Agility shortens physical cooldowns and Dexterity shortens spell cooldowns. Stamina and mana recover from the ready tick. Adventurers recover one HP every ten seconds while wounded.
+The server checks cooldown, plaza protection and resources before spending the cost. Safe areas permit healing. The training yard also permits attacks against practice targets. Accepted abilities share a cooldown, including misses. The base is six ticks. Agility shortens physical cooldowns and Dexterity shortens spell cooldowns. Stamina and mana recover from the ready tick. Adventurers recover one HP every ten seconds while wounded.
 
 The server advances projectiles after actor movement. Arrows fall under gravity and magical projectiles travel straight. A projectile stops at the first ground, obstacle, map edge or living actor collider. Aim down at slimes. Their projectile collider extends 0.5 m above the ground, matching the resting model. The client animates the bounce locally. Friendly fire applies to melee and projectiles. Safe zones prevent damage. Damage to a monster adds to its threat for the attacker.
 
-A bow occupies both hands. The direction of a straight stroke steers the arrow relative to the crosshair. Half a full draw gives half the damage and flight time. Double Shot uses the outward stroke for strength. The book’s crystal channels magic while held. The client recognizes strokes, records each spell draw’s start and duration, and cancels draws after three seconds. The server checks movement when a spell is cast.
+A bow occupies both hands. The direction of a straight stroke steers the arrow relative to the crosshair. Half a full draw gives half the damage and flight time. Double Shot uses the outward stroke for strength. The book and wand channel magic while held. The wand adds 25% to Bolt and Fire Bolt damage. The client recognizes strokes, records each spell draw’s start and duration, and cancels draws after three seconds. The server checks movement when a spell is cast.
 
 The [damage calculation](server/src/world/damage.rs) applies weapon scaling and critical hits, subtracts fixed defense, then applies resistance and rounds down. A hit can deal zero damage. Practice targets report damage without losing HP or awarding XP.
 
-The last hit awards XP. Living party members within 20 metres share it, with the remainder going to the killer. Each level grants three points. Players can spend them and choose a class from level 5 in the safe plaza. The cap is level 10. An operator can grant equipment with `/grant {"world":"live","instance":"village","alias":"novice-9","item":"sword"}`.
+The last hit awards XP and gold. Living party members in the same instance within 20 metres share both, with the remainder going to the killer. Each level grants three points. Players can spend them and choose a class from level 5 in the safe plaza. The cap is level 10. An operator can grant equipment with `/grant {"world":"live","instance":"village","alias":"novice-9","item":"sword"}`.
 
 ## Monster decisions
 
 1. **Select.** A living adventurer outside the plaza must be visible and within 14 m of the monster's home. A new target normally enters within 6 m. Existing targets and adventurers with recorded threat can qualify farther away. Highest accumulated damage wins, then shortest distance, then lowest ID.
 2. **Assist.** A monster without a direct target can adopt an ally's target within 7 m of that ally if it sees both the ally and the eligible adventurer. All direct choices are computed before assistance, so help travels one hop per tick.
-3. **Act.** At 15 HP or less, or against a adventurer at least five levels higher, the monster flees. Otherwise it chases until within 1.6 m, then strikes for 9 damage at most once every 12 ticks. Chase and flight use 3 m/s. Each move must stay outside the plaza and preserve a clear route home.
+3. **Act.** At 15 HP or less, or against a adventurer at least five levels higher, the monster flees. Otherwise it chases until within 1.6 m, then strikes for 9 damage. At 1 agility the interval is 12 ticks. At 11 agility it is 8 ticks. Chase and flight use 3 m/s. Each move must stay outside the plaza and preserve a clear route home.
 4. **Return.** Without a target, a monster returns at 2 m/s, recovers at home and clears threat. Guards in the pasture wander near their spawn. The patrol resumes its route and updates home as it walks. It takes a local detour around actors on a leg and skips an occupied waypoint. During pursuit, home remains the point where it left the route.
 

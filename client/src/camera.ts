@@ -8,7 +8,7 @@ export class CameraManager {
     mode: CameraMode = 'first_person';
     private readonly ray = new Raycaster();
 
-    constructor(private readonly input: Input, private readonly map: Object3D) {
+    constructor(private readonly input: Input, public map: Object3D) {
         this.camera.rotation.order = 'YXZ';
     }
 
