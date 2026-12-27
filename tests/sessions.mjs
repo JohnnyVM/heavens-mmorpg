@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 
-export const protocolVersion = 6;
+export const protocolVersion = 7;
 export const entity = (snapshot, id) => snapshot.entities.find(e => e.id === id);
 
 export function sessions(baseUrl) {
@@ -35,6 +35,7 @@ export function sessions(baseUrl) {
         await client.ready;
         client.send({ type: 'hello', version: protocolVersion, role, ...(observerToken ? { token: observerToken } : {}) });
         const welcome = await client.waitFor(m => m.type === 'welcome');
+        assert.equal(welcome.version, protocolVersion);
         assert.equal(welcome.tick_hz, 10);
         client.send({ type: 'join_instance', instance_id });
         const joined = await client.waitFor(m => m.type === 'joined');

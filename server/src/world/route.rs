@@ -47,7 +47,7 @@ impl Route {
         let goal = self.points[self.waypoint];
         let from = body.position;
         // An occupied waypoint cannot be reached. Continue with the next leg.
-        if from == goal || !free(others, goal, None) {
+        if from == goal || !free(others, body.shape.at(goal, body.yaw), None) {
             self.next_waypoint();
             return Progress::Waypoint;
         }
@@ -67,6 +67,7 @@ impl Route {
         let delta = [next[0] - from[0], next[1] - from[1]];
         let length = distance(from, next);
         body.yaw = (-delta[0]).atan2(-delta[1]);
+        let speed = body.slowed_speed(map, delta, speed);
         // Avoid spending another tick on rounding error at the end of a leg.
         if length <= speed * DT + 0.00001 {
             body.position = next;

@@ -46,7 +46,7 @@ The browser includes the controlled actor's alias from the latest snapshot in ga
 
 ## Snapshots and rendering
 
-The client discards snapshots whose revision is older than or equal to the last accepted revision. `WorldRenderer.apply` matches models by ID, creates missing models, updates their targets and removes models absent from the full list. Zero HP hides the model until revival. Guards and patrols appear as slimes that squash and brighten on impact. The client animates alternating punches from the server's melee results.
+The client discards snapshots whose revision is older than or equal to the last accepted revision. `WorldRenderer.apply` matches models by ID, creates missing models, updates their targets and removes models absent from the full list. Zero HP hides the model until revival. Guards and patrols appear as slimes that squash and brighten on impact. The client animates horizontal blade swings, monster lunges and individual damage numbers from the server’s attack and hit records. The aim guide appears during a draw. See [combat feedback](combat.md#projectiles-and-impact-feedback) for the impact lifetimes.
 
 The bottom HUD shows health, mana and stamina. Esc opens the character menu with progression, party membership and position. I opens the inventory. E opens the dialogue for the selected NPC. Use the buttons or 1 and 2 to choose a reply. Esc exits the conversation. A notice appears after two seconds without a snapshot while the instance is running. Observer controls independently toggle map outlines and entity markers.
 
@@ -68,4 +68,3 @@ The position in the HUD can lead the visible model because the HUD updates on re
 | Free | Move the observer camera locally using WASD and Q/E at 9 m/s, or 24 m/s with left Shift. |
 
 The camera ray uses the visible GLB for framing. The server uses the map rectangles for movement and combat.
-

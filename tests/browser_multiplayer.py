@@ -62,6 +62,14 @@ def main():
             finally:
                 first.keyboard.up("s")
             print("PASS: Village, Meadow and Dungeon Entrance round trip in the HUD and remote snapshots.")
+            # Clear the second player's lane at the plaza boundary. Moving the
+            # second player left at spawn can put them behind the pump house.
+            second_x = entity(first_messages, second_id)["position"][0]
+            first.keyboard.down("d")
+            try:
+                wait_for(second, lambda: entity(second_messages, first_id)["position"][0] > second_x + 1.0)
+            finally:
+                first.keyboard.up("d")
             second.bring_to_front()
             second.wait_for_timeout(500)
             second.screenshot(path=str(Path(tempfile.gettempdir()) / "heavens-multiplayer-second.png"))

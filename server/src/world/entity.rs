@@ -1,8 +1,10 @@
 use super::{
     combat::{Combat, Strike, PLAYER_HP},
+    control::ControlZone,
     damage::Resistances,
     rpg::{Character, Derived},
-    AreaKind, Controller, Input, Instance, Map, DT, INPUT_TIMEOUT_TICKS, PLAYER_SPEED, RADIUS,
+    shape::{add, scale, sub, Footprint, Shape},
+    AreaKind, Controller, Input, Instance, Map, DT, INPUT_TIMEOUT_TICKS, PLAYER_SPEED,
 };
 use crate::{
     command::{DialogueKind, Item, Patch, Placement, Result},
@@ -16,12 +18,10 @@ pub(super) fn distance(a: [f32; 2], b: [f32; 2]) -> f32 {
     (a[0] - b[0]).hypot(a[1] - b[1])
 }
 
-pub(super) fn free(entities: &Entities, position: [f32; 2], ignore: Option<u32>) -> bool {
+pub(super) fn free(entities: &Entities, shape: Footprint, ignore: Option<u32>) -> bool {
     entities.iter().all(|(&id, entity)| {
         let body = entity.body();
-        ignore == Some(id)
-            || body.combat.health.hp == 0
-            || distance(body.position, position) >= 2. * RADIUS
+        ignore == Some(id) || body.combat.health.hp == 0 || shape.gap(body.footprint()) >= -0.00001
     })
 }
 
@@ -29,6 +29,7 @@ pub(super) struct Target {
     pub id: u32,
     pub position: [f32; 2],
     pub level: NonZeroU32,
+    pub footprint: Footprint,
 }
 
 // The instance owns command ordering and resolves interactions between entities.
@@ -67,7 +68,7 @@ pub(super) trait Entity: Send {
         _others: &Entities,
         _tick: u64,
         _target: Option<Target>,
-    ) -> Option<(u32, Strike)> {
+    ) -> Option<Strike> {
         None
     }
 
@@ -89,7 +90,7 @@ pub(super) trait Entity: Send {
             return None;
         }
         match input {
-            Input::Aim(angle) | Input::Draw(angle) => body.yaw = angle,
+            Input::Draw(angle) => body.yaw = angle,
             Input::Move(forward, strafe) => {
                 if !body.immobilized {
                     body.movement = Some((forward, strafe, tick));
@@ -129,7 +130,7 @@ pub(super) trait Entity: Send {
         let Some((forward, strafe, received)) = body.movement else {
             return;
         };
-        if tick - received > INPUT_TIMEOUT_TICKS || body.immobilized {
+        if tick - received > INPUT_TIMEOUT_TICKS || body.immobilized || body.combat.in_lunge(tick) {
             return;
         }
         let length = forward.hypot(strafe).max(1.0);
@@ -139,7 +140,7 @@ pub(super) trait Entity: Send {
             (-sin * forward + cos * strafe) * scale,
             (-cos * forward - sin * strafe) * scale,
         ];
-        body.position = body.move_with_push(map, others, delta);
+        body.position = body.move_with_push(map, others, body.slowed_step(map, delta));
     }
 
     fn damage(&mut self, attacker: u32, amount: u32, tick: u64) -> u32 {
@@ -153,6 +154,7 @@ pub(super) trait Entity: Send {
                 character.change = None;
             }
             body.movement = None;
+            body.combat.cancel_attack();
         }
         self.on_damage(attacker, dealt);
         dealt
@@ -166,6 +168,8 @@ pub(super) struct Body {
     pub character: Option<Character>,
     pub resistances: Resistances,
     pub level: NonZeroU32,
+    pub shape: Shape,
+    pub zones: Vec<ControlZone>,
     pub position: [f32; 2],
     pub spawn: [f32; 2],
     pub yaw: f32,
@@ -205,6 +209,8 @@ impl Body {
             dialogue: placement.dialogue,
             stats: placement.stats,
             level,
+            shape: Shape::new(placement.item),
+            zones: Vec::new(),
             position: placement.position,
             spawn: placement.position,
             yaw: placement.angle,
@@ -247,9 +253,34 @@ impl Body {
     }
 
     pub fn can_occupy(&self, map: &Map, position: [f32; 2]) -> bool {
-        map.walkable(position)
+        self.clear_map(map, position, position)
             && (self.safe_zone_access || !map.safe(position))
             && self.in_pasture(map, position)
+    }
+
+    fn clear_map(&self, map: &Map, from: [f32; 2], to: [f32; 2]) -> bool {
+        self.clear_map_at(map, from, to, self.yaw)
+    }
+
+    fn clear_map_at(&self, map: &Map, from: [f32; 2], to: [f32; 2], yaw: f32) -> bool {
+        let shape = self.shape.at(from, yaw);
+        let delta = sub(to, from);
+        let [a, b] = shape.ends();
+        let radius = shape.radius;
+        map.clear_path(a, b, radius)
+            && map.clear_path(add(a, delta), add(b, delta), radius)
+            && [a, b].into_iter().all(|start| {
+                let end = add(start, delta);
+                map.bounds.contains(end, radius) && map.clear_path(start, end, radius)
+            })
+    }
+
+    pub fn turn(&mut self, map: &Map, others: &Entities, yaw: f32) {
+        let previous = self.yaw;
+        self.yaw = yaw;
+        if !self.can_occupy(map, self.position) || !free(others, self.footprint(), None) {
+            self.yaw = previous;
+        }
     }
 
     pub fn in_pasture(&self, map: &Map, position: [f32; 2]) -> bool {
@@ -288,25 +319,57 @@ impl Body {
         .then_some(distance)
     }
 
-    pub fn clear_step(&self, map: &Map, others: &Entities, from: [f32; 2], to: [f32; 2]) -> bool {
-        if !self.can_occupy(map, to) || !map.clear_path(from, to, RADIUS) {
-            return false;
-        }
-        others.values().all(|other| !other.body().blocks(from, to))
+    pub fn footprint(&self) -> Footprint {
+        self.shape.at(self.position, self.yaw)
     }
 
-    fn blocks(&self, from: [f32; 2], to: [f32; 2]) -> bool {
-        let dx = to[0] - from[0];
-        let dz = to[1] - from[1];
-        let length_squared = dx * dx + dz * dz;
-        if self.combat.health.hp == 0 || length_squared == 0. {
+    pub fn clear_step(&self, map: &Map, others: &Entities, from: [f32; 2], to: [f32; 2]) -> bool {
+        if !self.can_occupy(map, to) || !self.clear_map(map, from, to) {
             return false;
         }
-        // Test the nearest point on the step, permitting only separation of overlapping arrivals.
-        let offset = [self.position[0] - from[0], self.position[1] - from[1]];
-        let t = ((offset[0] * dx + offset[1] * dz) / length_squared).clamp(0., 1.);
-        let closest = [from[0] + t * dx, from[1] + t * dz];
-        distance(closest, self.position) < (2. * RADIUS).min(distance(from, self.position))
+        let shape = self.shape.at(from, self.yaw);
+        others.values().all(|other| {
+            let body = other.body();
+            body.combat.health.hp == 0
+                || shape
+                    .contact(sub(to, from), body.footprint())
+                    .is_none_or(|t| t >= 1.)
+        })
+    }
+
+    // Forced movement stops at contact and never slides along a wall.
+    pub fn sweep(&self, map: &Map, others: &Entities, delta: [f32; 2]) -> ([f32; 2], Option<u32>) {
+        let mut fraction = 1.;
+        let mut hit = None;
+        let start = self.position;
+        let end = add(start, delta);
+        if !self.can_occupy(map, end) || !self.clear_map(map, start, end) {
+            let mut low = 0.;
+            let mut high = 1.;
+            for _ in 0..20 {
+                let t = (low + high) * 0.5;
+                let point = add(start, scale(delta, t));
+                if self.can_occupy(map, point) && self.clear_map(map, start, point) {
+                    low = t;
+                } else {
+                    high = t;
+                }
+            }
+            fraction = low;
+        }
+        for (&id, entity) in others {
+            let body = entity.body();
+            if body.combat.health.hp == 0 {
+                continue;
+            }
+            if let Some(t) = self.footprint().contact(delta, body.footprint()) {
+                if t < fraction || (t == 1. && fraction == 1. && hit.is_none()) {
+                    fraction = t;
+                    hit = Some(id);
+                }
+            }
+        }
+        (add(start, scale(delta, fraction)), hit)
     }
 
     fn move_with_push(&self, map: &Map, others: &mut Entities, delta: [f32; 2]) -> [f32; 2] {
@@ -318,7 +381,7 @@ impl Body {
                 current = next;
                 continue;
             }
-            if !self.can_occupy(map, next) || !map.clear_path(current, next, RADIUS) {
+            if !self.can_occupy(map, next) || !self.clear_map(map, current, next) {
                 continue;
             }
             let Some(displacement) = self.push(map, others, current, next, axis) else {
@@ -344,13 +407,18 @@ impl Body {
         axis: usize,
     ) -> Option<f32> {
         let mut group = std::collections::BTreeSet::new();
-        let mut steps = vec![(from, to)];
+        let mut steps = vec![(self.shape.at(from, self.yaw), sub(to, from))];
         let mut displacement = to[axis] - from[axis];
         let mut gap = self.stats.strength;
-        while let Some((start, end)) = steps.pop() {
+        while let Some((start, delta)) = steps.pop() {
             for (&id, entity) in others.iter() {
                 let body = entity.body();
-                if group.contains(&id) || !body.blocks(start, end) {
+                if group.contains(&id)
+                    || body.combat.health.hp == 0
+                    || start
+                        .contact(delta, body.footprint())
+                        .is_none_or(|t| t >= 1.)
+                {
                     continue;
                 }
                 gap = gap.min(self.stats.strength.saturating_sub(body.stats.strength));
@@ -361,14 +429,14 @@ impl Body {
                 displacement = (to[axis] - from[axis]) * f32::from(gap) / (1. + f32::from(gap));
                 let mut next = body.position;
                 next[axis] += displacement;
-                steps.push((body.position, next));
+                steps.push((body.footprint(), sub(next, body.position)));
             }
         }
         for &id in &group {
             let body = others[&id].body();
             let mut next = body.position;
             next[axis] += displacement;
-            if !body.can_occupy(map, next) || !map.clear_path(body.position, next, RADIUS) {
+            if !body.can_occupy(map, next) || !body.clear_map(map, body.position, next) {
                 return None;
             }
         }
@@ -387,7 +455,9 @@ impl Body {
     }
 
     pub fn spawn_position(&self, map: &Map, others: &Entities) -> Option<[f32; 2]> {
-        if free(others, self.spawn, None) {
+        if self.can_occupy(map, self.spawn)
+            && free(others, self.shape.at(self.spawn, self.yaw), None)
+        {
             return Some(self.spawn);
         }
         let mut nearest = None;
@@ -401,7 +471,7 @@ impl Body {
                     if d < best
                         && area.contains(p, 0.)
                         && self.can_occupy(map, p)
-                        && free(others, p, None)
+                        && free(others, self.shape.at(p, self.yaw), None)
                     {
                         nearest = Some(p);
                         best = d;
@@ -434,7 +504,10 @@ impl Body {
                         self.spawn[1] + z as f32 / 10.,
                     ];
                     let d = distance(p, self.spawn);
-                    if d < best && self.can_occupy(map, p) && free(others, p, None) {
+                    if d < best
+                        && self.can_occupy(map, p)
+                        && free(others, self.shape.at(p, self.yaw), None)
+                    {
                         nearest = Some(p);
                         best = d;
                     }
@@ -456,6 +529,10 @@ impl Body {
             || resources && patch.level.is_some_and(|level| level.get() > 10)
             || patch.position.is_some_and(|p| !self.can_occupy(map, p))
             || patch.angle.is_some_and(|a| !super::valid_angle(a))
+            || patch.angle.is_some_and(|a| {
+                let position = patch.position.unwrap_or(self.position);
+                !self.clear_map_at(map, position, position, a)
+            })
             || patch.hp.is_some_and(|hp| !(1..=max_hp).contains(&hp))
             || patch
                 .mana
@@ -511,6 +588,11 @@ impl Body {
                 }),
             derived: self.derived(),
             last_hit_tick: health.last_hit,
+            body_height: self.shape.height,
+            attack: self.combat.animation.clone(),
+            control_radius: 0.,
+            hostile_zones: Vec::new(),
+            slowed: false,
             respawn_ticks: health.respawn_at.saturating_sub(tick),
             adventurer: None,
             mob: None,
@@ -668,14 +750,17 @@ impl Instance {
                 (body.combat.health.hp > 0).then_some(Target {
                     id,
                     position: body.position,
+                    footprint: body.footprint(),
                     level: body.level,
                 })
             });
+            let zones = self.zones(id);
             let mut entity = self.entities.remove(&id).unwrap();
+            entity.body_mut().zones = zones;
             let attack = entity.autonomous_turn(&self.map, &self.entities, self.tick, target);
             self.entities.insert(id, entity);
-            if let Some((victim, strike)) = attack {
-                self.resolve_hit(id, victim, strike.damage, false, 1);
+            if let Some(strike) = attack {
+                self.begin_lunge(id, strike);
             }
         }
         let defeated: Vec<_> = self

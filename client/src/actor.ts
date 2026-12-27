@@ -33,8 +33,13 @@ export class Actor {
     private elapsed = 0;
     private chasing = false;
     private attacking = false;
+    private attackHeight = 1.34;
+    private attackYaw = 0;
+    private lungeTime = 1;
+    readonly height: number;
 
     constructor(state: EntityState) {
+        this.height = state.body_height;
         this.target = new THREE.Vector3(...state.position);
         this.root.position.copy(this.target);
         this.root.rotation.y = this.yaw = state.yaw;
@@ -79,23 +84,25 @@ export class Actor {
         this.root.visible = state.hp > 0;
         this.equipment = state.character?.equipment;
         this.chasing = !!state.mob?.target_id;
-        this.attacking = state.mob?.state === 'attack';
+        this.attacking = !!state.mob && !!state.attack && tick - state.attack.tick < 4;
         if (state.last_hit_tick !== null && this.hitTick !== state.last_hit_tick) {
             this.hitTick = state.last_hit_tick;
             if (tick - this.hitTick < 3) this.hitTime = 0;
         }
-        const action = state.adventurer?.last_action;
+        const action = state.attack;
         if (action && action.tick !== this.actionTick) {
             this.actionTick = action.tick;
-            if ((action.action === 'melee' || action.action === 'heavy_strike') && tick - action.tick < 4 &&
-                ['hit', 'miss', 'protected'].includes(action.result)) {
+            if (action.kind === 'melee' || action.kind === 'heavy_strike') {
+                this.attackHeight = action.height;
+                this.attackYaw = action.yaw;
                 this.side = this.equipment?.right ? 1 : -this.side;
-                this.punchTime = 0;
+                if (state.mob) this.lungeTime = (tick - action.tick) / 10;
+                else this.punchTime = (tick - action.tick) / 10;
             }
         }
         if (!this.root.visible || (state.last_hit_tick === null && this.root.position.distanceTo(this.target) > 8)) {
             this.root.position.copy(this.target);
-            this.punchTime = this.hitTime = 1;
+            this.punchTime = this.hitTime = this.lungeTime = 1;
         }
     }
 
@@ -104,6 +111,7 @@ export class Actor {
         this.shade.visible = !firstPerson;
         this.elapsed += dt;
         this.punchTime += dt;
+        this.lungeTime += dt;
         this.hitTime += dt;
         this.pace += (Math.min(1, speed / 3) - this.pace) * (1 - Math.exp(-dt * 10));
         this.stride += dt * (5 + this.pace * 6);
@@ -113,7 +121,9 @@ export class Actor {
             const hurt = Math.max(0, 1 - this.hitTime / 0.28);
             const squash = 0.78 + 0.3 * lift - 0.18 * hurt;
             this.body.scale.set(1 / Math.sqrt(squash), squash, 1 / Math.sqrt(squash));
-            this.body.position.y = lift * (0.08 + 0.22 * this.pace);
+            const jump = this.lungeTime < .2 ? Math.max(0, 1 - this.lungeTime / .2) * .17
+                : Math.max(0, Math.sin(Math.PI * Math.min(1, (this.lungeTime - .2) / .2))) * .15;
+            this.body.position.y = this.lungeTime < .4 ? jump : lift * (0.08 + 0.22 * this.pace);
             this.core!.rotation.y = this.elapsed * 1.7;
             this.core!.position.y = 0.235 - 0.03 * Math.sin(phase * 2 * Math.PI);
             this.gel.material.emissive.setHex(this.chasing ? 0xff2351 : 0x94104b);
@@ -126,6 +136,7 @@ export class Actor {
                 leg.rotation.y = Math.sin(this.stride + index * Math.PI) * .32 * this.pace;
             });
             this.body.rotation.x = Math.max(0, 1 - this.hitTime / .3) * -.23;
+            if (this.lungeTime < .4) this.body.rotation.x -= .12 * Math.sin(this.lungeTime * Math.PI * 5);
             return;
         }
         if (!this.torso || !this.equipment) {
@@ -140,6 +151,7 @@ export class Actor {
         const bob = 0.014 * Math.sin(this.elapsed * 3) + 0.04 * Math.abs(swing);
         const t = this.punchTime;
         const reach = t < 0.13 ? 1 - (1 - t / 0.13) ** 3 : Math.max(0, 1 - (t - 0.13) / 0.32) ** 2;
+        const slash = this.equipment.right === 'dagger' || this.equipment.right === 'sword';
         const twist = this.side * reach;
         this.torso!.visible = !firstPerson;
         this.torso!.position.y = 0.92 + bob;
@@ -176,6 +188,25 @@ export class Actor {
                 arm.rotation.x = i ? 0.85 - this.bowTension * 0.45 : 1.15;
                 this.elbows[i].rotation.x = i ? 0.6 : 0.3;
             }
+            if (slash && i && t < .4) {
+                const sweep = Math.min(1, t / .2);
+                const weight = Math.min(1, t / .045, (.4 - t) / .2);
+                const angle = this.yaw - this.attackYaw + (0.9 - sweep * 1.8);
+                const height = this.attackHeight - 1.34;
+                if (firstPerson) {
+                    hand.position.set(.56 * Math.sin(angle), -.31 + height * .32, -.56 * Math.cos(angle));
+                    hand.rotation.set(-Math.PI / 2, 0, 0);
+                    hand.quaternion.premultiply(new THREE.Quaternion().setFromAxisAngle(
+                        new THREE.Vector3(0, 1, 0), -angle));
+                } else {
+                    this.torso!.rotation.y = -angle * .5 * weight;
+                    arm.rotation.set((Math.PI / 2 + Math.atan2(height, .8)) * weight, -angle * .5 * weight, 0);
+                    this.elbows[i].rotation.x = 0;
+                    hand.rotation.set(-Math.PI * weight, 0, 0);
+                }
+                continue;
+            }
+            if (!firstPerson) hand.rotation.x = -Math.PI / 2;
             if (firstPerson) {
                 hand.position.set(side * (0.29 - 0.21 * punch), -0.32 + 0.16 * punch + bob * 0.42,
                     -0.55 - 0.37 * punch + side * swing * 0.017);

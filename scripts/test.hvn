@@ -37,16 +37,43 @@
 /verify {"world":"test","instance":"wounded","alias":"hero","position":[-20,-1.45]}
 
 # A guard strikes once during its cooldown
-/create {"world":"test","instance":"cooldown","alias":"hero","item":"adventurer","position":[-21.5,-5]}
+/create {"world":"test","instance":"cooldown","alias":"hero","item":"adventurer","position":[-21,-5]}
 /set {"world":"test","instance":"cooldown","alias":"hero","immobilized":true}
 /create {"world":"test","instance":"cooldown","alias":"guard","item":"guard","position":[-20,-5]}
 /time {"world":"test","instance":"cooldown","args":"advance","ticks":1}
 /verify {"world":"test","instance":"cooldown","alias":"guard","state":"attack","target":"hero"}
 /verify {"world":"test","instance":"cooldown","alias":"hero","hp":91}
-/time {"world":"test","instance":"cooldown","args":"advance","ticks":11}
+/verify {"world":"test","instance":"cooldown","alias":"guard","position":[-20.36,-5]}
+/time {"world":"test","instance":"cooldown","args":"advance","ticks":3}
+/verify {"world":"test","instance":"cooldown","alias":"guard","position":[-19.86,-5]}
+/time {"world":"test","instance":"cooldown","args":"advance","ticks":8}
 /verify {"world":"test","instance":"cooldown","alias":"hero","hp":91}
 /time {"world":"test","instance":"cooldown","args":"advance","ticks":1}
 /verify {"world":"test","instance":"cooldown","alias":"hero","hp":82}
+
+# A cockroach stops against the hero and pushes by the Strength difference.
+/instance {"world":"test","args":"create","alias":"lunge","map":"test_world","spawn":[-20,16]}
+/create {"world":"test","instance":"lunge","alias":"hero","item":"adventurer","position":[-20,-2]}
+/create {"world":"test","instance":"lunge","alias":"roach","item":"cockroach","position":[-20,-3],"stats":{"strength":3}}
+/time {"world":"test","instance":"lunge","args":"advance","ticks":1}
+/verify {"world":"test","instance":"lunge","alias":"hero","position":[-20,-1.8],"hp":91}
+/verify {"world":"test","instance":"lunge","alias":"roach","position":[-20,-2.67],"state":"attack"}
+/time {"world":"test","instance":"lunge","args":"advance","ticks":1}
+/verify {"world":"test","instance":"lunge","alias":"roach","position":[-20,-2.67]}
+/time {"world":"test","instance":"lunge","args":"advance","ticks":2}
+/verify {"world":"test","instance":"lunge","alias":"roach","position":[-20,-3.17]}
+/verify {"world":"test","instance":"lunge","alias":"hero","hp":91}
+
+# A rear dagger hit pushes the slime beyond lunge reach before it can attack.
+/instance {"world":"test","args":"create","alias":"knockback","map":"test_world","spawn":[-20,16]}
+/create {"world":"test","instance":"knockback","alias":"hero","item":"adventurer","position":[-20,-2],"stats":{"strength":6}}
+/create {"world":"test","instance":"knockback","alias":"guard","item":"guard","position":[-20,-3]}
+/attack {"world":"test","instance":"knockback","alias":"hero","kind":"melee"}
+/time {"world":"test","instance":"knockback","args":"advance","ticks":1}
+/verify {"world":"test","instance":"knockback","alias":"hero","hp":100,"result":"hit"}
+/verify {"world":"test","instance":"knockback","alias":"guard","position":[-20,-3.6],"hp":18}
+/time {"world":"test","instance":"knockback","args":"advance","ticks":3}
+/verify {"world":"test","instance":"knockback","alias":"guard","position":[-20,-3.6]}
 
 # Aim below eye level at the guard 10 metres ahead.
 /create {"world":"test","instance":"combat","alias":"hero","item":"adventurer","position":[-20,5]}
@@ -88,6 +115,8 @@
 /time {"world":"test","instance":"arena","args":"advance","ticks":1}
 /verify {"world":"test","instance":"arena","alias":"hero","hp":91}
 /verify {"world":"test","instance":"arena","alias":"east","state":"controlled"}
+/time {"world":"test","instance":"arena","args":"advance","ticks":3}
+/verify {"world":"test","instance":"arena","alias":"east","position":[-16,-5.14]}
 /control {"world":"test","instance":"arena","alias":"east","args":"release"}
 /time {"world":"test","instance":"arena","args":"advance","ticks":1}
 /verify {"world":"test","instance":"arena","alias":"hero","hp":91}
@@ -125,7 +154,7 @@
 /spawn {"world":"test","instance":"spawn","item":"guard","alias":"first","position":[-20,-1]}
 /spawn {"world":"test","instance":"spawn","item":"guard","alias":"second","position":[-20,-1]}
 /verify {"world":"test","instance":"spawn","alias":"first","position":[-20,-1]}
-/verify {"world":"test","instance":"spawn","alias":"second","distance_from":"first","min_distance":0.7,"max_distance":0.8}
+/verify {"world":"test","instance":"spawn","alias":"second","distance_from":"first","min_distance":0.69999,"max_distance":0.8}
 
 # Fill the zone, then place the arrival outside it without overlapping.
 /remove {"world":"test","instance":"spawn","alias":"second"}
@@ -138,24 +167,24 @@
 /create {"world":"test","instance":"spawn","item":"guard","alias":"sw","position":[-20.8,-0.2]}
 /create {"world":"test","instance":"spawn","item":"guard","alias":"se","position":[-19.2,-0.2]}
 /spawn {"world":"test","instance":"spawn","item":"guard","alias":"overflow","position":[-20,-1]}
-/verify {"world":"test","instance":"spawn","alias":"overflow","distance_from":"first","min_distance":0.7}
-/verify {"world":"test","instance":"spawn","alias":"overflow","distance_from":"north","min_distance":0.7}
-/verify {"world":"test","instance":"spawn","alias":"overflow","distance_from":"south","min_distance":0.7}
-/verify {"world":"test","instance":"spawn","alias":"overflow","distance_from":"west","min_distance":0.7}
-/verify {"world":"test","instance":"spawn","alias":"overflow","distance_from":"east","min_distance":0.7}
-/verify {"world":"test","instance":"spawn","alias":"overflow","distance_from":"nw","min_distance":0.7}
-/verify {"world":"test","instance":"spawn","alias":"overflow","distance_from":"ne","min_distance":0.7}
-/verify {"world":"test","instance":"spawn","alias":"overflow","distance_from":"sw","min_distance":0.7}
-/verify {"world":"test","instance":"spawn","alias":"overflow","distance_from":"se","min_distance":0.7}
+/verify {"world":"test","instance":"spawn","alias":"overflow","distance_from":"first","min_distance":0.69999}
+/verify {"world":"test","instance":"spawn","alias":"overflow","distance_from":"north","min_distance":0.69999}
+/verify {"world":"test","instance":"spawn","alias":"overflow","distance_from":"south","min_distance":0.69999}
+/verify {"world":"test","instance":"spawn","alias":"overflow","distance_from":"west","min_distance":0.69999}
+/verify {"world":"test","instance":"spawn","alias":"overflow","distance_from":"east","min_distance":0.69999}
+/verify {"world":"test","instance":"spawn","alias":"overflow","distance_from":"nw","min_distance":0.69999}
+/verify {"world":"test","instance":"spawn","alias":"overflow","distance_from":"ne","min_distance":0.69999}
+/verify {"world":"test","instance":"spawn","alias":"overflow","distance_from":"sw","min_distance":0.69999}
+/verify {"world":"test","instance":"spawn","alias":"overflow","distance_from":"se","min_distance":0.69999}
 
 # A solid actor stops forward movement and permits sliding sideways
 /create {"world":"test","instance":"near","item":"adventurer","alias":"blocker","position":[-20,14.5]}
 /move {"world":"test","instance":"near","alias":"visitor","forward":1,"strafe":0}
 /time {"world":"test","instance":"near","args":"advance","ticks":4}
-/verify {"world":"test","instance":"near","alias":"visitor","position":[-20,15.55],"distance_from":"blocker","min_distance":0.7}
+/verify {"world":"test","instance":"near","alias":"visitor","position":[-20,15.1],"distance_from":"blocker","min_distance":0.58}
 /move {"world":"test","instance":"near","alias":"visitor","forward":1,"strafe":1}
 /time {"world":"test","instance":"near","args":"advance","ticks":1}
-/verify {"world":"test","instance":"near","alias":"visitor","position":[-19.682,15.232]}
+/verify {"world":"test","instance":"near","alias":"visitor","position":[-19.682,15.1]}
 
 # The pen blocks movement and ranged attacks. Its opening permits entry.
 /create {"world":"test","instance":"farm","item":"adventurer","alias":"farmer","position":[-18,1],"angle":-1.5707963}
@@ -183,13 +212,13 @@
 # Equal strength and zero strength both leave the first Poring in place.
 /move {"world":"test","instance":"crossing","alias":"runner","forward":1,"strafe":0}
 /time {"world":"test","instance":"crossing","args":"advance","ticks":5}
-/verify {"world":"test","instance":"crossing","alias":"runner","position":[-20,5.1],"hp":100}
+/verify {"world":"test","instance":"crossing","alias":"runner","position":[-20,4.65],"hp":100}
 /verify {"world":"test","instance":"crossing","alias":"poring1","position":[-20,4],"state":"guard"}
 /set {"world":"test","instance":"crossing","alias":"runner","stats":{"strength":0}}
 /move {"world":"test","instance":"crossing","alias":"runner","forward":1,"strafe":0}
 /time {"world":"test","instance":"crossing","args":"advance","ticks":2}
 /verify {"world":"test","instance":"crossing","alias":"poring1","position":[-20,4]}
-/verify {"world":"test","instance":"crossing","alias":"runner","position":[-20,5.1],"hp":100}
+/verify {"world":"test","instance":"crossing","alias":"runner","position":[-20,4.65],"hp":100}
 # Compare the displacement from one tick of contact at two strengths.
 /set {"world":"test","instance":"crossing","alias":"runner","stats":{"strength":2},"position":[-20,4.9]}
 /set {"world":"test","instance":"crossing","alias":"poring1","position":[-20,4]}
@@ -218,12 +247,12 @@
 /time {"world":"test","instance":"crossing","args":"advance","ticks":5}
 /move {"world":"test","instance":"crossing","alias":"runner","forward":1,"strafe":0}
 /time {"world":"test","instance":"crossing","args":"advance","ticks":5}
-/verify {"world":"test","instance":"crossing","alias":"runner","hp":100,"position":[-20,-6.0375]}
-/verify {"world":"test","instance":"crossing","alias":"poring1","state":"guard","hp":60,"distance_from":"runner","min_distance":0.7}
-/verify {"world":"test","instance":"crossing","alias":"poring2","state":"guard","hp":60,"distance_from":"poring1","min_distance":0.7}
-/verify {"world":"test","instance":"crossing","alias":"poring3","state":"guard","hp":60,"distance_from":"poring2","min_distance":0.7}
-/verify {"world":"test","instance":"crossing","alias":"poring4","state":"guard","hp":60,"distance_from":"poring3","min_distance":0.7}
-/verify {"world":"test","instance":"crossing","alias":"poring4","position":[-20,-10.1]}
+/verify {"world":"test","instance":"crossing","alias":"runner","hp":100,"position":[-20,-6.15]}
+/verify {"world":"test","instance":"crossing","alias":"poring1","state":"guard","hp":60,"distance_from":"runner","min_distance":0.63999}
+/verify {"world":"test","instance":"crossing","alias":"poring2","state":"guard","hp":60,"distance_from":"poring1","min_distance":0.69999}
+/verify {"world":"test","instance":"crossing","alias":"poring3","state":"guard","hp":60,"distance_from":"poring2","min_distance":0.69999}
+/verify {"world":"test","instance":"crossing","alias":"poring4","state":"guard","hp":60,"distance_from":"poring3","min_distance":0.69999}
+/verify {"world":"test","instance":"crossing","alias":"poring4","position":[-20,-9.7625]}
 
 # A peaceful guard blocks the first leg of the Village patrol. The patrol must
 # pass it, visit the other corners and complete a lap without pushing the guard.
@@ -231,7 +260,7 @@
 /create {"world":"test","instance":"blocked_patrol","alias":"patrol","item":"patrol","position":[-11,1],"route":[[-11,1],[-11,5],[-13,5],[-13,1]]}
 /create {"world":"test","instance":"blocked_patrol","alias":"guard","item":"guard","position":[-11,3],"peaceful":true}
 /time {"world":"test","instance":"blocked_patrol","args":"advance","ticks":28}
-/verify {"world":"test","instance":"blocked_patrol","alias":"patrol","state":"patrol","position":[-11,5],"distance_from":"guard","min_distance":0.7}
+/verify {"world":"test","instance":"blocked_patrol","alias":"patrol","state":"patrol","position":[-11,5],"distance_from":"guard","min_distance":0.69999}
 /time {"world":"test","instance":"blocked_patrol","args":"advance","ticks":10}
 /verify {"world":"test","instance":"blocked_patrol","alias":"patrol","position":[-13,5]}
 /time {"world":"test","instance":"blocked_patrol","args":"advance","ticks":20}
@@ -243,7 +272,7 @@
 # Move the guard onto a waypoint. The patrol must continue past that corner.
 /set {"world":"test","instance":"blocked_patrol","alias":"guard","position":[-13,1]}
 /time {"world":"test","instance":"blocked_patrol","args":"advance","ticks":54}
-/verify {"world":"test","instance":"blocked_patrol","alias":"patrol","state":"patrol","position":[-11,1],"distance_from":"guard","min_distance":0.7}
+/verify {"world":"test","instance":"blocked_patrol","alias":"patrol","state":"patrol","position":[-11,1],"distance_from":"guard","min_distance":0.69999}
 /verify {"world":"test","instance":"blocked_patrol","alias":"guard","position":[-13,1],"hp":60}
 /time {"world":"test","instance":"blocked_patrol","args":"advance","ticks":5}
 /verify {"world":"test","instance":"blocked_patrol","alias":"patrol","position":[-11,2],"state":"patrol"}

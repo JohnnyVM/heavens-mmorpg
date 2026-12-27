@@ -29,7 +29,10 @@ async function main(): Promise<void> {
     const metrics = element('metrics');
     const controls = element('controls');
     const cameraButton = element<HTMLButtonElement>('camera');
-    const crosshair = element('crosshair');
+    const aimGuide = element('aim-guide');
+    const attackEffect = element('attack-effect');
+    const slowed = element('slowed');
+    let attackTick = -1;
     const prompt = element('talk-prompt');
     const overlay = element('performance');
     const frameRate = element('frame-rate');
@@ -92,7 +95,7 @@ async function main(): Promise<void> {
     cameras.startObserver();
 
     function updateDebug(): void {
-        world.debug(role === 'observer' && geometry.checked, role === 'observer' && markers.checked);
+        world.debug(role !== 'player' && geometry.checked, role === 'observer' && markers.checked);
     }
     function updateTouchControls(): void {
         const touchPlayer = touchDevice.matches && (role === null || role === 'player');
@@ -115,7 +118,7 @@ async function main(): Promise<void> {
         mode.textContent = role === 'observer' ? 'Observer · Free camera' : cameras.mode === 'third_person' ? 'Player · Third person' : 'Player · First person';
         cameraButton.hidden = role !== 'superuser';
         cameraButton.textContent = cameras.mode === 'third_person' ? 'First person (C)' : 'Third person (C)';
-        crosshair.hidden = !joined || snapshot?.controlled_id == null || role === 'observer' ||
+        aimGuide.hidden = !joined || snapshot?.controlled_id == null || role === 'observer' ||
             cameras.mode !== 'first_person' || !dialogue.hidden || !hud.hidden;
         const player = snapshot?.entities.find(entity => entity.id === snapshot?.controlled_id);
         prompt.hidden = !player?.adventurer?.can_talk || !dialogue.hidden || !terminal.hidden ||
@@ -256,7 +259,22 @@ async function main(): Promise<void> {
         }
         if (status?.dialogue) feedback.textContent = '';
         if (!controlled && role !== 'observer') feedback.textContent = 'Another controller has taken over this NPC.';
-        crosshair.style.color = last?.result === 'hit' && frame.tick - last.tick < 4 ? '#ff866a' : 'white';
+        slowed.hidden = !controlled || !player.slowed;
+        const attack = player.attack;
+        if (controlled && attack && frame.tick - attack.tick < 3 && attack.tick !== attackTick) {
+            attackTick = attack.tick;
+            const weapon = player.character?.equipment.right;
+            const effect = attack.kind === 'melee' || attack.kind === 'heavy_strike'
+                ? weapon === 'dagger' || weapon === 'sword' ? 'slash' : 'blunt'
+                : attack.kind === 'ranged' || attack.kind === 'double_shot' ? 'arrow' : attack.kind;
+            attackEffect.dataset.kind = effect;
+            attackEffect.getAnimations().forEach(animation => animation.cancel());
+            attackEffect.animate([
+                { opacity: 0, transform: 'translate(-50%, -50%) scale(.3)' },
+                { opacity: .9, transform: 'translate(-50%, -50%) scale(1)', offset: .35 },
+                { opacity: 0, transform: 'translate(-50%, -50%) scale(1.35)' },
+            ], { duration: 270, easing: 'ease-out' });
+        }
     }
     function toggleCamera(): void {
         if (role !== 'superuser') return;
@@ -307,7 +325,7 @@ async function main(): Promise<void> {
             connectPanel.hidden = true;
             hud.hidden = role === 'player';
             resume.hidden = role === 'observer';
-            debugPanel.hidden = role !== 'observer';
+            debugPanel.hidden = role === 'player';
             combat.hidden = role === 'observer';
             updateDebug();
             updateHud();
@@ -401,7 +419,8 @@ async function main(): Promise<void> {
             world.attachCamera(cameras.camera);
             cameras.startObserver();
             if (document.pointerLockElement) document.exitPointerLock();
-            hud.hidden = crosshair.hidden = notice.hidden = dialogue.hidden = combat.hidden = true;
+            attackTick = -1;
+            hud.hidden = aimGuide.hidden = slowed.hidden = notice.hidden = dialogue.hidden = combat.hidden = true;
             overlay.hidden = prompt.hidden = invitation.hidden = true;
             connectPanel.hidden = false;
             playerButton.disabled = observerButton.disabled = superuserButton.disabled = renderFailed;
@@ -528,9 +547,11 @@ async function main(): Promise<void> {
             mapInfo.textContent = snapshot.map_id + ' / ' + (player?.zone ?? snapshot.instance_id);
             positionInfo.textContent = 'XYZ ' + position.map(value => value.toFixed(2)).join('  ');
         }
+        aimGuide.hidden = !input.drawing || cameras.mode !== 'first_person';
         world.update(dt, control.viewedId, cameras.mode === 'first_person', input.drawing && input.bow);
         cameras.update(dt, world.position(control.viewedId));
         try {
+            world.renderDamage(cameras.camera);
             world.renderer.render(world.scene, cameras.camera);
         } catch (error) {
             renderFailed = true;

@@ -14,7 +14,7 @@ Follow the road around the fountain to the training yard on the east side of tow
 
 Press I and equip the bow. After the four-second swap, stand on the 5 m line facing the bullseye. Hold the right mouse button, drag upward and release. A longer line increases damage and range. Open the crystal book in the inventory for spell examples. Equip it again to cast.
 
-Fight Porings in the Meadow or Porings and cockroaches in the sewer to earn XP and gold. Talk to the smith opposite the pump house to buy a sword, longbow or wand for 50 gold each. Press Esc in town to spend points and choose a class at level 5. See the [combat rules](server.md#combat-and-gestures) for costs, targeting and cooldowns.
+Fight Porings in the Meadow or Porings and cockroaches in the sewer to earn XP and gold. Talk to the smith opposite the pump house to buy a sword, longbow or wand for 50 gold each. Press Esc in town to spend points and choose a class at level 5. See the [combat rules](combat.md) for costs, targeting and cooldowns.
 
 ## Start natively on Windows
 

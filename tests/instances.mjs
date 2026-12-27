@@ -144,7 +144,7 @@ try {
     const joined = await snapshot(arena, s => entity(s, visitor.id));
     const a = entity(joined, arena.id).position;
     const b = entity(joined, visitor.id).position;
-    assert.ok(Math.hypot(a[0] - b[0], a[2] - b[2]) >= 0.7 - 1e-5);
+    assert.ok(Math.hypot(a[0] - b[0], a[2] - b[2]) >= 0.58 - 1e-5);
     await command(arena, '/aim ' + JSON.stringify({ angle: Math.atan2(a[0] - b[0], a[2] - b[2]) }));
     await command(arena, '/talk');
     await run('/time {"world":"test","instance":"arena","args":"advance","ticks":1}');
