@@ -1,25 +1,9 @@
 """Exercise two real browser players against a running local game server."""
-import argparse
-import json
 from pathlib import Path
 import tempfile
 
 from playwright.sync_api import sync_playwright
-
-
-def start(page, url):
-    messages = []
-    wasm = []
-    page.on("websocket", lambda ws: ws.on("framereceived", lambda frame: messages.append(json.loads(frame))))
-    page.on("response", lambda response: wasm.append(response.status) if response.url.endswith("/world-display.wasm") else None)
-    page.goto(url, wait_until="domcontentloaded")
-    page.wait_for_function("!document.getElementById('player').disabled", timeout=45000)
-    assert wasm == [200], f"WebAssembly response: {wasm}"
-    page.get_by_role("button", name="Join as player").click()
-    page.locator("#combat").wait_for(state="visible", timeout=15000)
-    page.wait_for_function("document.getElementById('metrics').textContent.includes('Position')")
-    player_id = next(m["npc_id"] for m in messages if m["type"] == "joined")
-    return messages, player_id
+from browser_common import browser_options, launch, start
 
 
 def entity(messages, player_id):
@@ -38,12 +22,9 @@ def wait_for(page, predicate, timeout_ms=10000):
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--url", default="http://localhost:5173")
-    parser.add_argument("--channel", default="chrome")
-    args = parser.parse_args()
+    args = browser_options(__doc__)
     with sync_playwright() as playwright:
-        browser = playwright.chromium.launch(channel=args.channel, headless=False)
+        browser = launch(playwright, args)
         first = browser.new_page(viewport={"width": 1000, "height": 700})
         second = browser.new_page(viewport={"width": 1000, "height": 700})
         try:
