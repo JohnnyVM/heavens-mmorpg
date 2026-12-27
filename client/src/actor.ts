@@ -195,9 +195,7 @@ export class Actor {
                 const height = this.attackHeight - 1.34;
                 if (firstPerson) {
                     hand.position.set(.56 * Math.sin(angle), -.31 + height * .32, -.56 * Math.cos(angle));
-                    hand.rotation.set(-Math.PI / 2, 0, 0);
-                    hand.quaternion.premultiply(new THREE.Quaternion().setFromAxisAngle(
-                        new THREE.Vector3(0, 1, 0), -angle));
+                    hand.rotation.set(.12, -angle, -Math.PI / 2);
                 } else {
                     this.torso!.rotation.y = -angle * .5 * weight;
                     arm.rotation.set((Math.PI / 2 + Math.atan2(height, .8)) * weight, -angle * .5 * weight, 0);
