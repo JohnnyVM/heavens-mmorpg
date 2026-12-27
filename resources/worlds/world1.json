@@ -1,1 +1,7 @@
-{"entry":"village","instances":{"village":"village"}}
+{
+  "entry": "village",
+  "instances": {
+    "village": "village",
+    "sewer": "sewer"
+  }
+}

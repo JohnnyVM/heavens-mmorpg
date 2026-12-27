@@ -103,7 +103,9 @@ def generate(name):
     flowers = material("Geraniums", [0.64, 0.035, 0.016])
     pasture = material("Pasture", [0.37, 0.51, 0.18])
     for area in data["areas"]:
-        if area["kind"] == "safe":
+        if area["kind"] == "safe" and name == "village":
+            rect("Safe zone", {"min": [-33, 8], "max": [11, 27]}, 0, 0.015, safe, top_only=True)
+        elif area["kind"] == "safe" and name != "sewer":
             rect("Safe zone", area, 0, 0.015, safe, top_only=True)
         elif area["kind"] == "training":
             rect("Training yard", area, 0, 0.015, material("Packed sand", [0.61, 0.43, 0.24]), top_only=True)
@@ -114,7 +116,7 @@ def generate(name):
             for distance in (5, 10, 14):
                 mark = z + distance
                 box(f"{distance} m", x-1.6, x+1.6, 0, 0.023, mark-0.04, mark+0.04, stripe, top_only=True)
-        elif area["kind"] == "pasture":
+        elif area["kind"] == "pasture" and name != "sewer":
             rect("Pasture", area, 0, 0.012, pasture, top_only=True)
     straw = material("Gilding", [0.78, 0.48, 0.15])
     def cottage(label, x, end_x, z, end_z, height):
@@ -242,6 +244,49 @@ def generate(name):
                         box(label, px + 0.2, px + spacing, y, y + 0.16, pz + 0.045, pz + 0.155, wood, open_axis=0)
                     else:
                         box(label, px + 0.045, px + 0.155, y, y + 0.16, pz + 0.2, pz + spacing, wood, open_axis=2)
+        elif obstacle.get("kind") == "wall":
+            rect(label, obstacle, 0, obstacle["height"], brick)
+        elif obstacle.get("kind") == "fountain":
+            water = material("Water", [0.09, 0.38, 0.47])
+            rect(label, obstacle, 0, .48, stone)
+            box(None,x+.12,end_x-.12,.48,.51,z+.12,end_z-.12,water)
+            for a,b in [(x,x+.12),(end_x-.12,end_x)]:
+                box(None,a,b,.48,.65,z,end_z,stone)
+            for a,b in [(z,z+.12),(end_z-.12,end_z)]:
+                box(None,x+.12,end_x-.12,.48,.65,a,b,stone)
+            cx,cz = (x+end_x)/2,(z+end_z)/2
+            box(None,cx-.21,cx+.21,.51,1.3,cz-.21,cz+.21,stone)
+            box(None,cx-.46,cx+.46,1.3,1.48,cz-.46,cz+.46,stone)
+            box(None,cx-.4,cx+.4,1.48,1.5,cz-.4,cz+.4,water)
+            box(None,cx-.1,cx+.1,1.5,1.88,cz-.1,cz+.1,stone)
+        elif obstacle.get("kind") == "pump_house":
+            rect(label, obstacle, 0, 2.85, brick)
+            if x == -28:
+                box(None,-28.3,-21.7,2.85,3.15,9.7,14.4,trim)
+                box(None,-28.1,-21.9,3.15,3.5,10,14,tile)
+                box(None,-26.5,-23.5,2.48,2.85,13.8,14.15,wood)
+                for px in (-26.5,-23.5):
+                    box(None,px-.12,px+.12,0,2.48,13.8,14.15,wood)
+                box(None,-27.65,-26.8,3.5,4.2,10.5,11.4,iron)
+                for y in (.8,1.8,2.5):
+                    box(None,-28,-26.4,y,y+.12,13.95,14.15,iron)
+        elif obstacle.get("kind") == "gate":
+            rect(label, obstacle, 0, 3.6, stone)
+            box(None,x-.15,end_x+.15,3.6,3.9,z-.15,end_z+.15,trim)
+            if x == -23:
+                box(None,-23,-17,3.13,3.55,8.35,8.65,wood)
+                for px in (-22,-18):
+                    box(None,px-.36,px+.36,1.7,3.19,8.65,8.77,tile)
+        elif obstacle.get("kind") == "smithy":
+            cottage(label, x, end_x, z, end_z, obstacle["height"])
+            box(None,-30,-24,2.45,2.63,17.1,19,wood)
+            for px in (-29.9,-24.1):
+                box(None,px-.1,px+.1,0,2.45,17.2,17.4,trim)
+            box(None,-29.3,-27.4,0,.7,17.6,18.9,brick)
+            box(None,-29.15,-27.55,.7,.76,17.7,18.8,material("Embers",[.98,.17,.025]))
+            box(None,-27.1,-26.4,0,.6,17.9,18.6,trim)
+            box(None,-27.03,-26.47,.6,.83,18,18.5,iron)
+            box(None,-27.2,-26.3,.83,.97,17.91,18.59,iron)
         elif obstacle.get("kind") == "cottage":
             cottage(label, x, end_x, z, end_z, obstacle["height"])
         else:
@@ -255,6 +300,27 @@ def generate(name):
                 box(None,x+.54,end_x-.54,.91,2.04,end_z+.05,end_z+.07,wood)
                 box(None,x+.94,x+1.06,1.12,1.85,end_z+.07,end_z+.09,straw)
                 box(None,x+.69,x+1.31,1.42,1.54,end_z+.07,end_z+.09,straw)
+    if name == "sewer":
+        box("Ceiling",-30,30,4,4.3,-30,38,stone)
+        channel = material("Water", [.055,.23,.24])
+        for lo,hi in ((-19,-15),(15,19)):
+            box(None,lo,hi,0,.055,-19,19,channel,top_only=True)
+            for a,b in ((lo-2,lo),(hi,hi+2)):
+                box(None,a,b,0,.13,-19,19,stone)
+            box(None,-15,15,0,.055,lo,hi,channel,top_only=True)
+            for a,b in ((lo-2,lo),(hi,hi+2)):
+                box(None,-15,15,0,.13,a,b,stone)
+        for z in range(-27,27,3):
+            for x in (-28.7,28.7):
+                box(None,x-.21,x+.21,2.85,3.35,z,z+3,iron)
+                box(None,x-.25,x+.25,2.8,3.4,z,z+.16,trim)
+        for z in (-27,24):
+            for x in (-17,17):
+                for i in range(-5,6):
+                    box(None,x+i*.32-.04,x+i*.32+.04,.08,2.5,z,z+.12,iron)
+                box(None,x-1.65,x+1.65,2.43,2.6,z,z+.18,iron)
+        for i in range(6):
+            box(None,-1.7,1.7,0,.1*(i+1),34.8+i*.35,35.15+i*.35,stone)
     for mat, geometry in batches.items():
         emit(document["materials"][mat]["name"], mat, *geometry)
     x0,z0 = data["bounds"]["min"]
@@ -276,5 +342,5 @@ def generate(name):
 
 
 if __name__ == "__main__":
-    for name in ("test_world", "village"):
+    for name in ("test_world", "village", "sewer"):
         generate(name)

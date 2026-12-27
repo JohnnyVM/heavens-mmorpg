@@ -298,7 +298,7 @@ function landscape(scene: THREE.Scene, definition: MapDefinition) {
     for (let i = 0; i < 32000; i++) {
         const x = bounds.min[0] + rng() * (bounds.max[0] - bounds.min[0]);
         const z = bounds.min[1] + rng() * (bounds.max[1] - bounds.min[1]);
-        if (areas.some(r => (r.kind === 'safe' || r.kind === 'training') && contains(r, x, z)) || obstacles.some(r => contains(r, x, z))) continue;
+        if (areas.some(r => (r.kind === 'training' || (r.kind === 'safe' && (definition.id !== 'village' || (x >= -33 && x <= 11 && z <= 27)))) && contains(r, x, z)) || obstacles.some(r => contains(r, x, z))) continue;
         if (definition.id === 'village' && Math.abs(x - roadX) < 1.9) continue;
         const size = 0.4 + rng() * 0.85;
         const color = rng() > 0.45 ? 0x667637 : 0x9b9e50;
@@ -326,9 +326,47 @@ function landscape(scene: THREE.Scene, definition: MapDefinition) {
 }
 
 export function decorate(scene: THREE.Scene, map: THREE.Object3D, definition: MapDefinition) {
-    scene.background = sky();
-    scene.fog = new THREE.FogExp2(0xb9cbd6, 0.009);
-    scene.add(new THREE.HemisphereLight(0xfff9ef, 0xb9aa97, 1.6));
+    const underground = definition.id === 'sewer';
+    if (underground) {
+        scene.background = new THREE.Color(0x101c20);
+        scene.fog = new THREE.FogExp2(0x152225, .047);
+        scene.add(new THREE.HemisphereLight(0xbad7d5, 0x7d7e71, .58));
+        const lamps = [[-3.8, 33], [3.8, 28], [1.2, 23], [-3.2, -23], [3.2, -23], [-23, 3.2], [23, 3.2]];
+        for (const x of [-1, 1]) {
+            for (const z of [-1, 1]) {
+                lamps.push([x * 9.3, z * 7], [x * 28.5, z * 12], [x * 7, z * 9.3], [x * 12, z * 3.3]);
+            }
+        }
+        const glass = new THREE.MeshBasicMaterial({ color: 0xffc064 });
+        const cage = new THREE.MeshStandardMaterial({ color: 0x312922 });
+        for (const [x, z] of lamps) {
+            const lamp = new THREE.Group();
+            lamp.position.set(x, 2.45, z);
+            lamp.add(new THREE.Mesh(new THREE.CylinderGeometry(.13, .13, .37, 8), glass));
+            for (const y of [-.21, .21]) {
+                const rim = new THREE.Mesh(new THREE.CylinderGeometry(.18, .18, .07, 8), cage);
+                rim.position.y = y;
+                lamp.add(rim);
+            }
+            const light = new THREE.PointLight(0xffaf52, 33, 12);
+            const wall = definition.obstacles.find(o => contains(o, x, z, .6));
+            if (wall) {
+                const dx = x - Math.max(wall.min[0], Math.min(wall.max[0], x));
+                const dz = z - Math.max(wall.min[1], Math.min(wall.max[1], z));
+                light.position.set(dx * 1.8, -.15, dz * 1.8);
+                const bracket = new THREE.Mesh(new THREE.BoxGeometry(.09, .09, .09), cage);
+                bracket.scale.set(1 + Math.abs(dx) * 12, 1, 1 + Math.abs(dz) * 12);
+                bracket.position.set(-dx / 2, 0, -dz / 2);
+                lamp.add(bracket);
+            }
+            lamp.add(light);
+            scene.add(lamp);
+        }
+    } else {
+        scene.background = sky();
+    }
+    if (!underground) scene.fog = new THREE.FogExp2(0xb9cbd6, 0.009);
+    if (!underground) scene.add(new THREE.HemisphereLight(0xfff9ef, 0xb9aa97, 1.6));
     const sun = new THREE.DirectionalLight(0xffedce, 2.4);
     sun.position.set(-15, 24, 10);
     sun.castShadow = true;
@@ -339,7 +377,7 @@ export function decorate(scene: THREE.Scene, map: THREE.Object3D, definition: Ma
     sun.shadow.bias = -0.0002;
     const daylight = new THREE.Group();
     daylight.add(sun, sun.target);
-    scene.add(daylight);
+    if (!underground) scene.add(daylight);
     const lawn = grass(), stone = paving(false);
     const ground = new THREE.MeshStandardMaterial({ map: lawn });
     const roadStone = new THREE.MeshStandardMaterial({ map: stone });
@@ -367,7 +405,28 @@ export function decorate(scene: THREE.Scene, map: THREE.Object3D, definition: Ma
         }
         const zone = definition.zones.find(zone => zone.name === child.name);
         if (zone) {
-            surface(child, ground, 5);
+            surface(child, underground ? roadStone : ground, 5);
+        } else if (source.name === 'Water') {
+            const ripple = canvas(256);
+            ripple.fillStyle = '#accdd4';
+            ripple.fillRect(0, 0, 256, 256);
+            const rng = random(18);
+            for (let i = 0; i < 180; i++) {
+                const x = rng() * 256, y = rng() * 256;
+                ripple.strokeStyle = i % 2 ? '#f5ffffa0' : '#29525680';
+                ripple.lineWidth = .5 + rng() * 2;
+                ripple.beginPath();
+                ripple.moveTo(x, y);
+                ripple.quadraticCurveTo(x + 16, y + 5, x + 24 + rng() * 40, y);
+                ripple.stroke();
+            }
+            source.map = texture(ripple);
+            surface(child, source, 3.6);
+            source.roughness = .18;
+            source.metalness = .22;
+            source.emissive.setHex(0x0b282b);
+        } else if (source.name === 'Embers') {
+            source.emissive.setHex(0xff3404);
         } else if (child.name === 'Training_yard') {
             surface(child, yard, 5);
         } else if (/^\d+_m$/.test(child.name)) {
@@ -391,11 +450,49 @@ export function decorate(scene: THREE.Scene, map: THREE.Object3D, definition: Ma
             surface(child, pasture, 4);
         }
     });
+    function sign(text: string, x: number, y: number, z: number, width: number, yaw = 0) {
+        const label = canvas(512);
+        const height = Math.round(512 * .44 / width);
+        label.canvas.height = height;
+        label.fillStyle = '#3a251a';
+        label.fillRect(0, 0, 512, height);
+        label.strokeStyle = '#ceaa69';
+        label.lineWidth = 12;
+        label.strokeRect(9, 9, 494, height - 18);
+        label.fillStyle = '#ffe5ae';
+        label.font = 'bold ' + Math.round(height * .64) + 'px Georgia';
+        label.textAlign = 'center';
+        label.textBaseline = 'middle';
+        label.fillText(text, 256, height / 2, 450);
+        const board = new THREE.Mesh(new THREE.PlaneGeometry(width, .44),
+            new THREE.MeshBasicMaterial({ map: texture(label) }));
+        board.position.set(x, y, z);
+        board.rotation.y = yaw;
+        scene.add(board);
+    }
+    if (underground) {
+        sign('Town', 0, 2.6, 36.9, 2, Math.PI);
+        return daylight;
+    }
+    if (definition.id === 'village') {
+        sign('Sewer', -25, 2.68, 14.19, 2.35);
+        sign('Meadow', -20, 3.34, 8.67, 2.7);
+        sign('Weapons', -26.9, 2.53, 17.04, 2.4, Math.PI);
+        sign('Training', -6.9, 2.3, 16, 2.5, -Math.PI / 2);
+        const pool = new THREE.MeshStandardMaterial({ color: 0x8dd3eb, transparent: true, opacity: .63 });
+        for (let i = 0; i < 10; ++i) {
+            const angle = i * Math.PI / 5;
+            const stream = new THREE.CatmullRomCurve3([0, .35, .7, 1].map(t =>
+                new THREE.Vector3(-16.75 + Math.cos(angle) * (.08 + t * .87),
+                    1.86 + .53 * Math.sin(t * Math.PI) - t * 1.33, 16 + Math.sin(angle) * (.08 + t * .87))));
+            scene.add(new THREE.Mesh(new THREE.TubeGeometry(stream, 16, .025, 6), pool));
+        }
+    }
     const safe = definition.areas.find(area => area.kind === 'safe');
     const spawn = definition.areas.find(area => area.kind === 'spawn');
     if (definition.id === 'village' && safe && spawn) {
         const x = (spawn.min[0] + spawn.max[0]) / 2;
-        for (const [start, end] of [[definition.bounds.min[1], safe.min[1]], [safe.max[1], definition.bounds.max[1]]]) {
+        for (const [start, end] of [[definition.bounds.min[1], safe.min[1]], [27, definition.bounds.max[1]]]) {
             const geometry = new THREE.PlaneGeometry(3.8, end-start);
             geometry.rotateX(-Math.PI / 2);
             geometry.translate(x, 0.008, (start+end)/2);
@@ -406,7 +503,7 @@ export function decorate(scene: THREE.Scene, map: THREE.Object3D, definition: Ma
         }
     }
     for (const { min, max, kind } of definition.areas) {
-        if (kind !== 'safe') continue;
+        if (kind !== 'safe' || definition.id === 'village') continue;
         const [x0, z0] = min, [x1, z1] = max;
         const inset = 0.08;
         const ring = new THREE.BufferGeometry();

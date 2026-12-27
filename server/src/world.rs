@@ -18,7 +18,24 @@ use monsters::Monster;
 use orders::{Input, Orders};
 use serde::Deserialize;
 use serde_json::{json, Value};
-use std::collections::{BTreeMap, VecDeque};
+use std::{
+    collections::{BTreeMap, VecDeque},
+    sync::{Arc, Mutex},
+};
+
+#[derive(Clone, Default)]
+pub struct WorldActors {
+    next_id: Arc<Mutex<u32>>,
+    parties: party::Parties,
+}
+
+impl Instance {
+    fn allocate(&self) -> Result<u32> {
+        let mut id = self.next_id.lock().unwrap();
+        *id = id.checked_add(1).ok_or("entity ID limit reached")?;
+        Ok(*id)
+    }
+}
 
 pub const TICK_HZ: u32 = 10;
 const DT: f32 = 1.0 / TICK_HZ as f32;
@@ -96,7 +113,19 @@ struct Obstacle {
 }
 
 #[derive(Clone, Debug, Deserialize)]
+struct Passage {
+    #[serde(flatten)]
+    door: Rect,
+    destination: String,
+    arrival: [f32; 2],
+    angle: f32,
+    #[serde(default)]
+    return_on_death: bool,
+}
+
+#[derive(Clone, Debug, Deserialize)]
 struct Map {
+    passage: Option<Passage>,
     id: String,
     revision: u32,
     bounds: Rect,
@@ -151,7 +180,17 @@ impl Map {
             }
             north = area.min[1];
         }
-        north == self.bounds.min[1]
+        self.passage.as_ref().is_none_or(|p| {
+            self.walkable(p.arrival)
+                && self.safe(p.arrival)
+                && !p.door.contains(p.arrival, 0.)
+                && valid_angle(p.angle)
+                && self.safe(p.door.min)
+                && self.safe(p.door.max)
+                && self.walkable(p.door.min)
+                && self.walkable(p.door.max)
+                && (0..2).all(|i| p.door.min[i] < p.door.max[i])
+        }) && north == self.bounds.min[1]
             && self.bounds.min[0] < self.bounds.max[0]
             && self
                 .obstacles
@@ -227,11 +266,17 @@ pub enum Controller {
     User(u32),
 }
 
+pub struct Traveler {
+    id: u32,
+    entity: Box<dyn Entity>,
+    tick: u64,
+}
+
 pub struct Instance {
     map: Map,
     spawn: [f32; 2],
     tick: u64,
-    next_id: u32,
+    next_id: Arc<Mutex<u32>>,
     entities: Entities,
     pending: Orders,
     conversations: BTreeMap<u32, conversation::Conversation>,
@@ -242,7 +287,12 @@ pub struct Instance {
 }
 
 impl Instance {
+    #[cfg(test)]
     pub fn new(definition: Definition, data: &[u8]) -> Result<Self> {
+        Self::with_actors(definition, data, WorldActors::default())
+    }
+
+    pub fn with_actors(definition: Definition, data: &[u8], actors: WorldActors) -> Result<Self> {
         let map: Map = serde_json::from_slice(data).map_err(|e| e.to_string())?;
         if map.id != definition.map
             || !map.valid()
@@ -255,11 +305,11 @@ impl Instance {
             map,
             spawn: definition.spawn,
             tick: 0,
-            next_id: 1,
+            parties: actors.parties,
+            next_id: actors.next_id,
             entities: BTreeMap::new(),
             pending: Orders::default(),
             conversations: BTreeMap::new(),
-            parties: party::Parties::default(),
             projectiles: Vec::new(),
             projectile_impacts: VecDeque::new(),
             next_projectile_id: 1,
@@ -281,7 +331,11 @@ impl Instance {
             .ok_or_else(|| format!("unknown entity {alias}"))
     }
 
-    fn create(&mut self, mut placement: Placement, spawn: bool) -> Result<u32> {
+    fn create(&mut self, placement: Placement, spawn: bool) -> Result<u32> {
+        self.place(self.allocate()?, placement, spawn)
+    }
+
+    fn place(&mut self, id: u32, mut placement: Placement, spawn: bool) -> Result<u32> {
         validate_name(&placement.alias)?;
         if self.find(&placement.alias).is_some() {
             return Err(format!("duplicate alias {}", placement.alias));
@@ -320,7 +374,7 @@ impl Instance {
                 Box::new(Npc::new(placement))
             }
             (Item::Dummy | Item::Bullseye, None) => Box::new(entity::Practice::new(placement)),
-            (Item::Guard, None) => Box::new(Monster::new(placement, None)),
+            (Item::Guard | Item::Cockroach, None) => Box::new(Monster::new(placement, None)),
             (Item::Patrol, Some(route))
                 if (2..=256).contains(&route.len())
                     && route[0] == placement.position
@@ -349,28 +403,19 @@ impl Instance {
         } else if !entity::free(&self.entities, body.position, None) {
             return Err("placement overlaps a living actor".into());
         }
-        let id = self.next_id;
-        self.next_id = id.checked_add(1).ok_or("entity ID limit reached")?;
         entity.assign(entity.default_controller(), self.tick);
         self.entities.insert(id, entity);
         Ok(id)
     }
 
     pub fn login(&mut self) -> Result<u32> {
-        if self
-            .entities
-            .values()
-            .filter(|entity| entity.body().owner.is_some())
-            .count()
-            >= 32
-        {
-            return Err("instance full".into());
-        }
-        let mut alias = format!("novice-{}", self.next_id);
+        let id = self.allocate()?;
+        let mut alias = format!("novice-{id}");
         while self.find(&alias).is_some() {
             alias.push('_');
         }
-        let id = self.create(
+        self.place(
+            id,
             Placement {
                 item: Item::Adventurer,
                 alias,
@@ -475,12 +520,18 @@ impl Instance {
         }
         self.end_conversation(id);
         self.parties.leave(id);
-        self.entities.remove(&id);
+        self.detach(id);
+    }
+
+    fn detach(&mut self, id: u32) -> Box<dyn Entity> {
+        self.projectiles.retain(|p| p.source != id);
+        let entity = self.entities.remove(&id).unwrap();
         self.pending.clear(id);
         for entity in self.entities.values_mut() {
             entity.forget(id);
             entity.body_mut().combat.forget(id);
         }
+        entity
     }
 
     fn patch(&mut self, id: u32, p: Patch) -> Result<()> {
@@ -632,7 +683,13 @@ impl Instance {
         self.tick += 1;
         for id in self.entities.keys().copied().collect::<Vec<_>>() {
             let mut entity = self.entities.remove(&id).unwrap();
-            entity.advance(&self.map, &mut self.entities, self.tick);
+            let body = entity.body();
+            let returning = body.owner.is_some()
+                && body.combat.health.hp == 0
+                && self.map.passage.as_ref().is_some_and(|p| p.return_on_death);
+            if !returning {
+                entity.advance(&self.map, &mut self.entities, self.tick);
+            }
             if entity.body().controller == Some(Controller::Script) && !self.busy(id) {
                 entity.follow_route(&self.map, &self.entities, self.tick);
             }
@@ -641,6 +698,86 @@ impl Instance {
         self.advance_projectiles();
         self.advance_autonomous();
         self.check_conversations();
+    }
+
+    fn destination(&self, id: u32) -> Option<&str> {
+        let passage = self.map.passage.as_ref()?;
+        let body = self.entities.get(&id)?.body();
+        if body.owner != Some(id) || body.controller != Some(Controller::User(id)) {
+            return None;
+        }
+        let health = &body.combat.health;
+        let crossing = if health.hp == 0 {
+            passage.return_on_death && self.tick >= health.respawn_at
+        } else {
+            passage.door.contains(body.position, 0.)
+        };
+        crossing.then_some(&passage.destination)
+    }
+
+    pub fn destinations(&self) -> BTreeMap<u32, String> {
+        self.entities
+            .keys()
+            .filter_map(|&id| self.destination(id).map(|name| (id, name.to_owned())))
+            .collect()
+    }
+
+    pub fn depart(&mut self, id: u32) -> Option<Traveler> {
+        self.destination(id)?;
+        self.end_conversation(id);
+        self.pending.clear(id);
+        Some(Traveler {
+            id,
+            entity: self.detach(id),
+            tick: self.tick,
+        })
+    }
+
+    pub fn arrive(
+        &mut self,
+        mut traveler: Traveler,
+        paused: bool,
+    ) -> std::result::Result<(), Traveler> {
+        let body = traveler.entity.body_mut();
+        let defeated = body.combat.health.hp == 0;
+        if (paused && !defeated) || self.find(&body.alias).is_some() {
+            return Err(traveler);
+        }
+        let Some(passage) = &self.map.passage else {
+            return Err(traveler);
+        };
+        let original = body.spawn;
+        body.spawn = if defeated {
+            self.spawn
+        } else {
+            passage.arrival
+        };
+        let position = body.spawn_position(&self.map, &self.entities);
+        body.spawn = self.spawn;
+        let Some(position) =
+            position.filter(|&p| self.map.safe(p) && !passage.door.contains(p, 0.))
+        else {
+            body.spawn = original;
+            return Err(traveler);
+        };
+        body.position = position;
+        body.yaw = if defeated { 0. } else { passage.angle };
+        body.movement = None;
+        if defeated {
+            body.revive();
+        } else {
+            body.combat.change_clock(traveler.tick, self.tick);
+        }
+        self.entities.insert(traveler.id, traveler.entity);
+        Ok(())
+    }
+
+    pub fn restore(&mut self, mut traveler: Traveler) {
+        let body = traveler.entity.body_mut();
+        body.movement = None;
+        body.combat
+            .report(self.tick, "travel", "unavailable", None, 0);
+        self.entities.insert(traveler.id, traveler.entity);
     }
 
     pub fn snapshot(&self, alias: &str, paused: bool, revision: u64) -> Snapshot {
@@ -663,7 +800,7 @@ impl Instance {
                 .map(|(&id, entity)| {
                     let mut state = entity.snapshot(id, &self.map, self.tick);
                     if let Some(character) = &mut state.character {
-                        character.party = self.parties.members(id).to_vec();
+                        character.party = self.parties.members(id);
                     }
                     if let Some(status) = &mut state.adventurer {
                         status.dialogue = self.conversations.get(&id).map(|c| c.dialogue());

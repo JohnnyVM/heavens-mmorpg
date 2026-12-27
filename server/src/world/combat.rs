@@ -3,7 +3,7 @@ use super::{
     entity::{distance, Body, Entity, Npc},
     orders::Attack,
     rpg::{Class, Derived, Gear},
-    Input, Instance, Map, RADIUS, TICK_HZ,
+    AreaKind, Input, Instance, Map, RADIUS, TICK_HZ,
 };
 use crate::protocol::{
     ActionResult, AdventurerStatus, AttackKind, EntityKind, ProjectileImpact, ProjectileState,
@@ -106,6 +106,14 @@ impl Combat {
             last_action: None,
             spell_draw: None,
         }
+    }
+
+    pub fn change_clock(&mut self, from: u64, to: u64) {
+        self.ready_at = to + self.ready_at.saturating_sub(from);
+        self.next_heal = self.next_heal.map(|tick| to + tick.saturating_sub(from));
+        self.health.last_hit = None;
+        self.last_action = None;
+        self.spell_draw = None;
     }
 
     pub fn status(&self, tick: u64) -> AdventurerStatus {
@@ -212,7 +220,7 @@ impl Strike {
 
 pub(super) struct Projectile {
     id: u64,
-    source: u32,
+    pub(super) source: u32,
     name: &'static str,
     position: [f32; 3],
     origin: [f32; 3],
@@ -222,6 +230,7 @@ pub(super) struct Projectile {
     multiplier: u8,
     critical: bool,
     gravity: bool,
+    practice_only: bool,
     launched: u64,
 }
 
@@ -258,7 +267,7 @@ fn box_contact(from: [f32; 3], to: [f32; 3], min: [f32; 3], max: [f32; 3]) -> Op
 fn actor_contact(from: [f32; 3], to: [f32; 3], actor: &dyn Entity) -> Option<f32> {
     let center = actor.body().position;
     let height = match actor.kind() {
-        EntityKind::Guard | EntityKind::Patrol => 0.5,
+        EntityKind::Guard | EntityKind::Patrol | EntityKind::Cockroach => 0.5,
         _ => 1.8,
     };
     let dx = to[0] - from[0];
@@ -313,7 +322,7 @@ impl Npc {
         let character = self.body.character.as_mut().unwrap();
         let combat = &mut self.body.combat;
         let equipment = character.equipment;
-        let bow = equipment.has(Gear::Bow);
+        let bow = equipment.bow();
         let safe = map.safe(self.body.position);
         if character.change.is_some() {
             combat.report(tick, "equipment", "changing", None, 0);
@@ -398,17 +407,17 @@ impl Npc {
             Some("class_required")
         } else if spell && moving {
             Some("moving")
-        } else if spell && !equipment.has(Gear::Book) {
+        } else if spell && !equipment.has(Gear::Book) && !equipment.has(Gear::Wand) {
             Some("crystal_required")
-        } else if matches!(ability, Ability::Arrow { .. }) && !bow {
+        } else if matches!(ability, Ability::Arrow { .. }) && bow.is_none() {
             Some("bow_required")
         } else if matches!(ability, Ability::HeavyStrike) && equipment.melee().is_none() {
             Some("weapon_required")
-        } else if bow && matches!(ability, Ability::Melee) {
+        } else if bow.is_some() && matches!(ability, Ability::Melee) {
             Some("hands_occupied")
         } else if tick < combat.ready_at {
             Some("cooldown")
-        } else if safe && !healing {
+        } else if safe && !healing && map.area(AreaKind::Training, self.body.position).is_none() {
             Some("protected")
         } else {
             None
@@ -472,6 +481,9 @@ impl Npc {
             gravity: matches!(ability, Ability::Arrow { .. }),
             pitch,
         };
+        if matches!(ability, Ability::Bolt | Ability::FireBolt) && equipment.has(Gear::Wand) {
+            strike.damage.power *= 1.25;
+        }
         match ability {
             Ability::Melee | Ability::HeavyStrike => {
                 strike.range = 2.5;
@@ -489,7 +501,7 @@ impl Npc {
                 strike.range = 14. * strength;
                 strike.offset = offset;
                 strike.hits = if double { 2 } else { 1 };
-                strike.damage = Damage::weapon(Some(Gear::Bow), self.body.stats);
+                strike.damage = Damage::weapon(bow, self.body.stats);
                 strike.damage.power *= f64::from(strength);
             }
             Ability::Mend | Ability::GreaterMend => {
@@ -578,14 +590,19 @@ impl Instance {
             let mut amount = 0;
             if let Some(target_id) = hit {
                 let target = &self.entities[&target_id];
-                let protected = self.map.safe(target.body().position);
-                let dealt = self.resolve_hit(
-                    projectile.source,
-                    target_id,
-                    projectile.damage,
-                    projectile.critical,
-                    projectile.multiplier,
-                );
+                let protected = !target.kind().practice()
+                    && (projectile.practice_only || self.map.safe(target.body().position));
+                let dealt = if protected {
+                    0
+                } else {
+                    self.resolve_hit(
+                        projectile.source,
+                        target_id,
+                        projectile.damage,
+                        projectile.critical,
+                        projectile.multiplier,
+                    )
+                };
                 outcome = if protected { "protected" } else { "hit" };
                 amount = dealt;
                 let combat = &mut self
@@ -677,6 +694,7 @@ impl Instance {
                 multiplier: strike.hits,
                 critical,
                 gravity: strike.gravity,
+                practice_only: self.map.safe(body.position),
                 launched: self.tick,
             };
             self.next_projectile_id += 1;
@@ -742,7 +760,10 @@ impl Instance {
                 .report(self.tick, strike.name, "miss", None, 0);
             return;
         };
-        if self.map.safe(self.entities[&other].body().position) {
+        let target = &self.entities[&other];
+        if !target.kind().practice()
+            && (self.map.safe(body.position) || self.map.safe(target.body().position))
+        {
             self.entities
                 .get_mut(&id)
                 .unwrap()
@@ -771,13 +792,12 @@ impl Instance {
         multiplier: u8,
     ) -> u32 {
         let body = self.entities[&target].body();
-        let amount = if self.map.safe(body.position) {
-            0
-        } else {
-            damage
-                .resolve(body.derived(), body.resistances, critical)
-                .saturating_mul(u32::from(multiplier))
-        };
+        if self.map.safe(body.position) && !self.entities[&target].kind().practice() {
+            return 0;
+        }
+        let amount = damage
+            .resolve(body.derived(), body.resistances, critical)
+            .saturating_mul(u32::from(multiplier));
         let dealt = self
             .entities
             .get_mut(&target)
@@ -787,24 +807,31 @@ impl Instance {
             self.end_conversation(target);
             if matches!(
                 self.entities[&target].kind(),
-                EntityKind::Guard | EntityKind::Patrol
+                EntityKind::Guard | EntityKind::Patrol | EntityKind::Cockroach
             ) {
-                self.award_xp(source, target);
+                self.award_kill(source, target);
             }
         }
         dealt
     }
 
-    fn award_xp(&mut self, killer: u32, victim: u32) {
+    fn award_kill(&mut self, killer: u32, victim: u32) {
         let target = self.entities[&victim].body();
         let position = target.position;
-        let reward = if target.level.get() >= 5 { 50 } else { 25 };
+        let (reward, gold) = if target.level.get() >= 5 {
+            (50, 20)
+        } else {
+            (25, 10)
+        };
         if self.entities[&killer].body().character.is_none() {
             return;
         }
         let mut eligible = vec![killer];
-        for &member in self.parties.members(killer) {
-            let body = self.entities[&member].body();
+        for member in self.parties.members(killer) {
+            let Some(entity) = self.entities.get(&member) else {
+                continue;
+            };
+            let body = entity.body();
             if member != killer
                 && body.combat.health.hp > 0
                 && distance(body.position, position) <= 20.
@@ -816,7 +843,10 @@ impl Instance {
         for member in eligible {
             let body = self.entities.get_mut(&member).unwrap().body_mut();
             let xp = reward / count + if member == killer { reward % count } else { 0 };
-            body.character.as_mut().unwrap().award(&mut body.level, xp);
+            let character = body.character.as_mut().unwrap();
+            character.award(&mut body.level, xp);
+            character.gold +=
+                u64::from(gold / count + if member == killer { gold % count } else { 0 });
         }
     }
 }

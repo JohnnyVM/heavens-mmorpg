@@ -19,6 +19,8 @@ pub enum Gear {
     Dagger,
     Book,
     Bow,
+    Longbow,
+    Wand,
     Sword,
     Mace,
     Armor,
@@ -47,6 +49,11 @@ impl Equipment {
         [self.left, self.right, self.armor].contains(&Some(item))
     }
 
+    pub fn bow(self) -> Option<Gear> {
+        self.left
+            .filter(|item| matches!(item, Gear::Bow | Gear::Longbow))
+    }
+
     pub fn melee(self) -> Option<Gear> {
         self.right
             .filter(|item| matches!(item, Gear::Dagger | Gear::Sword | Gear::Mace))
@@ -61,15 +68,15 @@ impl Equipment {
     }
 
     fn equip(&mut self, item: Gear) {
-        if self.has(Gear::Bow) && item != Gear::Armor {
-            self.remove(Gear::Bow);
+        if let Some(bow) = self.bow().filter(|_| item != Gear::Armor) {
+            self.remove(bow);
         }
         match item {
-            Gear::Bow => {
+            Gear::Bow | Gear::Longbow => {
                 self.left = Some(item);
                 self.right = Some(item);
             }
-            Gear::Book => self.left = Some(item),
+            Gear::Book | Gear::Wand => self.left = Some(item),
             Gear::Armor => self.armor = Some(item),
             _ => self.right = Some(item),
         }
@@ -86,6 +93,7 @@ pub struct Change {
 #[derive(Clone, Debug, Serialize)]
 pub struct Character {
     pub class: Class,
+    pub gold: u64,
     pub xp: u32,
     pub next_xp: Option<u32>,
     pub points: u32,
@@ -106,6 +114,7 @@ impl Character {
     pub fn new(level: u32) -> Self {
         Self {
             class: Class::Novice,
+            gold: 0,
             xp: 0,
             next_xp: threshold(level),
             points: 3 * (level.min(10) - 1),

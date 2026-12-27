@@ -4,7 +4,7 @@ use crate::world::{
 };
 use serde::{Deserialize, Serialize};
 
-pub const VERSION: u32 = 5;
+pub const VERSION: u32 = 6;
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -124,6 +124,9 @@ pub enum Choice {
     Another,
     Again,
     Invite,
+    BuySword,
+    BuyLongbow,
+    BuyWand,
     Exit,
 }
 
@@ -132,7 +135,8 @@ pub struct Dialogue {
     pub partner_id: u32,
     pub question: Option<&'static str>,
     pub reply: Option<&'static str>,
-    pub options: [Choice; 2],
+    pub options: Vec<Choice>,
+    pub price: Option<u64>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -166,8 +170,15 @@ pub enum EntityKind {
     Adventurer,
     Guard,
     Patrol,
+    Cockroach,
     Dummy,
     Bullseye,
+}
+
+impl EntityKind {
+    pub fn practice(self) -> bool {
+        matches!(self, Self::Dummy | Self::Bullseye)
+    }
 }
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]

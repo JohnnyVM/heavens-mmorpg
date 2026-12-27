@@ -71,7 +71,8 @@ impl Damage {
         let (kind, base, str_scale, dex_scale) = match item {
             Some(Gear::Dagger) => (DamageType::Slash, 24., 0.8, 0.3),
             Some(Gear::Bow) => (DamageType::Piercing, 15., 0.2, 0.9),
-            Some(Gear::Sword) => (DamageType::Slash, 20., 1.2, 0.3),
+            Some(Gear::Longbow) => (DamageType::Piercing, 20., 0.2, 0.9),
+            Some(Gear::Sword) => (DamageType::Slash, 30., 1.2, 0.3),
             Some(Gear::Mace) => (DamageType::Blunt, 22., 1.1, 0.),
             _ => (DamageType::Blunt, 8., 0.5, 0.),
         };

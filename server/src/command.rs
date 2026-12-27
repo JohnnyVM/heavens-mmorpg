@@ -56,6 +56,7 @@ pub enum ControlAction {
 pub enum Item {
     Adventurer,
     Guard,
+    Cockroach,
     Patrol,
     Dummy,
     Bullseye,
@@ -84,6 +85,7 @@ pub struct Placement {
 #[serde(rename_all = "snake_case")]
 pub enum DialogueKind {
     Guide,
+    Smith,
 }
 
 #[derive(Deserialize)]

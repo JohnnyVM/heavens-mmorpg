@@ -1,6 +1,6 @@
 // Run against the local server or Docker gateway with Node.js 22+.
 import assert from 'node:assert/strict';
-import { sessions, entity } from './sessions.mjs';
+import { sessions, entity, protocolVersion } from './sessions.mjs';
 
 const token = process.env.HEAVENS_OBSERVER_TOKEN;
 assert.ok(token, 'Set HEAVENS_OBSERVER_TOKEN to the same value as the server.');
@@ -12,14 +12,14 @@ try {
     assert.equal(await (await fetch(new URL('/health', baseUrl))).text(), 'ok');
     const denied = connect();
     await denied.ready;
-    denied.send({ type: 'hello', version: 5, role: 'observer', token: `${token}-wrong` });
+    denied.send({ type: 'hello', version: protocolVersion, role: 'observer', token: `${token}-wrong` });
     assert.equal((await denied.waitFor(m => m.type === 'error')).code, 'access_denied');
     const observer = await join('observer', token);
     assert.equal(observer.id, null);
     const initial = await observer.waitFor(m => m.type === 'snapshot');
     assert.ok(initial.debug);
-    assert.deepEqual(initial.entities.filter(e => e.type === 'adventurer').map(e => e.alias), ['guide']);
-    const patrol = entity(initial, 1);
+    assert.deepEqual(initial.entities.filter(e => e.type === 'adventurer').map(e => e.alias), ['guide', 'weapon-smith']);
+    const patrol = initial.entities.find(e => e.type === 'patrol');
     assert.equal(patrol.alias, 'patrol');
     await observer.waitFor(m => m.type === 'snapshot' && m.tick >= initial.tick + 10 &&
         entity(m, patrol.id)?.position.some((coordinate, index) => coordinate !== patrol.position[index]), 15000);
@@ -34,7 +34,7 @@ try {
     assert.deepEqual(dialogue.options, ['information', 'exit']);
     player.command('/choose {"choice":"information"}');
     const answered = await player.waitFor(m => m.type === 'snapshot' && entity(m, player.id)?.adventurer.dialogue?.reply);
-    assert.match(entity(answered, player.id).adventurer.dialogue.reply, /farm gate/);
+    assert.match(entity(answered, player.id).adventurer.dialogue.reply, /Poring pasture/);
     player.command('/choose {"choice":"exit"}');
     await player.waitFor(m => m.type === 'snapshot' && entity(m, player.id)?.adventurer.last_action?.result === 'exited');
     const secondPlayer = await join('player');
@@ -46,11 +46,13 @@ try {
     assert.equal(entity(start, player.id).zone, 'Village');
     assert.equal(entity(start, player.id).hp, 100);
     assert.equal(entity(start, player.id).level, 1);
-    assert.equal(entity(start, 2).level, 1);
+    const west = start.entities.find(e => e.alias === 'west');
+    assert.ok(west);
+    assert.equal(west.level, 1);
     player.command('/set {"alias":"west","level":99}');
     assert.equal((await player.waitFor(m => m.type === 'error')).message, 'permission denied');
     assert.equal(entity(start, player.id).adventurer.stamina, 100);
-    assert.equal(entity(start, 2).mob.state, 'guard');
+    assert.equal(west.mob.state, 'guard');
     player.command('/attack {"kind":"ranged","damage":999}');
     assert.match((await player.waitFor(m => m.type === 'error')).message, /unknown field/);
     player.command('/attack {"kind":"bolt","data":{"pitch":2,"draw_started_at_ms":1,"draw_ms":100}}');
@@ -58,7 +60,7 @@ try {
     player.command('/attack {"kind":"melee"}');
     const protectedFrame = await player.waitFor(m => m.type === 'snapshot' && entity(m, player.id)?.adventurer.last_action?.result === 'protected');
     assert.equal(entity(protectedFrame, player.id).adventurer.stamina, 100);
-    assert.equal(entity(start, 1).zone, 'Meadow');
+    assert.equal(entity(start, patrol.id).zone, 'Meadow');
     const observed = await observer.waitFor(m => m.type === 'snapshot' && m.tick >= start.tick && entity(m, player.id));
     assert.deepEqual(entity(observed, player.id).position, entity(start, player.id).position);
     player.command('/move {"forward":2,"strafe":0}');

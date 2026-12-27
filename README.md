@@ -2,19 +2,19 @@
 
 Heavens is a first-person fantasy MMORPG. The Heavens server runs the shared simulation and the browser client renders the world. Start with [architecture.md](architecture.md) for the system diagram and the flow of a player action. The [server](server.md), [client](client.md) and [protocol](Protocol.md) guides cover each component in detail.
 
-From the Village spawn, hold W to cross the Meadow and walk between the two stone pillars into the Dungeon Entrance. Hold S to return. Press Esc to see your current zone and whether you are in the blue safe plaza. The three areas share one continuous map.
+From the Village spawn, hold W to cross the Meadow and walk between the two stone pillars into the Dungeon Entrance. Hold S to return. Press Esc to see your current zone. The whole town is safe. Walk through the pump house west of the fountain to enter the sewer. The entrance stairs take you back to town.
 
 ## Talk to the guide
 
-Press E at spawn to talk to the guide. Choose **Get information** with 1 or click the button. Press 2 or Esc to end the conversation. The guide explains how to reach the fenced Poring farm and the Dungeon Entrance.
+Press E at spawn to talk to the guide. Choose **Get information** with 1 or click the button. Press 2 or Esc to end the conversation. The guide explains how to reach the Poring pasture, the Dungeon Entrance and the sewer.
 
 ## Practice in the Village
 
-From spawn, hold D to cross the east edge of the blue plaza. Try F near a practice dummy or stand still and draw an upward stroke with the right mouse button held to cast Bolt. The dummies show damage without awarding XP.
+Follow the road around the fountain to the training yard on the east side of town. Try F near a practice dummy or stand still and draw an upward stroke with the right mouse button held to cast Bolt. The dummies show damage without awarding XP.
 
 Press I and equip the bow. After the four-second swap, stand on the 5 m line facing the bullseye. Hold the right mouse button, drag upward and release. A longer line increases damage and range. Open the crystal book in the inventory for spell examples. Equip it again to cast.
 
-Fight Porings in the Meadow to earn XP. Press Esc in the plaza to spend points and choose a class at level 5. See the [combat rules](server.md#combat-and-gestures) for costs, targeting and cooldowns.
+Fight Porings in the Meadow or Porings and cockroaches in the sewer to earn XP and gold. Talk to the smith opposite the pump house to buy a sword, longbow or wand for 50 gold each. Press Esc in town to spend points and choose a class at level 5. See the [combat rules](server.md#combat-and-gestures) for costs, targeting and cooldowns.
 
 ## Start natively on Windows
 

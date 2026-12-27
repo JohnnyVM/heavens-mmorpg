@@ -1,14 +1,15 @@
-export const VERSION = 5;
+export const VERSION = 6;
 export type Role = 'player' | 'observer' | 'superuser';
 export type Position = [number, number, number];
-export type Choice = 'information' | 'another' | 'again' | 'invite' | 'exit';
+export type Choice = 'information' | 'another' | 'again' | 'invite' | 'buy_sword' | 'buy_longbow' | 'buy_wand' | 'exit';
 export interface Dialogue {
     partner_id: number;
     question: string | null;
     reply: string | null;
-    options: [Choice, Choice];
+    options: Choice[];
+    price: number | null;
 }
-export type Gear = 'dagger' | 'book' | 'bow' | 'sword' | 'mace' | 'armor';
+export type Gear = 'dagger' | 'book' | 'bow' | 'longbow' | 'wand' | 'sword' | 'mace' | 'armor';
 export type Class = 'novice' | 'warrior' | 'archer' | 'mage' | 'cleric';
 export interface Equipment {
     left: Gear | null;
@@ -17,6 +18,7 @@ export interface Equipment {
 }
 export interface Character {
     class: Class;
+    gold: number;
     xp: number;
     next_xp: number | null;
     points: number;
@@ -44,7 +46,7 @@ export interface EntityState {
     };
     resistances: Record<string, number>;
     alias: string;
-    type: 'adventurer' | 'guard' | 'patrol' | 'dummy' | 'bullseye';
+    type: 'adventurer' | 'guard' | 'patrol' | 'cockroach' | 'dummy' | 'bullseye';
     position: Position;
     yaw: number;
     zone: string;
@@ -119,5 +121,6 @@ export interface MapDefinition {
     bounds: Rect;
     zones: (Rect & { name: string; color: Position })[];
     areas: (Rect & { kind: 'safe' | 'spawn' | 'pasture' | 'training' })[];
-    obstacles: (Rect & { height: number; kind?: 'cottage' | 'fence' })[];
+    passage?: Rect & { destination: string; arrival: [number, number]; angle: number };
+    obstacles: (Rect & { height: number; kind?: 'cottage' | 'fence' | 'gate' | 'pump_house' | 'smithy' | 'wall' | 'fountain' })[];
 }

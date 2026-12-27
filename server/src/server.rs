@@ -2,7 +2,7 @@ use crate::{
     command::{validate_name, Command, InstanceAction, InstanceArgs, Privilege, Result, WorldArgs},
     network,
     runtime::Runtime,
-    world::{Controller, Definition, Instance},
+    world::{Controller, Definition, Instance, WorldActors},
 };
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -24,6 +24,7 @@ pub struct World {
     pub instances: BTreeMap<String, Runtime>,
     pub maps: BTreeMap<String, Arc<MapFiles>>,
     portal: bool,
+    actors: WorldActors,
 }
 
 pub struct MapFiles {
@@ -57,6 +58,7 @@ impl World {
         alias: &str,
         definition: Definition,
         cached: Option<Arc<MapFiles>>,
+        actors: WorldActors,
     ) -> Result<(Runtime, Arc<MapFiles>)> {
         let files = if let Some(files) = cached {
             files
@@ -67,7 +69,7 @@ impl World {
                 glb: read(&format!("{path}.glb")).await?,
             })
         };
-        let instance = Instance::new(definition, &files.json)?;
+        let instance = Instance::with_actors(definition, &files.json, actors)?;
         Ok((Runtime::start(alias.into(), instance), files))
     }
     fn insert(&mut self, alias: String, runtime: Runtime, files: Arc<MapFiles>) {
@@ -100,7 +102,8 @@ impl Server {
             for (alias, name) in definition.instances {
                 let definition = resource("instances", &name).await?;
                 let cached = world.prepare(&alias, &definition)?;
-                let (runtime, files) = World::build_instance(&alias, definition, cached).await?;
+                let (runtime, files) =
+                    World::build_instance(&alias, definition, cached, world.actors.clone()).await?;
                 world.insert(alias, runtime, files);
             }
             if !world.instances.contains_key(&definition.entry) {
@@ -151,14 +154,18 @@ impl Server {
                     spawn: args.spawn.ok_or("spawn required")?,
                     elements: vec![],
                 };
-                let cached = {
+                let (cached, actors) = {
                     let current = world.read().unwrap();
                     if args.entry == Some(true) && current.portal {
                         return Err("portal already running".into());
                     }
-                    current.prepare(&alias, &definition)?
+                    (
+                        current.prepare(&alias, &definition)?,
+                        current.actors.clone(),
+                    )
                 };
-                let (runtime, files) = World::build_instance(&alias, definition, cached).await?;
+                let (runtime, files) =
+                    World::build_instance(&alias, definition, cached, actors).await?;
                 let mut world = world.write().unwrap();
                 if args.entry == Some(true) || world.entry.is_none() {
                     world.entry = Some(alias.clone());

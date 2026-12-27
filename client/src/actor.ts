@@ -1,6 +1,6 @@
 import * as THREE from 'three/webgpu';
 import type { EntityState, Equipment } from './protocol';
-import { adventurerModel, hands, slimeModel, dummyModel, bullseyeModel } from './models';
+import { adventurerModel, hands, cockroachModel, slimeModel, dummyModel, bullseyeModel } from './models';
 
 const shadow = new THREE.MeshBasicMaterial({
     color: 0x1e2b27, transparent: true, opacity: 0.26, depthWrite: false,
@@ -39,7 +39,7 @@ export class Actor {
         this.root.position.copy(this.target);
         this.root.rotation.y = this.yaw = state.yaw;
         const model = state.type === 'dummy' ? dummyModel : state.type === 'bullseye' ? bullseyeModel
-            : state.mob ? slimeModel : adventurerModel;
+            : state.type === 'cockroach' ? cockroachModel : state.mob ? slimeModel : adventurerModel;
         this.body = model.clone();
         this.body.traverse(part => {
             if (part instanceof THREE.Mesh) {
@@ -51,7 +51,13 @@ export class Actor {
         this.shade.position.y = 0.024;
         this.shade.scale.set(state.mob ? 0.35 : 0.41, state.mob ? 0.35 : 0.32, 1);
         this.root.add(this.shade, this.body);
-        if (state.mob) {
+        if (state.type === 'cockroach') {
+            for (const side of sides) {
+                for (const i of [-1, 0, 1]) {
+                    this.legs.push(this.body.getObjectByName('leg' + side + i)!);
+                }
+            }
+        } else if (state.mob) {
             this.gel = this.body.getObjectByName('gel') as THREE.Mesh<THREE.BufferGeometry, THREE.MeshPhysicalMaterial>;
             this.gel.material = this.gel.material.clone();
             this.core = this.body.getObjectByName('core')!;
@@ -115,11 +121,18 @@ export class Actor {
             return;
         }
 
+        if (!this.torso && this.legs.length) {
+            this.legs.forEach((leg, index) => {
+                leg.rotation.y = Math.sin(this.stride + index * Math.PI) * .32 * this.pace;
+            });
+            this.body.rotation.x = Math.max(0, 1 - this.hitTime / .3) * -.23;
+            return;
+        }
         if (!this.torso || !this.equipment) {
             this.body.rotation.x = Math.max(0, 1 - this.hitTime / 0.3) * -0.07;
             return;
         }
-        const bow = this.equipment.left === 'bow';
+        const bow = this.equipment.left === 'bow' || this.equipment.left === 'longbow';
         const tension = drawing && bow ? 1 : 0;
         this.bowTension += (tension - this.bowTension) * (1 - Math.exp(-dt * (tension ? 9 : 32)));
         this.torso.getObjectByName('armor')!.visible = !!this.equipment.armor;
@@ -148,11 +161,12 @@ export class Actor {
             }
             if (bow && !i) {
                 const pull = this.bowTension * 0.35;
-                const arrow = hand.getObjectByName('arrow')!;
+                const weapon = hand.getObjectByName(equipped!)!;
+                const arrow = weapon.getObjectByName('arrow')!;
                 arrow.visible = this.bowTension > 0.04;
                 arrow.position.z = pull - 0.085;
                 for (const sign of sides) {
-                    const string = hand.getObjectByName('string' + sign)!;
+                    const string = weapon.getObjectByName('string' + sign)!;
                     string.position.set(0, sign * 0.31, 0.24 + pull / 2);
                     string.scale.y = Math.hypot(0.62, pull);
                     string.rotation.x = -sign * Math.atan2(pull, 0.62);

@@ -290,17 +290,7 @@ async fn session(mut socket: WebSocket, state: AppState) {
             }
         }
     };
-    if send(
-        &mut socket,
-        ServerMessage::Joined {
-            instance_id: &alias,
-            npc_id: user,
-        },
-    )
-    .await
-    {
-        stream(&mut socket, &state.alias, &alias, &runtime, role, user).await;
-    }
+    let runtime = stream(&mut socket, &state, alias, runtime, role, user).await;
     if let Some(user) = user {
         runtime.logout(user).await;
     }
@@ -338,46 +328,79 @@ async fn execute(
 
 async fn stream(
     socket: &mut WebSocket,
-    world: &str,
-    instance: &str,
-    runtime: &Runtime,
+    state: &AppState,
+    mut instance: String,
+    mut runtime: Runtime,
     role: Role,
     user: Option<u32>,
-) {
+) -> Runtime {
     let mut frames = runtime.frames.clone();
-    frames.mark_changed();
+    let mut rejected = false;
     loop {
-        tokio::select! {
-            result = frames.changed() => {
-                if result.is_err() { break; }
-                let frame = frames.borrow_and_update().clone();
-                let debug = (role == Role::Observer).then_some(&frame.debug);
-                let controlled_id = user.and_then(|id| frame.controlled.get(&id).copied());
-                let message = ServerMessage::Snapshot { world: &frame.snapshot, debug, controlled_id };
-                if !send(socket, message).await { break; }
-            }
-            incoming = socket.recv() => {
-                let text = match incoming {
-                    Some(Ok(Message::Text(text))) => text,
-                    Some(Ok(Message::Ping(_) | Message::Pong(_))) => continue,
-                    Some(Ok(Message::Binary(_))) => {
-                        error(socket, "invalid_encoding", "Use JSON text messages.").await;
-                        break;
+        if !send(
+            socket,
+            ServerMessage::Joined {
+                instance_id: &instance,
+                npc_id: user,
+            },
+        )
+        .await
+        {
+            break;
+        }
+        frames.mark_changed();
+        'session: loop {
+            tokio::select! {
+                result = frames.changed() => {
+                    if result.is_err() { return runtime; }
+                    let frame = frames.borrow_and_update().clone();
+                    let destination = user.and_then(|id| frame.destinations.get(&id));
+                    if let (Some(id), Some(target)) = (user, destination) {
+                        if !rejected {
+                            let next = state.world.read().unwrap().instances.get(target).cloned();
+                            if let Some(next) = next {
+                                if runtime.transfer(id, &next).await {
+                                    instance = target.clone();
+                                    runtime = next;
+                                    frames = runtime.frames.clone();
+                                    break 'session;
+                                }
+                            }
+                            rejected = true;
+                            error(socket, "travel_unavailable", "The entrance is unavailable. Step back and try again.").await;
+                        }
+                    } else {
+                        rejected = false;
                     }
-                    _ => break,
-                };
-                let result = match serde_json::from_str::<ClientMessage>(&text) {
-                    Ok(ClientMessage::Command { line }) => execute(&line, world, instance, runtime, role, user).await,
-                    _ => Err("expected command".into()),
-                };
-                let sent = match result {
-                    Ok(result) => send(socket, ServerMessage::CommandResult { result }).await,
-                    Err(message) => error(socket, "command_failed", &message).await,
-                };
-                if !sent { break; }
+                    let debug = (role == Role::Observer).then_some(&frame.debug);
+                    let controlled_id = user.and_then(|id| frame.controlled.get(&id).copied());
+                    let message = ServerMessage::Snapshot { world: &frame.snapshot, debug, controlled_id };
+                    if !send(socket, message).await { return runtime; }
+                }
+                incoming = socket.recv() => {
+                    let text = match incoming {
+                        Some(Ok(Message::Text(text))) => text,
+                        Some(Ok(Message::Ping(_) | Message::Pong(_))) => continue,
+                        Some(Ok(Message::Binary(_))) => {
+                            error(socket, "invalid_encoding", "Use JSON text messages.").await;
+                            return runtime;
+                        }
+                        _ => return runtime,
+                    };
+                    let result = match serde_json::from_str::<ClientMessage>(&text) {
+                        Ok(ClientMessage::Command { line }) => execute(&line, &state.alias, &instance, &runtime, role, user).await,
+                        _ => Err("expected command".into()),
+                    };
+                    let sent = match result {
+                        Ok(result) => send(socket, ServerMessage::CommandResult { result }).await,
+                        Err(message) => error(socket, "command_failed", &message).await,
+                    };
+                    if !sent { return runtime; }
+                }
             }
         }
     }
+    runtime
 }
 
 #[cfg(test)]

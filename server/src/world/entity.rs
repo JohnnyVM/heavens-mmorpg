@@ -116,11 +116,7 @@ pub(super) trait Entity: Send {
                 };
                 body.position = position;
                 body.movement = None;
-                body.combat = Combat::new(body.max_hp());
-                if let Some(stats) = body.derived() {
-                    body.combat.stamina = stats.max_stamina;
-                    body.combat.mana = stats.max_mana;
-                }
+                body.revive();
                 self.on_respawn();
             }
             return;
@@ -221,6 +217,14 @@ impl Body {
             speed,
             respawn_delay,
             safe_zone_access,
+        }
+    }
+
+    pub fn revive(&mut self) {
+        self.combat = Combat::new(self.max_hp());
+        if let Some(stats) = self.derived() {
+            self.combat.stamina = stats.max_stamina;
+            self.combat.mana = stats.max_mana;
         }
     }
 
@@ -526,7 +530,7 @@ impl Practice {
         } else {
             EntityKind::Bullseye
         };
-        let mut body = Body::new(placement, 1, 0., 0, false);
+        let mut body = Body::new(placement, 1, 0., 0, true);
         body.immobilized = true;
         Self { body, kind }
     }
@@ -597,6 +601,7 @@ impl Entity for Npc {
         matches!(
             other.kind(),
             EntityKind::Adventurer
+                | EntityKind::Cockroach
                 | EntityKind::Guard
                 | EntityKind::Patrol
                 | EntityKind::Dummy

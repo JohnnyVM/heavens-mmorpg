@@ -5,7 +5,7 @@ use super::{
     AreaKind, Controller, Input, Map, DT, MOB_SPEED, RADIUS,
 };
 use crate::{
-    command::Placement,
+    command::{Item, Placement},
     protocol::{EntityKind, EntityState, MobState, MobStatus},
 };
 
@@ -17,6 +17,7 @@ const FLEE_LEVEL_GAP: u32 = 5;
 
 pub(super) struct Monster {
     body: Body,
+    kind: EntityKind,
     peaceful: bool,
     state: MobState,
     route: Option<Route>,
@@ -30,6 +31,11 @@ pub(super) struct Monster {
 impl Monster {
     pub fn new(placement: Placement, route: Option<Vec<[f32; 2]>>) -> Self {
         Self {
+            kind: match placement.item {
+                Item::Cockroach => EntityKind::Cockroach,
+                Item::Patrol => EntityKind::Patrol,
+                _ => EntityKind::Guard,
+            },
             home: placement.position,
             peaceful: placement.peaceful,
             idle_goal: None,
@@ -60,7 +66,8 @@ impl Monster {
         if self.body.combat.ready_at > tick {
             return None;
         }
-        self.body.combat.ready_at = tick + 12;
+        let agility = u64::from(self.body.stats.agility.saturating_sub(1));
+        self.body.combat.ready_at = tick + (12 - (agility * 2 / 5).min(9));
         Some(Strike::monster_melee())
     }
 
@@ -143,11 +150,7 @@ impl Entity for Monster {
         &mut self.body
     }
     fn kind(&self) -> EntityKind {
-        if self.route.is_none() {
-            EntityKind::Guard
-        } else {
-            EntityKind::Patrol
-        }
+        self.kind
     }
     fn default_controller(&self) -> Option<Controller> {
         None
