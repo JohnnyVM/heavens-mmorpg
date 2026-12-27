@@ -118,7 +118,7 @@ async function main(): Promise<void> {
         mode.textContent = role === 'observer' ? 'Observer · Free camera' : cameras.mode === 'third_person' ? 'Player · Third person' : 'Player · First person';
         cameraButton.hidden = role !== 'superuser';
         cameraButton.textContent = cameras.mode === 'third_person' ? 'First person (C)' : 'Third person (C)';
-        aimGuide.hidden = !joined || snapshot?.controlled_id == null || role === 'observer' ||
+        aimGuide.hidden = !input.drawing || !joined || snapshot?.controlled_id == null || role === 'observer' ||
             cameras.mode !== 'first_person' || !dialogue.hidden || !hud.hidden;
         const player = snapshot?.entities.find(entity => entity.id === snapshot?.controlled_id);
         prompt.hidden = !player?.adventurer?.can_talk || !dialogue.hidden || !terminal.hidden ||
