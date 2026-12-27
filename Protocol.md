@@ -1,4 +1,4 @@
-# Heavens Protocol v6
+# Heavens Protocol v7
 
 [Architecture](architecture.md) · [Server](server.md) · [Client](client.md)
 
