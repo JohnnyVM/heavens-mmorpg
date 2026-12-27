@@ -2,26 +2,35 @@
 
 Requires Python Playwright and installed Chrome. No mocked services.
 """
-import argparse
-import json
-from urllib.parse import urlparse
-
 from playwright.sync_api import sync_playwright
+from browser_common import browser_options, launch, start
+
+
+def check_webgpu(page):
+    adapter = page.evaluate("""async () => {
+        const adapter = await navigator.gpu.requestAdapter();
+        const device = await adapter.requestDevice();
+        const buffer = device.createBuffer({
+            size: 4, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ
+        });
+        try {
+            device.queue.writeBuffer(buffer, 0, new Uint32Array([42]));
+            await buffer.mapAsync(GPUMapMode.READ);
+            if (new Uint32Array(buffer.getMappedRange())[0] !== 42) {
+                throw new Error("WebGPU buffer readback failed");
+            }
+            return adapter.info.description || adapter.info.vendor;
+        } finally {
+            buffer.destroy();
+            device.destroy();
+        }
+    }""")
+    print(f"PASS: WebGPU renderer initialized and GPU buffer readback succeeded ({adapter}).")
 
 
 def run(page, url):
-    messages = []
-    page.on("websocket", lambda ws: ws.on("framereceived", lambda frame: messages.append(json.loads(frame))))
-    page.goto(url, wait_until="domcontentloaded")
-    page.locator("#status").wait_for()
-    try:
-        page.wait_for_function("!document.getElementById('player').disabled", timeout=45000)
-    except Exception as exc:
-        raise AssertionError(f"Client startup failed: {page.locator('#status').inner_text()}") from exc
-    page.get_by_role("button", name="Join as player").click()
-    page.locator("#combat").wait_for(state="visible", timeout=15000)
-    page.wait_for_function("document.getElementById('metrics').textContent.includes('Position')")
-    player_id = next(m["npc_id"] for m in messages if m["type"] == "joined")
+    messages, player_id = start(page, url)
+    check_webgpu(page)
 
     def current_player():
         for message in reversed(messages):
@@ -33,8 +42,8 @@ def run(page, url):
 
     assert page.locator("#viewport canvas").is_visible(), "No rendered canvas"
     assert page.evaluate("document.pointerLockElement === null"), "Test must run without pointer lock"
-    start = current_player()
-    assert start["safe_zone"], start
+    initial = current_player()
+    assert initial["safe_zone"], initial
     page.keyboard.press("Backquote")
     assert page.locator("#terminal").is_hidden()
     assert page.locator("#hud").is_hidden()
@@ -49,7 +58,7 @@ def run(page, url):
     assert "Get information" in page.locator("#ask").inner_text()
     assert "Exit conversation" in page.locator("#exit-conversation").inner_text()
     page.keyboard.press("1")
-    page.locator("#reply").filter(has_text="farm gate").wait_for(timeout=5000)
+    page.locator("#reply").filter(has_text="Poring pasture").wait_for(timeout=5000)
     page.locator("#ask").click()
     page.locator("#reply").filter(has_text="Dungeon Entrance").wait_for(timeout=5000)
     page.keyboard.press("2")
@@ -73,7 +82,7 @@ def run(page, url):
         page.wait_for_timeout(200)
         outside = current_player()
         assert not outside["safe_zone"], outside
-        assert outside["position"][2] < start["position"][2] - 7.5, (start, outside)
+        assert outside["position"][2] < initial["position"][2] - 7.5, (initial, outside)
     finally:
         page.keyboard.up("w")
     page.keyboard.press("c")
@@ -86,17 +95,13 @@ def run(page, url):
     stopped = current_player()["position"]
     page.wait_for_timeout(400)
     assert current_player()["position"] == stopped, "Player did not stop after key release"
-    print(f"PASS: actual server position {start['position']} -> {stopped}; first person throughout; movement stops.")
+    print(f"PASS: actual server position {initial['position']} -> {stopped}; first person throughout; movement stops.")
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--url", default="http://localhost:5173")
-    parser.add_argument("--channel", default="chrome", help="browser channel (Chrome is supported)")
-    args = parser.parse_args()
-    assert urlparse(args.url).scheme in ("http", "https")
+    args = browser_options(__doc__)
     with sync_playwright() as playwright:
-        browser = playwright.chromium.launch(channel=args.channel, headless=False)
+        browser = launch(playwright, args)
         page = browser.new_page()
         try:
             run(page, args.url)

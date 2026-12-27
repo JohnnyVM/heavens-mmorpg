@@ -1,9 +1,9 @@
 """Exercise gesture recognition and projectile snapshots with two Chrome clients."""
-import argparse
 import json
 
 from playwright.sync_api import sync_playwright
-from browser_multiplayer import entity, start, wait_for
+from browser_common import browser_options, launch, start
+from browser_multiplayer import entity, wait_for
 
 
 def run(page, witness, url):
@@ -11,6 +11,8 @@ def run(page, witness, url):
     page.on("websocket", lambda ws: ws.on("framesent", lambda frame: sent.append(json.loads(frame))))
     messages, player = start(page, url)
     remote, other = start(witness, url)
+    initial = next(m for m in messages if m["type"] == "snapshot")
+    guard = next(e for e in initial["entities"] if e["alias"] == "west")
     page.bring_to_front()
     canvas = page.locator("#viewport canvas")
     canvas.focus()
@@ -51,11 +53,11 @@ def run(page, witness, url):
     assert command["data"]["pitch"] < 0
     wait_for(page, lambda: any(
         impact["source_id"] == player and impact["kind"] == "bolt"
-        and impact["target_id"] == 2 and impact["result"] == "hit"
+        and impact["target_id"] == guard["id"] and impact["result"] == "hit"
         for message in messages if message["type"] == "snapshot"
         for impact in message["projectile_impacts"]
     ))
-    wait_for(witness, lambda: entity(remote, 2)["hp"] < 60)
+    wait_for(witness, lambda: entity(remote, guard["id"])["hp"] < guard["hp"])
     assert entity(remote, other)["hp"] > 0
     print("PASS: client recognizes Bolt, sends draw timing, and both clients observe the hit.")
 
@@ -79,12 +81,9 @@ def run(page, witness, url):
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--url", default="http://localhost:5173")
-    parser.add_argument("--channel", default="chrome")
-    args = parser.parse_args()
+    args = browser_options(__doc__)
     with sync_playwright() as playwright:
-        browser = playwright.chromium.launch(channel=args.channel, headless=False)
+        browser = launch(playwright, args)
         page = browser.new_page(viewport={"width": 1000, "height": 700})
         witness = browser.new_page(viewport={"width": 1000, "height": 700})
         try:

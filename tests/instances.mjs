@@ -40,12 +40,76 @@ async function command(client, line, failure) {
     }
 }
 const snapshot = (client, condition) => client.waitFor(m => m.type === 'snapshot' && condition(m));
+
+async function checkPartyXp(portal) {
+    const { join, close } = sessions(new URL(portal));
+    const scope = { world: 'empty', instance: 'arena' };
+    const setup = (name, args) => run('/' + name + ' ' + JSON.stringify({ ...scope, ...args }));
+    try {
+        const killer = await join('player');
+        const partner = await join('player');
+        const players = [killer, partner];
+        const initial = await snapshot(killer, s => entity(s, partner.id));
+        await setup('set', { alias: entity(initial, killer.id).alias, position: [-20, -1] });
+        await setup('set', { alias: entity(initial, partner.id).alias, position: [-18.5, -1] });
+
+        async function advance(ticks = 1) {
+            const { tick } = await setup('time', { args: 'advance', ticks });
+            return Promise.all(players.map(player => snapshot(player, s => s.tick === tick)));
+        }
+
+        await command(killer, '/aim ' + JSON.stringify({ angle: -Math.PI / 2 }));
+        await command(killer, '/talk');
+        const [conversation] = await advance();
+        assert.equal(entity(conversation, killer.id).adventurer.dialogue?.partner_id, partner.id);
+        await command(killer, '/choose {"choice":"invite"}');
+        const [, invitation] = await advance();
+        assert.equal(entity(invitation, partner.id).adventurer.invitation, killer.id);
+        await command(partner, '/party ' + JSON.stringify({ action: 'accept', inviter: killer.id }));
+        for (const frame of await advance()) {
+            for (const player of players) {
+                assert.deepEqual(entity(frame, player.id).character.party, [killer.id, partner.id]);
+                assert.equal(entity(frame, player.id).character.xp, 0);
+            }
+        }
+
+        await command(killer, '/aim {"angle":0}');
+        async function defeatGuard(expectedXp) {
+            const { id } = await setup('create', {
+                item: 'guard', alias: 'guard', position: [-20, -2], level: 1, peaceful: true,
+            });
+            await setup('set', { alias: 'guard', hp: 1 });
+            await command(killer, '/attack {"kind":"melee"}');
+            for (const frame of await advance()) {
+                assert.equal(entity(frame, id).hp, 0, JSON.stringify(entity(frame, killer.id).adventurer.last_action));
+                assert.deepEqual(players.map(player => entity(frame, player.id).character.xp), expectedXp);
+            }
+            await setup('remove', { alias: 'guard' });
+        }
+
+        await defeatGuard([13, 12]);
+        await command(partner, '/party {"action":"leave"}');
+        for (const frame of await advance()) {
+            for (const player of players) {
+                assert.deepEqual(entity(frame, player.id).character.party, []);
+            }
+        }
+        await advance(6);
+        await defeatGuard([38, 12]);
+        console.log('PASS: two players share XP with the remainder going to the killer, then stop sharing after leaving.');
+    } finally {
+        close();
+    }
+}
+
 try {
     assert.deepEqual(await run('/instance {"args":"list"}'), []);
     assert.match((await terminal('/create {"item":"guard","alias":"g","position":[0,0]}')).error, /world required/);
     await run('/world {"alias":"empty"}');
     assert.match((await terminal('/portal {"world":"empty"}')).error, /entry instance/);
     await run('/instance {"args":"create","world":"empty","alias":"arena","map":"test_world","spawn":[-20,16]}');
+    const partyPortal = await run('/portal {"world":"empty","port":0}');
+    await checkPartyXp(partyPortal.portal);
     assert.match((await terminal('/world {"alias":"bad","resource":"../test"}')).error, /invalid name/);
     await run('/world {"resource":"test","alias":"test"}');
     const { portal } = await run('/portal {"world":"test","port":0}');

@@ -28,6 +28,7 @@ jobs:
           npm ci
           npm run build
           node ../tests/wasm_smoke.mjs
+          node ../tests/gestures.mjs
       - name: Script and instance integration tests
         run: node tests/instances.mjs
       - name: Protocol integration test
@@ -42,6 +43,25 @@ jobs:
             sleep 1
           done
           node tests/smoke.mjs
+      - name: Headless Chrome WebGPU and gameplay tests
+        timeout-minutes: 10
+        shell: bash
+        run: |
+          python3 -m pip install playwright==1.66.1
+          google-chrome --version
+          run_browser_checks() (
+            target/debug/heavens-server --script "scripts/$1.hvn" &
+            server_pid=$!
+            trap 'kill "$server_pid" 2>/dev/null || true; wait "$server_pid" || true' EXIT
+            curl --retry 30 --retry-connrefused --retry-delay 1 -fsS -o /dev/null "$portal/health"
+            shift
+            for test in "$@"; do
+              python3 "tests/browser_$test.py" --headless --url "$portal"
+            done
+          )
+          portal=http://127.0.0.1:3000
+          run_browser_checks normal smoke multiplayer
+          run_browser_checks encounter combat
 
   docker:
     runs-on: ubuntu-latest

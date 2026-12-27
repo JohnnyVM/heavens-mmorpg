@@ -102,4 +102,6 @@ For a manual browser check, verify the player and observer see the same movement
 
 Install Python Playwright with `python -m pip install playwright`. Run `python tests/browser_smoke.py --channel chrome` for movement and dialogue on the normal server. Run `python tests/browser_combat.py --channel chrome` with the encounter script for combat. Pass `--url http://127.0.0.1:3000` for the native portal.
 
+Add `--headless` to any of the three browser checks to run Chrome without a window. The Linux tests use SwiftShader for WebGPU. The smoke test checks that the game initializes its WebGPU renderer and reads back a value written to a GPU buffer.
+
 Start the server and client as described above, then open the client in two separate Chrome windows. Select **Join as player** in both. Move with WASD in one window and watch that player move in the other; repeat in the opposite direction. Close one window and confirm its representation disappears from the other. The automated two-browser check is `python tests/browser_multiplayer.py --channel chrome` (requires Python Playwright and a running game).
