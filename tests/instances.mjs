@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { createInterface } from 'node:readline';
 import { once } from 'node:events';
-import { sessions, entity } from './sessions.mjs';
+import { sessions, entity, protocolVersion } from './sessions.mjs';
 
 const binary = process.env.HEAVENS_SERVER_BINARY ?? (process.platform === 'win32' ? 'target/debug/heavens-server.exe' : 'target/debug/heavens-server');
 const token = 'integration-superuser';
@@ -55,7 +55,7 @@ try {
     assert.deepEqual(await (await fetch(portal + '/portal')).json(), { world: 'test', entry: 'village', map: 'test_world' });
     const denied = connect();
     await denied.ready;
-    denied.send({ type: 'hello', version: 5, role: 'superuser', token: 'wrong' });
+    denied.send({ type: 'hello', version: protocolVersion, role: 'superuser', token: 'wrong' });
     assert.equal((await denied.waitFor(m => m.type === 'error')).code, 'access_denied');
     const guest = await join('player');
     const initial = await snapshot(guest, s => s.controlled_id === guest.id);

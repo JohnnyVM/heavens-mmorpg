@@ -20,24 +20,20 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use std::{
     collections::{BTreeMap, VecDeque},
-    sync::{
-        atomic::{AtomicU32, Ordering},
-        Arc,
-    },
+    sync::{Arc, Mutex},
 };
 
 #[derive(Clone, Default)]
 pub struct WorldActors {
-    next_id: Arc<AtomicU32>,
+    next_id: Arc<Mutex<u32>>,
     parties: party::Parties,
 }
 
 impl Instance {
     fn allocate(&self) -> Result<u32> {
-        self.next_id
-            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |id| id.checked_add(1))
-            .map(|id| id + 1)
-            .map_err(|_| "entity ID limit reached".into())
+        let mut id = self.next_id.lock().unwrap();
+        *id = id.checked_add(1).ok_or("entity ID limit reached")?;
+        Ok(*id)
     }
 }
 
@@ -280,7 +276,7 @@ pub struct Instance {
     map: Map,
     spawn: [f32; 2],
     tick: u64,
-    next_id: Arc<AtomicU32>,
+    next_id: Arc<Mutex<u32>>,
     entities: Entities,
     pending: Orders,
     conversations: BTreeMap<u32, conversation::Conversation>,
@@ -314,7 +310,6 @@ impl Instance {
             entities: BTreeMap::new(),
             pending: Orders::default(),
             conversations: BTreeMap::new(),
-
             projectiles: Vec::new(),
             projectile_impacts: VecDeque::new(),
             next_projectile_id: 1,
