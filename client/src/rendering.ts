@@ -12,10 +12,23 @@ export class WorldRenderer {
     readonly scene = new THREE.Scene();
     private readonly entities = new Map<number, Actor>();
     private readonly projectiles = new Map<number, THREE.Group>();
-    private readonly seenImpacts = new Set<number>();
-    private readonly impactTrails: { line: THREE.Line; remaining: number }[] = [];
-    private readonly impactMaterial = new THREE.LineBasicMaterial({ color: 0xffe6a1 });
-    private readonly arrowGeometry = new THREE.CapsuleGeometry(0.025, 0.45, 3, 6);
+    private readonly impacts = new Map<number, { visual: THREE.Group; age: number; arrow: boolean }>();
+    private readonly damage = new Map<string, { label: HTMLElement; target: Actor; age: number }>();
+    private readonly zones = new Map<number, THREE.Group>();
+    private hostile = new Set<number>();
+    private readonly arc = new THREE.RingGeometry(.985, 1, 48, 1, 0, Math.PI);
+    private readonly sector = new THREE.CircleGeometry(1, 48, 0, Math.PI);
+    private readonly arcMaterial = new THREE.MeshBasicMaterial({
+        color: 0xff7555, transparent: true, opacity: .46, depthWrite: false, side: THREE.DoubleSide,
+    });
+    private readonly sectorMaterial = new THREE.MeshBasicMaterial({
+        color: 0xff7555, transparent: true, opacity: .14, depthWrite: false, side: THREE.DoubleSide,
+    });
+    private readonly sparkGeometry = new THREE.OctahedronGeometry(.025);
+    private readonly markGeometry = new THREE.SphereGeometry(.09, 12, 8);
+    private readonly arrowhead = new THREE.ConeGeometry(.032, .09, 6);
+    private readonly fireMaterial = new THREE.MeshBasicMaterial({ color: 0xff7822 });
+    private readonly arrowGeometry = new THREE.CylinderGeometry(.012, .012, .52, 6);
     private readonly spellGeometry = new THREE.SphereGeometry(0.18, 16, 12);
     private readonly arrowMaterial = new THREE.MeshBasicMaterial({ color: 0xcaa776 });
     private readonly spellMaterial = new THREE.MeshBasicMaterial({ color: 0x78dfff });
@@ -110,6 +123,7 @@ export class WorldRenderer {
         }
         this.updateRoutes(snapshot.debug?.routes ?? []);
         const live = new Set<number>();
+        this.hostile = new Set(snapshot.entities.find(e => e.id === snapshot.controlled_id)?.hostile_zones);
         for (const state of snapshot.entities) {
             live.add(state.id);
             let visual = this.entities.get(state.id);
@@ -122,14 +136,26 @@ export class WorldRenderer {
                 marker.position.y = 0.04;
                 visual.root.add(marker);
                 this.markers.set(state.id, marker);
+                const zone = new THREE.Group();
+                zone.rotation.x = -Math.PI / 2;
+                zone.position.y = .035;
+                zone.add(new THREE.Mesh(this.arc, this.arcMaterial), new THREE.Mesh(this.sector, this.sectorMaterial));
+                visual.root.add(zone);
+                this.zones.set(state.id, zone);
             }
             visual.apply(state, snapshot.tick);
+            const zone = this.zones.get(state.id)!;
+            zone.scale.setScalar(state.control_radius);
+            zone.children[0].visible = this.hostile.has(state.id) || this.overlay.visible;
+            zone.children[1].visible = this.overlay.visible;
+            zone.visible = state.control_radius > 0;
         }
         for (const [id, visual] of this.entities) {
             if (!live.has(id)) {
                 visual.dispose();
                 this.entities.delete(id);
                 this.markers.delete(id);
+                this.zones.delete(id);
             }
         }
         const activeProjectiles = new Set<number>();
@@ -137,19 +163,7 @@ export class WorldRenderer {
             activeProjectiles.add(state.id);
             let visual = this.projectiles.get(state.id);
             if (!visual) {
-                const arrow = state.kind === 'ranged' || state.kind === 'double_shot';
-                visual = new THREE.Group();
-                const mesh = new THREE.Mesh(
-                    arrow ? this.arrowGeometry : this.spellGeometry,
-                    arrow ? this.arrowMaterial : this.spellMaterial,
-                );
-                visual.add(mesh);
-                if (state.kind === 'double_shot') {
-                    mesh.position.x = -0.07;
-                    const second = new THREE.Mesh(this.arrowGeometry, this.arrowMaterial);
-                    second.position.x = 0.07;
-                    visual.add(second);
-                }
+                visual = this.projectile(state.kind);
                 this.projectiles.set(state.id, visual);
                 this.scene.add(visual);
             }
@@ -164,28 +178,118 @@ export class WorldRenderer {
                 this.projectiles.delete(id);
             }
         }
-        const currentImpacts = new Set(snapshot.projectile_impacts.map(impact => impact.id));
-        for (const id of this.seenImpacts) if (!currentImpacts.has(id)) this.seenImpacts.delete(id);
-        for (const impact of snapshot.projectile_impacts) {
-            if (this.seenImpacts.has(impact.id)) continue;
-            this.seenImpacts.add(impact.id);
-            const geometry = new THREE.BufferGeometry().setFromPoints([
-                new THREE.Vector3(...impact.origin), new THREE.Vector3(...impact.position),
-            ]);
-            const line = new THREE.Line(geometry, this.impactMaterial);
-            this.scene.add(line);
-            this.impactTrails.push({ line, remaining: 0.25 });
+        this.applyImpacts(snapshot);
+        for (const hit of snapshot.hits) {
+            const key = [hit.tick, hit.source_id, hit.target_id].join('/');
+            const target = this.entities.get(hit.target_id);
+            if (!target || this.damage.has(key) || snapshot.tick - hit.tick >= 8) continue;
+            const label = document.createElement('span');
+            label.className = hit.critical ? 'combat-damage critical' : 'combat-damage';
+            label.textContent = String(hit.amount) + (hit.critical ? '!' : '');
+            document.body.append(label);
+            this.damage.set(key, { label, target, age: (snapshot.tick - hit.tick) / 10 });
+        }
+    }
+
+    private projectile(kind: string): THREE.Group {
+        const group = new THREE.Group();
+        if (kind === 'ranged' || kind === 'double_shot') {
+            for (const x of kind === 'double_shot' ? [-.07, .07] : [0]) {
+                const shaft = new THREE.Mesh(this.arrowGeometry, this.arrowMaterial);
+                shaft.position.set(x, -.29, 0);
+                const head = new THREE.Mesh(this.arrowhead, this.arrowMaterial);
+                head.position.set(x, -.025, 0);
+                group.add(shaft, head);
+            }
+        } else {
+            group.add(new THREE.Mesh(this.spellGeometry, kind === 'fire_bolt' ? this.fireMaterial : this.spellMaterial));
+        }
+        return group;
+    }
+
+    private applyImpacts(snapshot: Snapshot) {
+        const active = new Set<number>();
+        for (const hit of snapshot.projectile_impacts) {
+            if (!hit.contact) continue;
+            active.add(hit.id);
+            const age = (snapshot.tick - hit.tick) / 10;
+            const current = this.impacts.get(hit.id);
+            if (current) {
+                current.age = age;
+                continue;
+            }
+            const target = hit.target_id === null ? undefined : this.entities.get(hit.target_id);
+            const arrow = hit.kind === 'ranged' || hit.kind === 'double_shot';
+            const visual = arrow ? this.projectile(hit.kind) : new THREE.Group();
+            if (!arrow) {
+                const material = hit.kind === 'fire_bolt' ? this.fireMaterial : this.spellMaterial;
+                visual.add(new THREE.Mesh(this.markGeometry, material));
+                for (let i = 0; i < 10; i++) {
+                    const spark = new THREE.Mesh(this.sparkGeometry, material);
+                    spark.position.set(Math.sin(i * 2.4), Math.cos(i * 2.4), (i % 3 - 1) * .75);
+                    visual.add(spark);
+                }
+            }
+            const direction = new THREE.Vector3(...hit.velocity).normalize();
+            if (target && hit.attached) {
+                target.root.add(visual);
+                visual.position.set(...hit.attached);
+                direction.applyAxisAngle(new THREE.Vector3(0, 1, 0), -target.yaw);
+            } else {
+                this.scene.add(visual);
+                visual.position.set(...hit.position);
+            }
+            visual.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), direction);
+            for (const mesh of visual.children as THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>[]) {
+                mesh.material = mesh.material.clone();
+                mesh.material.transparent = true;
+                mesh.material.depthWrite = false;
+            }
+            this.impacts.set(hit.id, { visual, age, arrow });
+        }
+        for (const id of this.impacts.keys()) if (!active.has(id)) this.removeImpact(id);
+    }
+
+    private removeImpact(id: number) {
+        const visual = this.impacts.get(id)!.visual;
+        visual.removeFromParent();
+        for (const mesh of visual.children as THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>[]) {
+            mesh.material.dispose();
+        }
+        this.impacts.delete(id);
+    }
+
+    renderDamage(camera: THREE.PerspectiveCamera) {
+        camera.updateMatrixWorld();
+        for (const { target, label, age } of this.damage.values()) {
+            const point = target.root.position.clone();
+            point.y += target.height + .15 + age * .45;
+            point.project(camera);
+            label.hidden = point.z < -1 || point.z > 1 || Math.abs(point.x) > 1 || Math.abs(point.y) > 1;
+            label.style.left = (point.x + 1) * 50 + '%';
+            label.style.top = (1 - point.y) * 50 + '%';
+            label.style.opacity = String(Math.min(1, (0.8 - age) * 4));
         }
     }
 
     update(dt: number, playerId: number | null, firstPerson: boolean, drawing: boolean): void {
-        for (let i = this.impactTrails.length - 1; i >= 0; i--) {
-            const trail = this.impactTrails[i];
-            trail.remaining -= dt;
-            if (trail.remaining <= 0) {
-                trail.line.removeFromParent();
-                trail.line.geometry.dispose();
-                this.impactTrails.splice(i, 1);
+        for (const [key, damage] of this.damage) {
+            damage.age += dt;
+            if (damage.age >= .8) {
+                damage.label.remove();
+                this.damage.delete(key);
+            }
+        }
+        for (const { visual, arrow, age } of this.impacts.values()) {
+            const opacity = arrow ? Math.min(1, 31 - age) : 1 - age / 5;
+            for (const [i, mesh] of visual.children.entries()) {
+                const material = (mesh as THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>).material;
+                material.opacity = Math.max(0, opacity);
+                if (!arrow && i > 0) {
+                    mesh.visible = age < .35;
+                    mesh.position.setLength(.05 + age * 1.4);
+                    material.opacity = Math.max(0, 1 - age / .35);
+                }
             }
         }
         const blend = this.display.display_blend(dt);
@@ -242,18 +346,20 @@ export class WorldRenderer {
 
     debug(geometry: boolean, markers: boolean): void {
         this.overlay.visible = geometry;
+        for (const [id, zone] of this.zones) {
+            zone.children[0].visible = geometry || this.hostile.has(id);
+            zone.children[1].visible = geometry;
+        }
         this.showMarkers = markers;
     }
 
     clear(): void {
         for (const visual of this.projectiles.values()) visual.removeFromParent();
         this.projectiles.clear();
-        for (const trail of this.impactTrails) {
-            trail.line.removeFromParent();
-            trail.line.geometry.dispose();
-        }
-        this.impactTrails.length = 0;
-        this.seenImpacts.clear();
+        for (const id of this.impacts.keys()) this.removeImpact(id);
+        for (const damage of this.damage.values()) damage.label.remove();
+        this.damage.clear();
+        this.zones.clear();
         for (const visual of this.entities.values()) visual.dispose();
         this.markers.clear();
         for (const hand of hands) hand.visible = false;

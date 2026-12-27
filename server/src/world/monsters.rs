@@ -12,7 +12,7 @@ use crate::{
 const SIGHT: f32 = 6.0;
 const ASSIST: f32 = 7.0;
 const LEASH: f32 = 14.0;
-const REACH: f32 = 1.6;
+use super::combat::LUNGE;
 const FLEE_LEVEL_GAP: u32 = 5;
 
 pub(super) struct Monster {
@@ -63,7 +63,7 @@ impl Monster {
     }
 
     fn melee(&mut self, tick: u64) -> Option<Strike> {
-        if self.body.combat.ready_at > tick {
+        if self.body.combat.ready_at > tick || self.body.immobilized {
             return None;
         }
         let agility = u64::from(self.body.stats.agility.saturating_sub(1));
@@ -81,7 +81,8 @@ impl Monster {
         if length == 0.0 {
             return;
         }
-        self.body.yaw = (-dx).atan2(-dz);
+        self.body.turn(map, others, (-dx).atan2(-dz));
+        let speed = self.body.slowed_speed(map, [dx, dz], speed);
         let scale = (speed * DT / length).min(1.0);
         let delta = if scale == 1. {
             [dx, dz]
@@ -258,7 +259,10 @@ impl Entity for Monster {
         others: &Entities,
         tick: u64,
         target: Option<Target>,
-    ) -> Option<(u32, Strike)> {
+    ) -> Option<Strike> {
+        if self.body.combat.in_lunge(tick) {
+            return None;
+        }
         self.target = target.as_ref().map(|t| t.id);
         let Some(target) = target else {
             self.wander(map, others, tick);
@@ -273,13 +277,15 @@ impl Entity for Monster {
         {
             self.state = MobState::Flee;
             self.walk(map, others, [2. * mx - x, 2. * mz - z], 3.);
-        } else if distance(self.body.position, target.position) > REACH {
+        } else if self.body.footprint().gap(target.footprint) > LUNGE {
             self.state = MobState::Chase;
-            self.walk(map, others, target.position, 3.);
+            if tick > self.body.combat.pushed_until {
+                self.walk(map, others, target.position, 3.);
+            }
         } else {
             self.state = MobState::Attack;
-            self.body.yaw = (mx - x).atan2(mz - z);
-            return self.melee(tick).map(|strike| (target.id, strike));
+            self.body.turn(map, others, (mx - x).atan2(mz - z));
+            return self.melee(tick);
         }
         None
     }

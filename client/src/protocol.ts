@@ -1,4 +1,4 @@
-export const VERSION = 6;
+export const VERSION = 7;
 export type Role = 'player' | 'observer' | 'superuser';
 export type Position = [number, number, number];
 export type Choice = 'information' | 'another' | 'again' | 'invite' | 'buy_sword' | 'buy_longbow' | 'buy_wand' | 'exit';
@@ -55,6 +55,11 @@ export interface EntityState {
     max_hp: number;
     respawn_ticks: number;
     last_hit_tick: number | null;
+    body_height: number;
+    control_radius: number;
+    hostile_zones: number[];
+    slowed: boolean;
+    attack: { tick: number; kind: string; yaw: number; height: number } | null;
     adventurer?: {
         stamina: number;
         mana: number;
@@ -90,8 +95,9 @@ export interface Snapshot {
     map_revision: number;
     entities: EntityState[];
     projectiles: { id: number; kind: string; position: Position; velocity: Position }[];
+    hits: { tick: number; source_id: number; target_id: number; amount: number; critical: boolean }[];
     projectile_impacts: {
-        id: number; source_id: number; kind: string; origin: Position; position: Position;
+        id: number; source_id: number; kind: string; position: Position; velocity: Position; attached: Position | null; contact: boolean;
         tick: number; target_id: number | null; result: string; amount: number; critical: boolean;
     }[];
     debug?: DebugState;

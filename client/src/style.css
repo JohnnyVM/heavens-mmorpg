@@ -18,7 +18,44 @@ form { margin-top: 20px; border-top: 1px solid var(--rule); padding-top: 16px; }
 label { font-size: 13px; display: block; margin: 7px 0; }
 input[type=password] { width: 100%; padding: 8px; border: 1px solid var(--rule); border-radius: 3px; background: #171412; }
 pre { font-size: 11px; white-space: pre-wrap; overflow-wrap: anywhere; }
-#crosshair { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); color: white; font: 24px monospace; pointer-events: none; text-shadow: 0 1px 3px #000; }
+#aim-guide, #attack-effect, #slowed, .combat-damage {
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    transform: translate(-50%, -50%);
+    pointer-events: none;
+    z-index: 3;
+}
+#aim-guide {
+    width: 18px;
+    height: 18px;
+    border: 1px solid #fff9db;
+    border-radius: 50%;
+    box-shadow: 0 0 3px #000;
+}
+#attack-effect { opacity: 0; width: 36px; height: 36px; color: #fff4d1; }
+#attack-effect[data-kind="slash"] {
+    height: 9px;
+    border-radius: 50%;
+    background: linear-gradient(90deg, transparent, currentColor, transparent);
+    clip-path: polygon(0 50%, 55% 22%, 100% 50%, 55% 78%);
+}
+#attack-effect[data-kind="arrow"] {
+    background: currentColor;
+    clip-path: polygon(50% 0, 68% 42%, 53% 34%, 53% 100%, 47% 100%, 47% 34%, 32% 42%);
+}
+#attack-effect[data-kind="blunt"] { border: 4px solid currentColor; border-radius: 25%; }
+#attack-effect[data-kind="bolt"], #attack-effect[data-kind="fire_bolt"] {
+    border-radius: 50%;
+    background: radial-gradient(transparent 25%, #7de8ff 55%, transparent 70%);
+}
+#attack-effect[data-kind="fire_bolt"] {
+    background: radial-gradient(transparent 25%, #ff984a 55%, transparent 70%);
+}
+#slowed { top: 61%; color: #ffd2aa; font-size: 15px; text-shadow: 0 1px 3px black; }
+.combat-damage { color: white; font: bold 18px sans-serif; text-shadow: 0 1px 4px black; }
+.combat-damage.critical { color: #ffce61; font-size: 22px; }
+
 #talk-prompt {
     position: absolute;
     top: calc(50% + 24px);

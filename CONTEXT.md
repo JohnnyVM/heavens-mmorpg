@@ -77,7 +77,7 @@ An action an adventurer can perform in combat. Melee, Ranged, Bolt, Mend, Heavy 
 A combat action of a particular kind, including healing. Bow shots, Bolt and Fire Bolt launch projectiles that deliver their attacks on impact.
 
 **Projectile**:
-An independent object that travels until it strikes a surface or a living actor's collider, or reaches its flight limit. Arrows and magical projectiles launch from eye height at 20 metres per second along the chosen aim. Gravity pulls arrows down while magical projectiles travel straight.
+An independent object that travels until it strikes a surface or a living actor's collider, or reaches its flight limit. Arrows launch at 20 metres per second and magical projectiles at 8 metres per second, both from eye height along the chosen aim. Gravity pulls arrows down while magical projectiles travel straight.
 
 **Friendly fire**:
 Damage dealt when a melee attack or projectile hits a friendly NPC, including a party member.
@@ -166,7 +166,7 @@ _Avoid_: Light as a separate damage type
 The bonus to a weapon's base damage from the wielder's attributes. Each weapon has its own multipliers.
 
 **Critical hit**:
-A hit that multiplies damage by 1.5 before defense. A projectile has one chance to land a critical hit based on the attacker's Luck.
+A hit that multiplies damage by 1.5 before defense. A hit from behind guarantees a critical hit. Other hits use the attacker's Luck. See the [combat rules](combat.md).
 
 **Login**:
 The process of preparing a user's NPC and granting the user control. A returning user's saved NPC includes its location and items. Without persistence, every login starts with a new novice.

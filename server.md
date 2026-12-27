@@ -27,7 +27,7 @@ The local operator can issue all commands. A superuser can create, remove, take 
 
 In the superuser terminal, enter `/stats {"strength":4}` to push strength-1 Porings. The command changes only the supplied attributes of your controlled adventurer. Each value must be an integer from 0 to 65535. Press F3 to see the current values.
 
-The [Entity interface](server/src/world/entity.rs) handles movement and aim for every actor. Each type defines its abilities. An NPC can use ranged attacks and gestures. A guard or patrol monster can use melee. Both accept the same commands from a script or a user in control.
+The [Entity interface](server/src/world/entity.rs) handles movement and aim for every actor. Each type defines its abilities. An NPC can use ranged attacks and gestures. A guard, patrol monster or cockroach can use melee. Both accept the same commands from a script or a user in control.
 
 Login creates a basic novice at the instance spawn and assigns control in the same instance task. Disconnect removes that novice. An operator or superuser must specify exactly one entity ID or local alias for each takeover or release. For example, `/control {"args":"take","id":3}` and `/control {"args":"release","alias":"west"}` target the same guard if its ID is 3. A takeover clears pending input and suspends autonomous behavior. The previous user can watch until control returns. An operator-created adventurer starts under script control. Guards and patrols start with autonomous behavior.
 
@@ -58,7 +58,7 @@ The map's `areas` add overlapping attributes to the named regions. A `safe` area
 
 At yaw zero, forward points along −Z and right along +X. The server rotates the movement axes by yaw and divides by the greater of 1 and their combined length. Full-speed movement covers 0.45 m per tick, including diagonals. Input older than five ticks stops moving the adventurer.
 
-`Map::walkable` shrinks the outer bounds and expands obstacle rectangles by the 0.35 m entity radius. `move_entity` tries X and then Z independently, allowing a adventurer to slide along walls. Living actors need 0.7 m between centres. A commanded move can push weaker actors. The displacement is the requested step multiplied by the strength difference divided by one plus that difference. A group moves together at the rate set by its strongest member. A wall, an immobilized actor or an actor of equal or greater strength stops the push. `clear_path` checks a line segment against obstacles with zero margin for sight and a radius margin for a monster's return route.
+Movement uses the [actor's body dimensions](combat.md#bodies-and-movement). Each step checks the body against map bounds, obstacles and other living actors. Moving along X and then Z lets actors slide along walls. A commanded move can push weaker actors. The displacement is the requested step multiplied by the smallest Strength advantage in the group divided by one plus that advantage. Walls, immobilized actors and actors of equal or greater Strength stop the push.
 
 ## Conversations
 
@@ -66,24 +66,11 @@ At yaw zero, forward points along −Z and right along +X. The server rotates th
 
 ## Combat and gestures
 
-These are the current encounter values. A controlled guard or patrol monster can move, aim and use its 9-damage melee attack within 1.6 m every 12 ticks. Adventurers start with 100 HP, stamina and mana. Monsters start with 60 HP.
-
-| Ability | Input | Cost | Effect |
-| --- | --- | --- | --- |
-| Melee | F or locked left click | 12 stamina | 24 damage within 2.5 m, lateral tolerance 1.1 m |
-| Ranged | Draw with a bow | 18 stamina | Arrow with 15 base damage and up to 0.7 seconds of flight |
-| Bolt | Upward stroke | 25 mana | Electric projectile with 30 base damage and up to 1.5 seconds of flight |
-| Mend | Left-to-right V | 20 mana | Restore up to 30 HP to the caster |
-| Heavy Strike | Warrior, down | 24 stamina | 1.75× melee damage |
-| Double Shot | Archer, right then left | 30 stamina | A single impact dealing twice the resolved arrow damage |
-| Fire Bolt | Mage, triangle | 35 mana | 45 base Fire damage |
-| Greater Mend | Cleric, heart | 35 mana | Restore 60 base HP to an aimed party member or the caster |
+The [combat rules](combat.md) list weapon reach, control zones, attack timing, damage, knockback, resources and projectile lifetimes.
 
 The server checks cooldown, plaza protection and resources before spending the cost. Safe areas permit healing. The training yard also permits attacks against practice targets. Accepted abilities share a cooldown, including misses. The base is six ticks. Agility shortens physical cooldowns and Dexterity shortens spell cooldowns. Stamina and mana recover from the ready tick. Adventurers recover one HP every ten seconds while wounded.
 
-The server advances projectiles after actor movement. Arrows fall under gravity and magical projectiles travel straight. A projectile stops at the first ground, obstacle, map edge or living actor collider. Aim down at slimes. Their projectile collider extends 0.5 m above the ground, matching the resting model. The client animates the bounce locally. Friendly fire applies to melee and projectiles. Safe zones prevent damage. Damage to a monster adds to its threat for the attacker.
-
-A bow occupies both hands. The direction of a straight stroke steers the arrow relative to the crosshair. Half a full draw gives half the damage and flight time. Double Shot uses the outward stroke for strength. The book and wand channel magic while held. The wand adds 25% to Bolt and Fire Bolt damage. The client recognizes strokes, records each spell draw’s start and duration, and cancels draws after three seconds. The server checks movement when a spell is cast.
+The server resolves melee and projectiles after movement, then advances monster lunges. The browser recognizes gestures, records the spell draw's start and duration, and cancels draws after three seconds. The server checks movement when a spell is cast.
 
 The [damage calculation](server/src/world/damage.rs) applies weapon scaling and critical hits, subtracts fixed defense, then applies resistance and rounds down. A hit can deal zero damage. Practice targets report damage without losing HP or awarding XP.
 
@@ -93,6 +80,5 @@ The last hit awards XP and gold. Living party members in the same instance withi
 
 1. **Select.** A living adventurer outside the plaza must be visible and within 14 m of the monster's home. A new target normally enters within 6 m. Existing targets and adventurers with recorded threat can qualify farther away. Highest accumulated damage wins, then shortest distance, then lowest ID.
 2. **Assist.** A monster without a direct target can adopt an ally's target within 7 m of that ally if it sees both the ally and the eligible adventurer. All direct choices are computed before assistance, so help travels one hop per tick.
-3. **Act.** At 15 HP or less, or against a adventurer at least five levels higher, the monster flees. Otherwise it chases until within 1.6 m, then strikes for 9 damage. At 1 agility the interval is 12 ticks. At 11 agility it is 8 ticks. Chase and flight use 3 m/s. Each move must stay outside the plaza and preserve a clear route home.
+3. **Act.** At 15 HP or less, or against a adventurer at least five levels higher, the monster flees. Otherwise it chases until the gap between bodies is at most 0.5 m, then lunges for 9 base damage. At 1 agility the interval is 12 ticks. At 11 agility it is 8 ticks. Chase and flight use 3 m/s. Each move must stay outside the plaza and preserve a clear route home.
 4. **Return.** Without a target, a monster returns at 2 m/s, recovers at home and clears threat. Guards in the pasture wander near their spawn. The patrol resumes its route and updates home as it walks. It takes a local detour around actors on a leg and skips an occupied waypoint. During pursuit, home remains the point where it left the route.
-

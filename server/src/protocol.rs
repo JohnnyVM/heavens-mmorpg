@@ -4,7 +4,7 @@ use crate::world::{
 };
 use serde::{Deserialize, Serialize};
 
-pub const VERSION: u32 = 6;
+pub const VERSION: u32 = 7;
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -226,6 +226,11 @@ pub struct EntityState {
     pub max_hp: u32,
     pub respawn_ticks: u64,
     pub last_hit_tick: Option<u64>,
+    pub body_height: f32,
+    pub control_radius: f32,
+    pub hostile_zones: Vec<u32>,
+    pub slowed: bool,
+    pub attack: Option<AttackAnimation>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub adventurer: Option<AdventurerStatus>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -248,11 +253,30 @@ pub struct ProjectileState {
 }
 
 #[derive(Clone, Debug, Serialize)]
+pub struct AttackAnimation {
+    pub tick: u64,
+    pub kind: &'static str,
+    pub yaw: f32,
+    pub height: f32,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct CombatHit {
+    pub tick: u64,
+    pub source_id: u32,
+    pub target_id: u32,
+    pub amount: u32,
+    pub critical: bool,
+}
+
+#[derive(Clone, Debug, Serialize)]
 pub struct ProjectileImpact {
     pub id: u64,
     pub source_id: u32,
     pub kind: &'static str,
-    pub origin: [f32; 3],
+    pub velocity: [f32; 3],
+    pub attached: Option<[f32; 3]>,
+    pub contact: bool,
     pub position: [f32; 3],
     pub tick: u64,
     pub target_id: Option<u32>,
@@ -272,6 +296,7 @@ pub struct Snapshot {
     pub entities: Vec<EntityState>,
     pub projectiles: Vec<ProjectileState>,
     pub projectile_impacts: Vec<ProjectileImpact>,
+    pub hits: Vec<CombatHit>,
 }
 
 #[derive(Clone, Debug, Serialize)]

@@ -16,6 +16,10 @@ def run(page, witness, url):
     page.bring_to_front()
     canvas = page.locator("#viewport canvas")
     canvas.focus()
+    assert page.locator("#crosshair").count() == 0
+    assert page.locator("#aim-guide").is_hidden()
+    assert guard["control_radius"] == 1
+    assert guard["body_height"] == 0.5
 
     def current():
         return entity(messages, player)
@@ -24,10 +28,12 @@ def run(page, witness, url):
         page.mouse.move(500, 350)
         page.mouse.down(button="right")
         page.locator("#gesture").wait_for()
+        page.locator("#aim-guide").wait_for()
         for x, y in path:
             page.mouse.move(x, y, steps=6)
         page.mouse.up(button="right")
         page.locator("#gesture").wait_for(state="hidden")
+        page.locator("#aim-guide").wait_for(state="hidden")
 
     page.keyboard.down("w")
     try:
@@ -51,12 +57,19 @@ def run(page, witness, url):
     assert command["data"]["draw_started_at_ms"] > 0
     assert 0 <= command["data"]["draw_ms"] <= 3000
     assert command["data"]["pitch"] < 0
+    wait_for(page, lambda: page.locator("#attack-effect").get_attribute("data-kind") == "bolt")
     wait_for(page, lambda: any(
         impact["source_id"] == player and impact["kind"] == "bolt"
         and impact["target_id"] == guard["id"] and impact["result"] == "hit"
+        and impact["contact"] and impact["attached"] is not None
         for message in messages if message["type"] == "snapshot"
         for impact in message["projectile_impacts"]
     ))
+    assert any(
+        hit["source_id"] == player and hit["target_id"] == guard["id"] and hit["amount"] > 0
+        for message in messages if message["type"] == "snapshot"
+        for hit in message["hits"]
+    )
     wait_for(witness, lambda: entity(remote, guard["id"])["hp"] < guard["hp"])
     assert entity(remote, other)["hp"] > 0
     print("PASS: client recognizes Bolt, sends draw timing, and both clients observe the hit.")
@@ -64,6 +77,7 @@ def run(page, witness, url):
     page.keyboard.press("i")
     page.locator("#inventory .rpg-row").filter(has_text="Basic bow").get_by_role("button", name="Equip").click()
     wait_for(page, lambda: current()["character"]["equipment"]["left"] == "bow", timeout_ms=10000)
+    assert current()["control_radius"] == 0
     page.keyboard.press("Escape")
     canvas.focus()
     page.wait_for_timeout(300)
@@ -78,6 +92,7 @@ def run(page, witness, url):
         for projectile in message["projectiles"] + message["projectile_impacts"]
     ))
     print("PASS: bow draw sends a ranged attack and the server publishes its flight or impact.")
+    wait_for(page, lambda: page.locator("#attack-effect").get_attribute("data-kind") == "arrow")
 
 
 def main():
