@@ -75,7 +75,7 @@ function slime() {
     return model;
 }
 
-const metal = new THREE.MeshStandardMaterial({ color: 0xb6b8b8, metalness: 0.45, roughness: 0.32 });
+const metal = new THREE.MeshStandardMaterial({ color: 0x929996, metalness: 0.58, roughness: 0.42 });
 const crystal = new THREE.MeshStandardMaterial({ color: 0x5da7d2, emissive: 0x134758 });
 const straw = new THREE.MeshStandardMaterial({ color: 0xd7ae5e });
 
@@ -85,21 +85,49 @@ function equipment(hand: THREE.Group, side: number) {
             const weapon = new THREE.Group();
             weapon.name = name;
             hand.add(weapon);
-            block(weapon, leather, 0, 0, 0, 0.038, 0.2, 0.04, 0.01);
-            block(weapon, edge, 0, 0.095, 0, 0.15, 0.024, 0.036, 0.009);
+            const shaft = name === 'dagger' ? .105 : .13;
+            const guardHeight = .07 + shaft;
+            const bladeLength = name === 'dagger' ? .19 : name === 'sword' ? .39 : .27;
+            block(weapon, leather, 0, shaft / 2, 0, .027, shaft, .027, .008);
+            for (let turn = 0; turn < 5; turn++) {
+                const y = .018 + turn * .019;
+                const wrap = block(weapon, dark, 0, y, -.001, .029, .008, .029, .004);
+                wrap.rotation.z = .14;
+            }
+            block(weapon, edge, 0, guardHeight, 0, .074, .01, .021, .004);
             for (const sign of [-1, 1]) {
-                oval(weapon, edge, sign*.073, .095, 0, .016, .017, .019);
+                const quillon = block(weapon, edge, sign * .031, guardHeight, 0,
+                    .012, .017, .021, .004);
+                quillon.rotation.z = sign * .3;
             }
-            oval(weapon, edge, 0, -.11, 0, .025, .025, .025);
-            const length = name === 'dagger' ? 0.25 : 0.54;
-            block(weapon, metal, 0, 0.1 + length / 2, 0, 0.049, length, 0.014, 0.006);
-            if (name !== 'mace') {
-                block(weapon, dark, 0, 0.1 + length / 2, 0, 0.011, length-.035, 0.0145, 0.004);
-            }
+            block(weapon, leather, 0, -.014, 0, .023, .017, .025, .006);
             if (name === 'mace') {
-                mesh(weapon, new THREE.IcosahedronGeometry(0.1), metal, 0, length + 0.1, 0);
+                mesh(weapon, new THREE.CylinderGeometry(.026, .019, bladeLength, 8),
+                    metal, 0, guardHeight + bladeLength / 2, 0);
+                for (const sign of [-1, 1]) {
+                    mesh(weapon, new THREE.ConeGeometry(.019, .042, 6), metal,
+                        0, guardHeight + (sign > 0 ? bladeLength : 0), 0);
+                }
             } else {
-                mesh(weapon, new THREE.ConeGeometry(0.034, 0.082, 4), metal, 0, length + 0.14, 0);
+                const half = name === 'dagger' ? .021 : .03;
+                const blade = new THREE.Shape();
+                blade.moveTo(-half * .58, guardHeight);
+                blade.lineTo(-half, guardHeight + bladeLength * .72);
+                blade.lineTo(-half * .44, guardHeight + bladeLength * .91);
+                blade.lineTo(0, guardHeight + bladeLength);
+                blade.lineTo(half * .44, guardHeight + bladeLength * .91);
+                blade.lineTo(half, guardHeight + bladeLength * .72);
+                blade.lineTo(half * .58, guardHeight);
+                blade.closePath();
+                const geometry = new THREE.ExtrudeGeometry(blade, {
+                    depth: .012, bevelEnabled: true, bevelSegments: 1,
+                    steps: 1, bevelSize: .002, bevelThickness: .002,
+                });
+                geometry.translate(0, 0, -.006);
+                mesh(weapon, geometry, metal, 0, 0, 0);
+                const fuller = block(weapon, dark, 0, guardHeight + bladeLength * .39,
+                    .012, .003, bladeLength * .48, .002, .001);
+                fuller.rotation.z = .02;
             }
         }
         return;
