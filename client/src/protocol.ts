@@ -81,8 +81,35 @@ export interface EntityState {
     mob?: { state: string; target_id: number | null };
 }
 export interface DebugState {
+    physics?: PhysicsDebug;
     routes: [number, number][][];
     tick_ms: number;
+}
+export interface Hitbox {
+    center: Position;
+    half: Position;
+    rotation: [number, number, number, number];
+    label: string;
+}
+export interface PhysicsFrame {
+    phase: string;
+    progress: number;
+    shoulder: Position;
+    elbow: Position;
+    grip: Position;
+    blade: Hitbox;
+}
+export interface PhysicsDebug {
+    walls: Hitbox[];
+    actors: {
+        id: number;
+        body: Hitbox;
+        solving: boolean;
+        contact: string | null;
+        fraction: number | null;
+        solve_ms: number | null;
+        frame: PhysicsFrame | null;
+    }[];
 }
 export interface Snapshot {
     type: 'snapshot';
@@ -101,6 +128,7 @@ export interface Snapshot {
         tick: number; target_id: number | null; result: string; amount: number; critical: boolean;
     }[];
     debug?: DebugState;
+    physics?: PhysicsDebug;
 }
 export type ServerMessage = Snapshot
     | { type: 'welcome'; version: number; role: Role; tick_hz: number }

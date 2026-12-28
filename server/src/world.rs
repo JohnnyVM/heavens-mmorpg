@@ -6,6 +6,8 @@ mod entity;
 mod monsters;
 mod orders;
 mod party;
+mod physics;
+pub(crate) mod preview;
 mod route;
 pub mod rpg;
 mod shape;
@@ -233,24 +235,6 @@ impl Map {
                 .iter()
                 .any(|obstacle| obstacle.rect.contains(p, -RADIUS))
     }
-
-    fn move_entity(
-        &self,
-        p: [f32; 2],
-        delta: [f32; 2],
-        allowed: impl Fn([f32; 2], [f32; 2]) -> bool,
-    ) -> [f32; 2] {
-        // Small fixed-tick movements and axis separation allow sliding along walls.
-        let mut next = p;
-        for axis in 0..2 {
-            let mut candidate = next;
-            candidate[axis] += delta[axis];
-            if self.walkable(candidate) && allowed(next, candidate) {
-                next = candidate;
-            }
-        }
-        next
-    }
 }
 
 #[derive(Deserialize)]
@@ -260,6 +244,10 @@ pub struct Definition {
     pub spawn: [f32; 2],
     #[serde(default)]
     pub elements: Vec<Placement>,
+    #[serde(default)]
+    pub physics_preview: bool,
+    #[serde(default)]
+    pub physics_loadout: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -275,6 +263,8 @@ pub struct Traveler {
 }
 
 pub struct Instance {
+    physics_preview: bool,
+    physics_loadout: bool,
     map: Map,
     spawn: [f32; 2],
     tick: u64,
@@ -305,6 +295,8 @@ impl Instance {
             return Err("invalid map or spawn".into());
         }
         let mut instance = Self {
+            physics_preview: definition.physics_preview,
+            physics_loadout: definition.physics_loadout,
             map,
             spawn: definition.spawn,
             tick: 0,
@@ -341,6 +333,9 @@ impl Instance {
 
     fn place(&mut self, id: u32, mut placement: Placement, spawn: bool) -> Result<u32> {
         validate_name(&placement.alias)?;
+        if placement.team.is_some() && !self.physics_loadout {
+            return Err("teams require the physics arena".into());
+        }
         if self.find(&placement.alias).is_some() {
             return Err(format!("duplicate alias {}", placement.alias));
         }
@@ -404,8 +399,11 @@ impl Instance {
             entity.body_mut().position = body
                 .spawn_position(&self.map, &self.entities)
                 .ok_or("spawn occupied")?;
-        } else if !entity::free(&self.entities, body.footprint(), None) {
+        } else if !entity::free(&self.entities, body.shape, body.position, body.yaw, None) {
             return Err("placement overlaps a living actor".into());
+        }
+        if self.physics_preview && entity.body().character.is_some() {
+            entity.body_mut().preview = Some(preview::Preview::default());
         }
         entity.assign(entity.default_controller(), self.tick);
         self.entities.insert(id, entity);
@@ -431,10 +429,19 @@ impl Instance {
                 stats: Default::default(),
                 resistances: Default::default(),
                 peaceful: false,
+                team: None,
             },
             true,
         )?;
         let novice = self.entities.get_mut(&id).unwrap();
+        if self.physics_loadout {
+            let body = novice.body_mut();
+            let character = body.character.as_mut().unwrap();
+            character
+                .inventory
+                .extend([rpg::Gear::Sword, rpg::Gear::Mace]);
+            character.equipment.right = Some(rpg::Gear::Sword);
+        }
         novice.body_mut().owner = Some(id);
         novice.assign(Some(Controller::User(id)), self.tick);
         Ok(id)
@@ -545,10 +552,9 @@ impl Instance {
         if (p.position.is_some() || p.angle.is_some())
             && !entity::free(
                 &self.entities,
-                body.shape.at(
-                    p.position.unwrap_or(body.position),
-                    p.angle.unwrap_or(body.yaw),
-                ),
+                body.shape,
+                p.position.unwrap_or(body.position),
+                p.angle.unwrap_or(body.yaw),
                 Some(id),
             )
         {
@@ -660,6 +666,18 @@ impl Instance {
             Command::Draw(a) if valid_angle(a.angle) => (a.alias, Input::Draw(a.angle)),
             Command::Talk(a) => (a.alias, Input::Talk),
             Command::Choose(a) => (a.alias, Input::Choose(a.choice)),
+            Command::Attack(a) if a.slash.is_some() => {
+                let slash = a.slash.unwrap();
+                if !self.physics_preview
+                    || !matches!(a.kind, crate::protocol::AttackKind::Melee)
+                    || a.data.is_some()
+                    || !valid_angle(slash.yaw)
+                    || !slash.reachable()
+                {
+                    return Err("invalid slash".into());
+                }
+                (a.alias, Input::Attack(orders::Attack::Preview(slash)))
+            }
             Command::Attack(a) => (
                 a.alias,
                 Input::UseAttack(a.kind, a.data)
@@ -674,6 +692,9 @@ impl Instance {
         };
         let entity = &self.entities[&id];
         let body = entity.body();
+        if matches!(input, Input::Attack(orders::Attack::Preview(_))) && body.preview.is_none() {
+            return Err("slash requires a physics preview actor".into());
+        }
         if body.controller != Some(controller) || alias.is_some_and(|name| name != body.alias) {
             return Err("entity not under your control".into());
         }
@@ -685,6 +706,9 @@ impl Instance {
     }
 
     pub fn step(&mut self) {
+        if self.physics_preview {
+            self.advance_preview();
+        }
         for (id, input) in self.pending.take() {
             match input {
                 Input::Party(action, inviter) => self.party_action(id, action, inviter),
@@ -843,6 +867,7 @@ impl Instance {
 
     pub fn debug(&self, tick_ms: f64) -> DebugState {
         DebugState {
+            physics: self.physics_preview.then(|| self.preview_debug()),
             tick_ms,
             routes: self
                 .entities
@@ -1452,17 +1477,22 @@ mod tests {
 
     #[test]
     fn collision_and_bounds_block_movement() {
-        let world = village();
+        let mut world = village();
+        let id = world.login().unwrap();
         let near_wall = [-22.6, 12.0];
-        assert_eq!(
-            world.map.move_entity(near_wall, [-0.2, 0.0], |_, _| true),
-            near_wall
-        );
+        world.entities.get_mut(&id).unwrap().body_mut().position = near_wall;
+        let moved =
+            world.entities[&id]
+                .body()
+                .move_by(&world.map, &Entities::default(), [-0.2, 0.0]);
+        assert_eq!(moved, near_wall);
         let near_edge = [29.6, 0.0];
-        assert_eq!(
-            world.map.move_entity(near_edge, [0.2, 0.0], |_, _| true),
-            near_edge
-        );
+        world.entities.get_mut(&id).unwrap().body_mut().position = near_edge;
+        let moved =
+            world.entities[&id]
+                .body()
+                .move_by(&world.map, &Entities::default(), [0.2, 0.0]);
+        assert_eq!(moved, near_edge);
     }
 
     #[test]

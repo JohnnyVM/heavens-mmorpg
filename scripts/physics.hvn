@@ -1,0 +1,3 @@
+/world {"resource":"physics","alias":"local"}
+/time {"world":"local","instance":"yard","args":"resume"}
+/portal {"world":"local"}

@@ -1,4 +1,5 @@
 import './style.css';
+import { version as clientVersion } from '../package.json';
 import { CameraManager } from './camera';
 import { Control } from './control';
 import { Input } from './input';
@@ -6,6 +7,7 @@ import { Connection } from './network';
 import { RpgMenu, attributes } from './rpg';
 import type { Choice, Dialogue, EntityState, Role, ServerMessage, Snapshot } from './protocol';
 import { WorldRenderer } from './rendering';
+import { slashHeight } from './physics';
 
 function element<T extends HTMLElement>(id: string): T {
     const result = document.getElementById(id);
@@ -74,7 +76,13 @@ async function main(): Promise<void> {
     playerButton.disabled = observerButton.disabled = superuserButton.disabled = true;
     document.body.classList.toggle('touch-player', touchDevice.matches);
 
-    const entry = await WorldRenderer.create(viewport, message => { status.textContent = message; });
+    element('client-version').textContent = 'v' + clientVersion;
+    status.textContent = 'Loading portal information…';
+    const portal = await fetch('/portal', { cache: 'no-store', signal: AbortSignal.timeout(15000) });
+    if (!portal.ok) throw new Error('Cannot load the portal.');
+    element('server-version').textContent = portal.headers.get('x-heavens-server-version') ?? 'Unknown';
+    const { map } = await portal.json() as { map: string };
+    const entry = await WorldRenderer.create(viewport, map, message => { status.textContent = message; });
     let world = entry;
     let loading: Promise<WorldRenderer> | null = null;
     let latest: Snapshot | null = null;
@@ -85,8 +93,29 @@ async function main(): Promise<void> {
     let lastError = '';
     let lastSnapshotTime = 0;
     let renderFailed = false;
+    const physicsPanel = element('physics');
+    const observerStats = element('physics-observer');
+    const playerStats = element('physics-player');
+    const peaks = { step: 0, solve: 0, client: 0 };
+    let pendingFrame: number | null = null;
+    function timing(key: keyof typeof peaks, ms: number) {
+        peaks[key] = Math.max(peaks[key], ms);
+        const latest = element(key + '-ms');
+        const peak = element(key + '-peak');
+        latest.textContent = ms.toFixed(2) + ' ms';
+        peak.textContent = peaks[key].toFixed(2) + ' ms';
+        latest.classList.toggle('over-budget', ms >= 100);
+        peak.classList.toggle('over-budget', peaks[key] >= 100);
+    }
+    let showBoxes = true;
     const input = new Input(world.renderer.domElement, toggleCamera,
-        element<HTMLCanvasElement>('gesture'), action => connection?.act(action), {
+        element<HTMLCanvasElement>('gesture'), action => {
+            const physics = snapshot?.physics ?? snapshot?.debug?.physics;
+            const id = snapshot?.controlled_id;
+            const height = physics && id != null && action.type === 'attack' && action.kind === 'melee'
+                ? slashHeight(physics, id, action.yaw, input.pitch) : undefined;
+            connection?.act(action, height);
+        }, {
             stick: element('touch-stick'), thumb: element('touch-thumb'),
             look: element('touch-look'), lookThumb: element('touch-look-thumb'), drawZone: element('touch-draw-zone'),
         });
@@ -95,7 +124,11 @@ async function main(): Promise<void> {
     cameras.startObserver();
 
     function updateDebug(): void {
-        world.debug(role !== 'player' && geometry.checked, role === 'observer' && markers.checked);
+        const physics = !!snapshot?.debug?.physics;
+        world.debug(role !== 'player' && geometry.checked && !physics, role === 'observer' && markers.checked);
+        world.physics.group.visible = physics && showBoxes && geometry.checked;
+        physicsPanel.hidden = !physics || (role !== 'observer' && !world.physics.group.visible);
+        hud.classList.toggle('physics-observer', physics && role === 'observer');
     }
     function updateTouchControls(): void {
         const touchPlayer = touchDevice.matches && (role === null || role === 'player');
@@ -295,7 +328,7 @@ async function main(): Promise<void> {
     }
     const control = new Control(resetControl);
 
-    function onMessage(message: ServerMessage): void {
+    function onMessage(message: ServerMessage, received = performance.now()): void {
         if (message.type === 'command_result') {
             if (message.result && typeof message.result === 'object' && 'queued' in message.result) return;
             log(JSON.stringify(message.result));
@@ -310,6 +343,12 @@ async function main(): Promise<void> {
             return;
         }
         if (message.type === 'joined') {
+            peaks.step = peaks.solve = peaks.client = 0;
+            pendingFrame = null;
+            for (const cell of observerStats.querySelectorAll('td')) {
+                cell.textContent = '—';
+                cell.classList.remove('over-budget');
+            }
             if (joined) {
                 snapshot = null;
                 lastSnapshotTime = performance.now();
@@ -365,7 +404,42 @@ async function main(): Promise<void> {
                 return;
             }
             const player = control.apply(message);
+            const physics = message.debug?.physics;
+            if (physics && !snapshot?.debug?.physics && role === 'observer') {
+                cameras.frameArena(physics);
+            }
+            if (physics && !snapshot?.debug?.physics && role === 'superuser') {
+                hud.hidden = true;
+                cameras.mode = 'third_person';
+                input.reset(input.yaw, -0.19);
+                input.focus();
+            }
             snapshot = message;
+            if (physics && role === 'observer') {
+                observerStats.hidden = false;
+                playerStats.hidden = true;
+                element('physics-weapon').textContent = 'Physics · ' + physics.actors.length + ' actors';
+                if (!message.paused) {
+                    timing('step', message.debug!.tick_ms);
+                    const solves = physics.actors.flatMap(a => a.solve_ms === null ? [] : [a.solve_ms]);
+                    if (solves.length) timing('solve', Math.max(...solves));
+                    pendingFrame = received;
+                }
+                updateDebug();
+            } else if (physics) {
+                observerStats.hidden = true;
+                playerStats.hidden = false;
+                const actor = physics.actors.find(a => a.id === message.controlled_id);
+                const frame = actor?.frame;
+                element('physics-weapon').textContent = frame ? 'Physics · ' + frame.blade.label : 'Physics';
+                const phase = actor?.solving ? 'Solving…' : frame?.phase ?? 'Ready';
+                element('physics-phase').textContent = phase + (frame ? ' · ' + Math.round(frame.progress * 100) + '%' : '');
+                element('physics-hit').textContent = actor?.contact
+                    ? actor.contact + ' · ' + ((actor.fraction ?? 0) * 100).toFixed(2) + '% of arc time' : 'No swing yet';
+                element('physics-position').textContent = 'XYZ  ' + (player?.position ?? []).map(v => v.toFixed(2)).join('  ');
+                element('physics-time').textContent = 'Tick ' + message.tick + (actor?.solve_ms != null ? ' · Solve ' + actor.solve_ms.toFixed(0) + ' ms' : '');
+                updateDebug();
+            }
             lastSnapshotTime = performance.now();
             const debug = message.debug;
             metrics.textContent = `Tick ${message.tick}${message.paused ? ' · Paused' : ''} · ${message.entities.length} entities`;
@@ -390,8 +464,9 @@ async function main(): Promise<void> {
             }
             updateHud();
             if (role === 'observer' && debug) {
-                metrics.textContent += ` · Step ${debug.tick_ms.toFixed(2)} ms`;
+                if (!physics) metrics.textContent += ` · Step ${debug.tick_ms.toFixed(2)} ms`;
                 entities.textContent = message.entities.map(e => {
+                        if (physics) return `${e.alias} · ${e.hp}/${e.max_hp}`;
                         const behavior = e.mob ? ` ${e.mob.state}${e.mob.target_id ? ` → #${e.mob.target_id}` : ''}` : '';
                         return `#${e.id} ${e.alias} ${e.type} Lv ${e.level} ${e.hp}/${e.max_hp}${behavior}\n  ${e.zone} [${e.position.map(v => v.toFixed(1)).join(', ')}]`;
                     }).join('\n');
@@ -412,6 +487,7 @@ async function main(): Promise<void> {
             terminal.hidden = true;
             output.textContent = command.value = '';
             snapshot = latest = null;
+            pendingFrame = null;
             loading = null;
             world.clear();
             world = entry;
@@ -421,7 +497,7 @@ async function main(): Promise<void> {
             if (document.pointerLockElement) document.exitPointerLock();
             attackTick = -1;
             hud.hidden = aimGuide.hidden = slowed.hidden = notice.hidden = dialogue.hidden = combat.hidden = true;
-            overlay.hidden = prompt.hidden = invitation.hidden = true;
+            overlay.hidden = prompt.hidden = invitation.hidden = physicsPanel.hidden = true;
             connectPanel.hidden = false;
             playerButton.disabled = observerButton.disabled = superuserButton.disabled = renderFailed;
             status.textContent = lastError || 'Disconnected. You can connect again.';
@@ -436,6 +512,11 @@ async function main(): Promise<void> {
     });
     window.addEventListener('keydown', event => {
         if (!joined || event.repeat || confirm.open || !rotate.hidden) return;
+        if (event.code === 'KeyH' && snapshot?.debug?.physics && terminal.hidden) {
+            showBoxes = !showBoxes;
+            updateDebug();
+            return;
+        }
         if (event.code === 'F3') {
             event.preventDefault();
             overlay.hidden = !overlay.hidden;
@@ -531,6 +612,10 @@ async function main(): Promise<void> {
     let fps = 0;
     world.renderer.setAnimationLoop(() => {
         const now = performance.now();
+        if (pendingFrame !== null) {
+            timing('client', now - pendingFrame);
+            pendingFrame = null;
+        }
         const dt = Math.min(0.1, (now - previous) / 1000);
         previous = now;
         input.update(dt);

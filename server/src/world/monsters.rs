@@ -277,7 +277,7 @@ impl Entity for Monster {
         {
             self.state = MobState::Flee;
             self.walk(map, others, [2. * mx - x, 2. * mz - z], 3.);
-        } else if self.body.footprint().gap(target.footprint) > LUNGE {
+        } else if self.body.footprint().gap(target.footprint) > LUNGE + 0.00001 {
             self.state = MobState::Chase;
             if tick > self.body.combat.pushed_until {
                 self.walk(map, others, target.position, 3.);

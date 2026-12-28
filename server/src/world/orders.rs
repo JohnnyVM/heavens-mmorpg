@@ -22,6 +22,7 @@ pub(super) enum Input {
 #[derive(Debug)]
 pub(super) enum Attack {
     Melee,
+    Preview(super::preview::Slash),
     HeavyStrike,
     Arrow {
         strength: f32,
@@ -80,6 +81,7 @@ impl Input {
         match self {
             Move(..) => matches!(earlier, Move(..)),
             // A shot uses the preceding facing. A new aim or draw cancels a pending shot.
+            Aim(_) if matches!(earlier, Attack(self::Attack::Preview(_))) => false,
             Aim(_) | Draw(_) => matches!(earlier, Aim(_) | Draw(_) | UseAttack(..) | Attack(..)),
             UseAttack(..) | Attack(..) | Equip(..) | Talk => {
                 matches!(earlier, UseAttack(..) | Attack(..) | Equip(..) | Talk)

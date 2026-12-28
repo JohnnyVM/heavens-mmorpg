@@ -153,6 +153,8 @@ impl Server {
                     map: args.map.ok_or("map required")?,
                     spawn: args.spawn.ok_or("spawn required")?,
                     elements: vec![],
+                    physics_preview: false,
+                    physics_loadout: false,
                 };
                 let (cached, actors) = {
                     let current = world.read().unwrap();

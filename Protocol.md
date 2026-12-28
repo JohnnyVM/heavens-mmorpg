@@ -2,7 +2,7 @@
 
 [Architecture](architecture.md) · [Server](server.md) · [Client](client.md)
 
-Each portal serves a single world. `GET /portal` returns the world alias, entry instance and map ID. The browser loads the map JSON and GLB under `/maps/{map}/` and connects to `/ws` on the same origin. The [server](server/src/protocol.rs) and [client](client/src/protocol.ts) types define the wire messages.
+Each portal serves a single world. `GET /portal` returns the world alias, entry instance and map ID. The `X-Heavens-Server-Version` response header identifies the running server build, for example `v0.0.0`. The browser loads the map JSON and GLB under `/maps/{map}/` and connects to `/ws` on the same origin. The [server](server/src/protocol.rs) and [client](client/src/protocol.ts) types define the wire messages.
 
 ## Handshake
 
@@ -23,6 +23,7 @@ Each command uses the [same syntax as the terminal](server.md#commands-and-start
 {"type":"command","line":"/draw {\"angle\":0.5,\"alias\":\"novice-9\"}"}
 {"type":"command","line":"/move {\"forward\":1,\"strafe\":0}"}
 {"type":"command","line":"/attack {\"kind\":\"melee\"}"}
+{"type":"command","line":"/attack {\"kind\":\"melee\",\"slash\":{\"yaw\":0.5,\"height\":1.2}}"}
 {"type":"command","line":"/talk"}
 {"type":"command","line":"/stats {\"strength\":4}"}
 {"type":"command","line":"/choose {\"choice\":\"information\"}"}

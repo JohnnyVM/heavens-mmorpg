@@ -104,11 +104,17 @@ pub async fn portal(
     Ok(address)
 }
 
-async fn info(State(state): State<AppState>) -> axum::Json<serde_json::Value> {
+async fn info(State(state): State<AppState>) -> impl IntoResponse {
     let world = state.world.read().unwrap();
     let entry = world.entry.as_ref().unwrap();
     let frame = world.instances[entry].frames.borrow();
-    axum::Json(json!({"world":state.alias.as_ref(),"entry":entry,"map":frame.snapshot.map_id}))
+    (
+        [(
+            "x-heavens-server-version",
+            concat!("v", env!("CARGO_PKG_VERSION")),
+        )],
+        axum::Json(json!({"world":state.alias.as_ref(),"entry":entry,"map":frame.snapshot.map_id})),
+    )
 }
 
 async fn map_file(
@@ -372,9 +378,10 @@ async fn stream(
                     } else {
                         rejected = false;
                     }
-                    let debug = (role == Role::Observer).then_some(&frame.debug);
+                    let debug = (role == Role::Observer || (role == Role::Superuser && frame.debug.physics.is_some())).then_some(&frame.debug);
                     let controlled_id = user.and_then(|id| frame.controlled.get(&id).copied());
-                    let message = ServerMessage::Snapshot { world: &frame.snapshot, debug, controlled_id };
+                    let physics = if debug.is_none() { frame.debug.physics.as_ref() } else { None };
+                    let message = ServerMessage::Snapshot { world: &frame.snapshot, debug, physics, controlled_id };
                     if !send(socket, message).await { return runtime; }
                 }
                 incoming = socket.recv() => {

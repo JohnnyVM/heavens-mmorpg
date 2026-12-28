@@ -47,7 +47,7 @@ impl Route {
         let goal = self.points[self.waypoint];
         let from = body.position;
         // An occupied waypoint cannot be reached. Continue with the next leg.
-        if from == goal || !free(others, body.shape.at(goal, body.yaw), None) {
+        if from == goal || !free(others, body.shape, goal, body.yaw, None) {
             self.next_waypoint();
             return Progress::Waypoint;
         }

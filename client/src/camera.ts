@@ -1,5 +1,6 @@
-import { PerspectiveCamera, Raycaster, Vector3, type Object3D } from 'three/webgpu';
+import { Box3, PerspectiveCamera, Raycaster, Vector3, type Object3D } from 'three/webgpu';
 import type { Input } from './input';
+import type { PhysicsDebug } from './protocol';
 
 export type CameraMode = 'first_person' | 'third_person' | 'free';
 
@@ -16,6 +17,17 @@ export class CameraManager {
         this.mode = 'free';
         this.camera.position.set(0, 18, 30);
         this.input.reset(0, -0.5);
+    }
+    frameArena(physics: PhysicsDebug): void {
+        const bounds = new Box3();
+        for (const actor of physics.actors) bounds.expandByPoint(new Vector3(...actor.body.center));
+        if (bounds.isEmpty()) return;
+        const center = bounds.getCenter(new Vector3());
+        // Stay inside the arena's tree line and keep the two rows apart.
+        const distance = Math.max(5, bounds.getSize(new Vector3()).length() * 1.15);
+        const tilt = 1.25;
+        this.camera.position.set(center.x, center.y + distance * Math.sin(tilt), center.z + distance * Math.cos(tilt));
+        this.input.reset(0, -tilt);
     }
     startPlayer(): void { this.mode = 'first_person'; this.input.reset(); }
     toggle(): void {

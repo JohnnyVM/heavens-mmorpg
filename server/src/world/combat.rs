@@ -1,6 +1,6 @@
 use super::{
     damage::{Damage, DamageType},
-    entity::{distance, Body, Entity, Npc},
+    entity::{distance, Body, Npc},
     orders::Attack,
     rpg::{Class, Derived, Gear},
     shape::{dot, forward, right, scale, sub, Point},
@@ -225,10 +225,10 @@ impl Combat {
 }
 
 pub(super) struct Strike {
-    name: &'static str,
+    pub(super) name: &'static str,
     range: f32,
-    push: f32,
-    weapon: Option<Gear>,
+    pub(super) push: f32,
+    pub(super) weapon: Option<Gear>,
     pub damage: Damage,
     offset: f32,
     hits: u8,
@@ -288,30 +288,6 @@ impl Projectile {
     }
 }
 
-fn box_contact(from: [f32; 3], to: [f32; 3], min: [f32; 3], max: [f32; 3]) -> Option<f32> {
-    let mut enter = 0.0_f32;
-    let mut exit = 1.0_f32;
-    for axis in 0..3 {
-        let delta = to[axis] - from[axis];
-        if delta == 0. {
-            if from[axis] < min[axis] || from[axis] > max[axis] {
-                return None;
-            }
-        } else {
-            let a = (min[axis] - from[axis]) / delta;
-            let b = (max[axis] - from[axis]) / delta;
-            enter = enter.max(a.min(b));
-            exit = exit.min(a.max(b));
-        }
-    }
-    (enter <= exit).then_some(enter)
-}
-
-fn actor_contact(from: [f32; 3], to: [f32; 3], actor: &dyn Entity) -> Option<f32> {
-    let body = actor.body();
-    body.footprint().projectile(from, to, body.shape.height)
-}
-
 impl Body {
     pub fn moving(&self, tick: u64) -> bool {
         self.movement.is_some_and(|(forward, strafe, received)| {
@@ -336,6 +312,10 @@ impl Npc {
         let (ability, pitch, draw) = match action {
             Input::Equip(item, equip) => {
                 let result = if character.switch(item, equip) {
+                    // A completed preview can still hold the previous weapon's pose.
+                    if let Some(preview) = &mut self.body.preview {
+                        *preview = Default::default();
+                    }
                     "changing"
                 } else {
                     "unavailable"
@@ -369,7 +349,7 @@ impl Npc {
                 combat.report(tick, "class", result, None, 0);
                 return None;
             }
-            Input::Attack(Attack::Melee) => (Ability::Melee, 0., None),
+            Input::Attack(Attack::Melee | Attack::Preview(_)) => (Ability::Melee, 0., None),
             Input::Attack(Attack::HeavyStrike) => (Ability::HeavyStrike, 0., None),
             Input::Attack(Attack::Arrow {
                 strength,
@@ -586,23 +566,16 @@ impl Instance {
                     }
                 }
             }
-            for obstacle in &self.map.obstacles {
-                let min = [obstacle.rect.min[0], 0., obstacle.rect.min[1]];
-                let max = [obstacle.rect.max[0], obstacle.height, obstacle.rect.max[1]];
-                if let Some(t) = box_contact(from, to, min, max).filter(|&t| t <= contact) {
+            if let (Some(t), target) = super::physics::projectile_contact(
+                &self.map,
+                &self.entities,
+                projectile.source,
+                from,
+                to,
+            ) {
+                if t < contact || t == contact && !stopped {
                     contact = t;
-                    stopped = true;
-                }
-            }
-            for (&id, entity) in &self.entities {
-                if id == projectile.source || entity.body().combat.health.hp == 0 {
-                    continue;
-                }
-                if let Some(t) = actor_contact(from, to, entity.as_ref())
-                    .filter(|&t| t < contact || t == contact && !stopped)
-                {
-                    contact = t;
-                    hit = Some(id);
+                    hit = target;
                     stopped = true;
                 }
             }
@@ -716,12 +689,24 @@ impl Instance {
             self.entities.insert(id, entity);
             return;
         }
+        let aim = match &input {
+            Input::Attack(Attack::Preview(slash)) => Some(*slash),
+            _ => None,
+        };
         let entity = self.entities.get_mut(&id).unwrap();
+        if entity.body().preview.as_ref().is_some_and(|p| p.active()) {
+            return;
+        }
         let Some(strike) = entity.receive_command(input, &self.map, self.tick, id) else {
             return;
         };
         let attacker = &self.entities[&id];
         let body = attacker.body();
+        if body.character.is_some() && body.preview.is_some() && !strike.projectile && !strike.heal
+        {
+            self.start_preview(id, aim, strike);
+            return;
+        }
         if strike.projectile {
             let yaw = body.yaw + strike.offset;
             let critical = rand::random_range(0..100)
@@ -935,7 +920,7 @@ impl Instance {
         }
     }
 
-    fn knockback(&mut self, id: u32, direction: Point, distance: f32) {
+    pub(super) fn knockback(&mut self, id: u32, direction: Point, distance: f32) {
         let length = direction[0].hypot(direction[1]);
         let target = &self.entities[&id];
         let body = target.body();
@@ -989,7 +974,11 @@ impl Instance {
             let mut monster = self.entities.remove(&id).unwrap();
             let body = monster.body_mut();
             let direction = forward(yaw);
-            let distance = if phase == 0 { LUNGE } else { -LUNGE * 0.5 };
+            let distance = if phase == 0 {
+                LUNGE + 0.00001
+            } else {
+                -LUNGE * 0.5
+            };
             let (position, hit) = body.sweep(&self.map, &self.entities, scale(direction, distance));
             body.position = position;
             if phase >= 3 {

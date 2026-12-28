@@ -79,6 +79,7 @@ pub struct Placement {
     pub resistances: Resistances,
     #[serde(default)]
     pub peaceful: bool,
+    pub team: Option<u16>,
 }
 
 #[derive(Clone, Copy, Deserialize)]
@@ -220,7 +221,8 @@ commands! {
         #[serde(flatten)] pub scope: Scope, pub alias: Option<String>, pub choice: crate::protocol::Choice
     }
     "/attack" => Attack(AttackArgs, Guest) {
-        #[serde(flatten)] pub scope: Scope, pub alias: Option<String>, pub kind: AttackKind, pub data: Option<AttackData>
+        #[serde(flatten)] pub scope: Scope, pub alias: Option<String>, pub kind: AttackKind,
+        pub data: Option<AttackData>, pub slash: Option<crate::world::preview::Slash>
     }
 }
 impl Command {

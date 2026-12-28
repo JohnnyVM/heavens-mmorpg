@@ -4,6 +4,8 @@ The Heavens server starts with a terminal and an empty world registry. A startup
 
 For local setup and controls, see the [README](README.md).
 
+For the planned redesign, see the [3D physics and game engine design](docs/physics.md). The [server guide](server.md#map-and-movement) describes the current movement and collision rules.
+
 ## System diagram
 
 ```mermaid

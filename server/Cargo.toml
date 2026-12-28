@@ -1,9 +1,10 @@
 [package]
 name = "heavens-server"
-version = "0.1.0"
+version = "0.0.0-beta2"
 edition = "2021"
 
 [dependencies]
+heavens-physics = { path = "../physics" }
 axum = { version = "0.8", features = ["ws"] }
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "sync", "time", "signal", "fs"] }
 rand = "0.9"
