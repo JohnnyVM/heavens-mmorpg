@@ -76,11 +76,11 @@ async function checkPartyXp(portal) {
         await command(killer, '/aim {"angle":0}');
         async function defeatGuard(expectedXp) {
             const { id } = await setup('create', {
-                item: 'guard', alias: 'guard', position: [-20, -2], level: 1, peaceful: true,
+                item: 'guard', alias: 'guard', position: [-20, -1.7], level: 1, peaceful: true,
             });
             await setup('set', { alias: 'guard', hp: 1 });
-            await command(killer, '/attack {"kind":"melee"}');
-            for (const frame of await advance()) {
+            await command(killer, '/attack {"kind":"melee","slash":{"yaw":0,"height":0.496}}');
+            for (const frame of await advance(7)) {
                 assert.equal(entity(frame, id).hp, 0, JSON.stringify(entity(frame, killer.id).adventurer.last_action));
                 assert.deepEqual(players.map(player => entity(frame, player.id).character.xp), expectedXp);
             }

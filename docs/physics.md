@@ -149,7 +149,7 @@ The solver represents the return's starting pose with polynomials evaluated at t
 
 For a new path, the prototype samples the grip and orientation at contact as floating-point values. It uses those values as the new starting pose and solves the next path's contacts exactly from that input. The [two-segment arm solver](../physics/src/arm.rs) calculates the elbow and wrist from each sampled pose and reports unreachable grips.
 
-The Heavens server uses the box solver for walking, forced movement and projectile contacts. Village, sewer and the physics arena also use the [weapon sweep](../server/src/world/preview.rs). The server checks the outward arc against the boxes at attack start and replays the checked poses in reverse. The arena accepts a numeric `team` on scripted placements. A teammate stops the weapon without taking damage.
+Every instance uses the box solver for movement, projectiles, lunges and [weapon sweeps](../server/src/world/weapons.rs). Each tick checks one piece of the outward arc against current actor and terrain boxes. The return retraces the recorded poses relative to the moving shoulder. The arena accepts a numeric `team` on scripted placements. A teammate stops the weapon without taking damage.
 
 Run the same cases natively and in WebAssembly from the repository root with the [README toolchain](../README.md#start-natively-on-windows).
 

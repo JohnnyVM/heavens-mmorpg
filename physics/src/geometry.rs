@@ -24,6 +24,20 @@ pub struct Motion {
 }
 
 impl Motion {
+    /// A point moving along a segment, for visibility and path queries.
+    pub fn segment(from: Vector, to: Vector) -> Self {
+        let pose = |pivot| Pose {
+            pivot,
+            rotation: [1.into(), 0.into(), 0.into(), 0.into()],
+        };
+        Self {
+            half: std::array::from_fn(|_| 0.into()),
+            offset: std::array::from_fn(|_| 0.into()),
+            start: pose(from),
+            end: pose(to),
+        }
+    }
+
     pub(crate) fn prefix(&self, t: &Scalar) -> Self {
         Self {
             end: self.pose(t),

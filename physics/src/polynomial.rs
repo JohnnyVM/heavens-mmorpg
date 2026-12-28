@@ -230,6 +230,9 @@ impl Poly {
     // The Bernstein control values enclose the entire curve. This filter
     // only discards axes with a strict proof over the whole interval.
     pub fn unit_abs_bounds(&self) -> (Scalar, Scalar) {
+        if self.is_zero() {
+            return (0.into(), 0.into());
+        }
         let terms = self.unit_terms();
         let degree = terms.len() - 1;
         let mut binomial = 1_i64;

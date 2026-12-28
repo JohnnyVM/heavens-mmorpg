@@ -1,4 +1,3 @@
-use super::entity::distance;
 use crate::command::Item;
 
 pub type Point = [f32; 2];
@@ -76,10 +75,6 @@ pub struct Footprint {
 }
 
 impl Footprint {
-    pub fn ends(self) -> [Point; 2] {
-        [sub(self.center, self.axis), add(self.center, self.axis)]
-    }
-
     pub fn nearest(self, point: Point) -> Point {
         let length = dot(self.axis, self.axis);
         if length == 0. {
@@ -87,15 +82,5 @@ impl Footprint {
         }
         let t = dot(sub(point, self.center), self.axis) / length;
         add(self.center, scale(self.axis, t.clamp(-1., 1.)))
-    }
-
-    pub fn gap(self, other: Self) -> f32 {
-        let mut closest = f32::INFINITY;
-        for (a, b) in [(self, other), (other, self)] {
-            for p in a.ends() {
-                closest = closest.min(distance(p, b.nearest(p)));
-            }
-        }
-        closest - self.radius - other.radius
     }
 }

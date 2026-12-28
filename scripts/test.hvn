@@ -66,10 +66,10 @@
 
 # A rear dagger hit pushes the slime beyond lunge reach before it can attack.
 /instance {"world":"test","args":"create","alias":"knockback","map":"test_world","spawn":[-20,16]}
-/create {"world":"test","instance":"knockback","alias":"hero","item":"adventurer","position":[-20,-2],"stats":{"strength":6}}
-/create {"world":"test","instance":"knockback","alias":"guard","item":"guard","position":[-20,-3]}
+/create {"world":"test","instance":"knockback","alias":"hero","item":"adventurer","position":[-20,-2.3],"stats":{"strength":6}}
+/create {"world":"test","instance":"knockback","alias":"guard","item":"guard","position":[-20,-3],"peaceful":true}
 /attack {"world":"test","instance":"knockback","alias":"hero","kind":"melee"}
-/time {"world":"test","instance":"knockback","args":"advance","ticks":1}
+/time {"world":"test","instance":"knockback","args":"advance","ticks":5}
 /verify {"world":"test","instance":"knockback","alias":"hero","hp":100,"result":"hit"}
 /verify {"world":"test","instance":"knockback","alias":"guard","position":[-20,-3.6],"hp":18}
 /time {"world":"test","instance":"knockback","args":"advance","ticks":3}
@@ -191,7 +191,7 @@
 /attack {"world":"test","instance":"farm","alias":"farmer","kind":"bolt","data":{"pitch":-0.6,"draw_started_at_ms":1,"draw_ms":200}}
 /move {"world":"test","instance":"farm","alias":"farmer","forward":1,"strafe":0}
 /time {"world":"test","instance":"farm","args":"advance","ticks":4}
-/verify {"world":"test","instance":"farm","alias":"farmer","position":[-17.55,1],"result":"miss"}
+/verify {"world":"test","instance":"farm","alias":"farmer","position":[-17.29,1],"result":"miss"}
 /verify {"world":"test","instance":"farm","alias":"east","hp":60,"state":"guard"}
 /set {"world":"test","instance":"farm","alias":"farmer","position":[-18,4]}
 /move {"world":"test","instance":"farm","alias":"farmer","forward":1,"strafe":0}

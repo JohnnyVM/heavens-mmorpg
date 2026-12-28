@@ -112,7 +112,7 @@ async function main(): Promise<void> {
         element<HTMLCanvasElement>('gesture'), action => {
             const physics = snapshot?.physics ?? snapshot?.debug?.physics;
             const id = snapshot?.controlled_id;
-            const height = physics && id != null && action.type === 'attack' && action.kind === 'melee'
+            const height = physics && id != null && action.type === 'attack' && (action.kind === 'melee' || action.kind === 'heavy_strike')
                 ? slashHeight(physics, id, action.yaw, input.pitch) : undefined;
             connection?.act(action, height);
         }, {
@@ -405,10 +405,10 @@ async function main(): Promise<void> {
             }
             const player = control.apply(message);
             const physics = message.debug?.physics;
-            if (physics && !snapshot?.debug?.physics && role === 'observer') {
+            if (physics && !snapshot?.debug?.physics && role === 'observer' && message.map_id === 'physics') {
                 cameras.frameArena(physics);
             }
-            if (physics && !snapshot?.debug?.physics && role === 'superuser') {
+            if (physics && !snapshot?.debug?.physics && role === 'superuser' && message.map_id === 'physics') {
                 hud.hidden = true;
                 cameras.mode = 'third_person';
                 input.reset(input.yaw, -0.19);

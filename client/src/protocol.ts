@@ -92,6 +92,7 @@ export interface Hitbox {
     label: string;
 }
 export interface PhysicsFrame {
+    min_height: number;
     phase: string;
     progress: number;
     shoulder: Position;

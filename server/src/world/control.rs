@@ -56,9 +56,9 @@ impl Instance {
             if character.change.is_some() || character.equipment.bow().is_some() {
                 return 0.;
             }
-            return 0.5 + super::combat::reach(character.equipment.melee());
+            return 0.5 + super::weapons::reach(character.equipment.melee());
         }
-        if entity.accepts(&super::Input::Attack(super::orders::Attack::Melee)) {
+        if entity.accepts(&super::Input::Attack(super::orders::Attack::Melee(None))) {
             LUNGE + 0.5
         } else {
             0.

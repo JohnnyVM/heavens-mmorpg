@@ -1,6 +1,6 @@
 import * as THREE from 'three/webgpu';
 import type { EntityState, Equipment, PhysicsFrame } from './protocol';
-import { adventurerModel, hands, cockroachModel, slimeModel, dummyModel, previewDummyModel, bullseyeModel } from './models';
+import { adventurerModel, hands, cockroachModel, slimeModel, dummyModel, bullseyeModel } from './models';
 
 const shadow = new THREE.MeshBasicMaterial({
     color: 0x1e2b27, transparent: true, opacity: 0.26, depthWrite: false,
@@ -45,29 +45,25 @@ export class Actor {
     private readonly gel?: THREE.Mesh<THREE.BufferGeometry, THREE.MeshPhysicalMaterial>;
     private readonly core?: THREE.Object3D;
     private equipment?: Equipment;
-    preview?: PhysicsFrame | null;
+    pose: PhysicsFrame | null = null;
     private bowTension = 0;
     private actionTick = -1;
     private hitTick = -1;
-    private punchTime = 1;
     private hitTime = 1;
-    private side = -1;
     private stride = 0;
     private pace = 0;
     private elapsed = 0;
     private chasing = false;
     private attacking = false;
-    private attackHeight = 1.34;
-    private attackYaw = 0;
     private lungeTime = 1;
     readonly height: number;
 
-    constructor(state: EntityState, preview: boolean) {
+    constructor(state: EntityState) {
         this.height = state.body_height;
         this.target = new THREE.Vector3(...state.position);
         this.root.position.copy(this.target);
         this.root.rotation.y = this.yaw = state.yaw;
-        const model = state.type === 'dummy' ? (preview ? previewDummyModel : dummyModel) : state.type === 'bullseye' ? bullseyeModel
+        const model = state.type === 'dummy' ? dummyModel : state.type === 'bullseye' ? bullseyeModel
             : state.type === 'cockroach' ? cockroachModel : state.mob ? slimeModel : adventurerModel;
         this.body = model.clone();
         this.body.traverse(part => {
@@ -102,18 +98,17 @@ export class Actor {
 
     get isAdventurer() { return !!this.torso; }
 
-    apply(state: EntityState, tick: number, preview?: PhysicsFrame | null) {
+    apply(state: EntityState, tick: number, pose: PhysicsFrame | null) {
         this.target.set(...state.position);
         this.yaw = state.yaw;
         this.root.visible = state.hp > 0;
         this.equipment = state.character?.equipment;
-        this.preview = preview;
-        if (preview !== undefined) {
-            // The overlay and the model use the same authoritative snapshot.
+        this.pose = pose;
+        if (pose) {
             this.root.position.copy(this.target);
             this.root.rotation.y = this.yaw;
+            this.poseArm(pose);
         }
-        if (preview) this.poseArm(preview);
         else if (this.torso && this.arms[1].parent !== this.torso) this.resetArm();
         this.chasing = !!state.mob?.target_id;
         this.attacking = !!state.mob && !!state.attack && tick - state.attack.tick < 4;
@@ -124,17 +119,11 @@ export class Actor {
         const action = state.attack;
         if (action && action.tick !== this.actionTick) {
             this.actionTick = action.tick;
-            if (action.kind === 'melee' || action.kind === 'heavy_strike') {
-                this.attackHeight = action.height;
-                this.attackYaw = action.yaw;
-                this.side = this.equipment?.right ? 1 : -this.side;
-                if (state.mob) this.lungeTime = (tick - action.tick) / 10;
-                else this.punchTime = (tick - action.tick) / 10;
-            }
+            if (state.mob && action.kind === 'melee') this.lungeTime = (tick - action.tick) / 10;
         }
         if (!this.root.visible || (state.last_hit_tick === null && this.root.position.distanceTo(this.target) > 8)) {
             this.root.position.copy(this.target);
-            this.punchTime = this.hitTime = this.lungeTime = 1;
+            this.hitTime = this.lungeTime = 1;
         }
     }
 
@@ -177,11 +166,10 @@ export class Actor {
     }
 
     animate(dt: number, speed: number, firstPerson: boolean, drawing: boolean) {
-        const preview = this.preview;
+        const pose = this.pose;
         this.body.visible = !firstPerson || this.isAdventurer;
         this.shade.visible = !firstPerson;
         this.elapsed += dt;
-        this.punchTime += dt;
         this.lungeTime += dt;
         this.hitTime += dt;
         this.pace += (Math.min(1, speed / 3) - this.pace) * (1 - Math.exp(-dt * 10));
@@ -211,7 +199,7 @@ export class Actor {
             return;
         }
         if (!this.torso || !this.equipment) {
-            this.body.rotation.x = preview === undefined ? Math.max(0, 1 - this.hitTime / 0.3) * -0.07 : 0;
+            this.body.rotation.x = Math.max(0, 1 - this.hitTime / 0.3) * -0.07;
             return;
         }
         const bow = this.equipment.left === 'bow' || this.equipment.left === 'longbow';
@@ -220,24 +208,18 @@ export class Actor {
         this.torso.getObjectByName('armor')!.visible = !!this.equipment.armor;
         const swing = Math.sin(this.stride) * this.pace;
         const bob = 0.014 * Math.sin(this.elapsed * 3) + 0.04 * Math.abs(swing);
-        const t = this.punchTime;
-        const reach = t < 0.13 ? 1 - (1 - t / 0.13) ** 3 : Math.max(0, 1 - (t - 0.13) / 0.32) ** 2;
-        const slash = this.equipment.right === 'dagger' || this.equipment.right === 'sword';
-        const twist = this.side * reach;
         this.torso!.visible = !firstPerson;
-        this.torso!.position.y = 0.92 + (preview ? 0 : bob);
+        this.torso!.position.y = 0.92 + (pose ? 0 : bob);
 
-        if (!preview) this.torso!.rotation.y = twist * 0.39;
-        this.torso!.rotation.x = preview ? 0 : reach * 0.1;
+        if (!pose) this.torso!.rotation.y = 0;
         for (const [i, side] of sides.entries()) {
-            const punch = side === this.side ? reach : 0;
             const step = side * swing;
             this.legs[i].rotation.x = step * 0.45 + (firstPerson ? 0.12 : 0);
             this.knees[i].rotation.x = -Math.max(0, step) * 0.58 - (firstPerson ? 0.12 : 0);
-            if (preview && i) continue;
+            if (pose && i) continue;
             const arm = this.arms[i];
-            arm.rotation.set(0.08 - 0.3 * step + 1.35 * punch, -side * 0.1 * punch, side * 0.06);
-            this.elbows[i].rotation.x = 0.34 * (1 - punch) + 0.1 * Math.abs(step);
+            arm.rotation.set(0.08 - 0.3 * step, 0, side * 0.06);
+            this.elbows[i].rotation.x = 0.34 + 0.1 * Math.abs(step);
             const hand = firstPerson ? hands[i] : this.elbows[i].getObjectByName('hand')!;
             const equipped = i ? this.equipment.right : this.equipment.left;
             for (const part of hand.children) {
@@ -260,34 +242,18 @@ export class Actor {
                 arm.rotation.x = i ? 0.85 - this.bowTension * 0.45 : 1.15;
                 this.elbows[i].rotation.x = i ? 0.6 : 0.3;
             }
-            if (slash && i && t < .4) {
-                const sweep = Math.min(1, t / .2);
-                const weight = Math.min(1, t / .045, (.4 - t) / .2);
-                const angle = this.yaw - this.attackYaw + (0.9 - sweep * 1.8);
-                const height = this.attackHeight - 1.34;
-                if (firstPerson) {
-                    hand.position.set(.56 * Math.sin(angle), -.31 + height * .32, -.56 * Math.cos(angle));
-                    hand.rotation.set(.12, -angle, -Math.PI / 2);
-                } else {
-                    this.torso!.rotation.y = -angle * .5 * weight;
-                    arm.rotation.set((Math.PI / 2 + Math.atan2(height, .8)) * weight, -angle * .5 * weight, 0);
-                    this.elbows[i].rotation.x = 0;
-                    hand.rotation.set(-Math.PI * weight, 0, 0);
-                }
-                continue;
-            }
             if (!firstPerson) hand.rotation.x = -Math.PI / 2;
             if (firstPerson) {
-                hand.position.set(side * (0.29 - 0.21 * punch), -0.32 + 0.16 * punch + bob * 0.42,
-                    -0.55 - 0.37 * punch + side * swing * 0.017);
-                hand.rotation.set(0.39 + 0.08 * punch, side * (0.33 + 0.04 * punch), side * (0.34 + 0.47 * punch));
+                hand.position.set(side * 0.29, -0.32 + bob * 0.42,
+                    -0.55 + side * swing * 0.017);
+                hand.rotation.set(0.39, side * 0.33, side * 0.34);
                 if (bow) {
                     hand.position.set(i ? 0.12 : -0.2, -0.22, i ? -0.68 + this.bowTension * 0.35 : -0.78);
                     hand.rotation.set(0, 0, 0);
                 } else if (equipped) {
                     // Keep the guide and the centre of the road visible above the held items.
-                    hand.position.x += side * 0.075 * (1 - punch);
-                    hand.position.y -= 0.105 * (1 - punch);
+                    hand.position.x += side * 0.075;
+                    hand.position.y -= 0.105;
                     hand.rotation.set(0.12, side * 0.12, side * 0.12);
                 }
             }

@@ -21,9 +21,8 @@ pub(super) enum Input {
 
 #[derive(Debug)]
 pub(super) enum Attack {
-    Melee,
-    Preview(super::preview::Slash),
-    HeavyStrike,
+    Melee(Option<super::weapons::Slash>),
+    HeavyStrike(Option<super::weapons::Slash>),
     Arrow {
         strength: f32,
         offset: f32,
@@ -41,8 +40,8 @@ pub(super) enum Attack {
 impl Attack {
     fn new(kind: AttackKind, data: Option<AttackData>) -> Option<Self> {
         match (kind, data) {
-            (AttackKind::Melee, None) => Some(Self::Melee),
-            (AttackKind::HeavyStrike, None) => Some(Self::HeavyStrike),
+            (AttackKind::Melee, None) => Some(Self::Melee(None)),
+            (AttackKind::HeavyStrike, None) => Some(Self::HeavyStrike(None)),
             (kind, Some(data)) if data.valid_for(kind) => match kind {
                 AttackKind::Ranged => Some(Self::Arrow {
                     strength: data.strength?,
@@ -81,7 +80,14 @@ impl Input {
         match self {
             Move(..) => matches!(earlier, Move(..)),
             // A shot uses the preceding facing. A new aim or draw cancels a pending shot.
-            Aim(_) if matches!(earlier, Attack(self::Attack::Preview(_))) => false,
+            Aim(_)
+                if matches!(
+                    earlier,
+                    Attack(self::Attack::Melee(Some(_)) | self::Attack::HeavyStrike(Some(_)))
+                ) =>
+            {
+                false
+            }
             Aim(_) | Draw(_) => matches!(earlier, Aim(_) | Draw(_) | UseAttack(..) | Attack(..)),
             UseAttack(..) | Attack(..) | Equip(..) | Talk => {
                 matches!(earlier, UseAttack(..) | Attack(..) | Equip(..) | Talk)

@@ -58,7 +58,7 @@ The map's `areas` add overlapping attributes to the named regions. A `safe` area
 
 At yaw zero, forward points along −Z and right along +X. The server rotates the movement axes by yaw and divides by the greater of 1 and their combined length. Full-speed movement covers 0.45 m per tick, including diagonals. Input older than five ticks stops moving the adventurer.
 
-Movement uses the [actor's body dimensions](combat.md#bodies-and-movement). Each step checks the body against map bounds, obstacles and other living actors. Moving along X and then Z lets actors slide along walls. A commanded move can push weaker actors. The displacement is the requested step multiplied by the smallest Strength advantage in the group divided by one plus that advantage. Walls, immobilized actors and actors of equal or greater Strength stop the push.
+Movement uses the [actor's body dimensions](combat.md#bodies-and-movement). Each step checks the body against map bounds, obstacles and other living actors. The solver sweeps the full displacement and removes the component into the contact surface so actors can slide along walls. A commanded move can push weaker actors. The displacement is the requested step multiplied by the smallest Strength advantage in the group divided by one plus that advantage. Walls, immobilized actors and actors of equal or greater Strength stop the push.
 
 ## Conversations
 

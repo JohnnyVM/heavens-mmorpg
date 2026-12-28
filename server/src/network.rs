@@ -378,9 +378,9 @@ async fn stream(
                     } else {
                         rejected = false;
                     }
-                    let debug = (role == Role::Observer || (role == Role::Superuser && frame.debug.physics.is_some())).then_some(&frame.debug);
+                    let debug = (role != Role::Player).then_some(&frame.debug);
                     let controlled_id = user.and_then(|id| frame.controlled.get(&id).copied());
-                    let physics = if debug.is_none() { frame.debug.physics.as_ref() } else { None };
+                    let physics = if debug.is_none() { Some(&frame.debug.physics) } else { None };
                     let message = ServerMessage::Snapshot { world: &frame.snapshot, debug, physics, controlled_id };
                     if !send(socket, message).await { return runtime; }
                 }

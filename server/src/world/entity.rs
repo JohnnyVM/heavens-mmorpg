@@ -38,7 +38,6 @@ pub(super) struct Target {
     pub id: u32,
     pub position: [f32; 2],
     pub level: NonZeroU32,
-    pub footprint: Footprint,
 }
 
 // The instance owns command ordering and resolves interactions between entities.
@@ -136,9 +135,6 @@ pub(super) trait Entity: Send {
         }
         let derived = body.derived();
         body.combat.recover(tick, derived);
-        if body.preview.as_ref().is_some_and(|p| p.active()) {
-            return;
-        }
         let delta = body.requested_step(tick);
         if delta == [0.; 2] {
             return;
@@ -165,7 +161,6 @@ pub(super) trait Entity: Send {
 }
 
 pub(super) struct Body {
-    pub preview: Option<super::preview::Preview>,
     pub team: Option<u16>,
     pub alias: String,
     pub dialogue: Option<DialogueKind>,
@@ -186,7 +181,7 @@ pub(super) struct Body {
     max_hp: u32,
     speed: f32,
     respawn_delay: u64,
-    safe_zone_access: bool,
+    pub(super) safe_zone_access: bool,
 }
 
 impl Body {
@@ -224,7 +219,6 @@ impl Body {
             combat.mana = derived.max_mana;
         }
         Self {
-            preview: None,
             team: placement.team,
             character,
             resistances: placement.resistances,
@@ -404,7 +398,7 @@ impl Body {
     }
 
     pub fn move_by(&self, map: &Map, others: &Entities, delta: [f32; 2]) -> [f32; 2] {
-        physics::move_body(self, map, others, delta, None)
+        physics::move_body(self, map, others, delta)
     }
 
     pub fn spawn_position(&self, map: &Map, others: &Entities) -> Option<[f32; 2]> {
@@ -710,7 +704,6 @@ impl Instance {
                 (body.combat.health.hp > 0).then_some(Target {
                     id,
                     position: body.position,
-                    footprint: body.footprint(),
                     level: body.level,
                 })
             });

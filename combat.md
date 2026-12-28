@@ -4,7 +4,7 @@ The Heavens server simulates combat at 10 ticks per second. One tick is 100 ms. 
 
 ## Bodies and movement
 
-Living actors use the same body dimensions for movement, melee, projectiles and lunges. The server approximates the visible body with a vertical cylinder or an elongated capsule footprint. Weapons, antennae, thin legs and cosmetic animation lie outside the body. Defeated actors become passable. Practice targets stay fixed.
+Living actors use the same body dimensions for movement, melee, projectiles and lunges. The server represents each body as a solid box that turns with the actor. Weapons, antennae, thin legs and cosmetic animation lie outside the body. Defeated actors become passable. Practice targets stay fixed.
 
 | Actor | Width | Length | Height |
 | --- | ---: | ---: | ---: |
@@ -24,7 +24,7 @@ Every living melee combatant projects a forward 180° semicircle on the ground, 
 | --- | ---: | ---: | ---: | ---: | ---: |
 | Fists | 0.58 | 1.08 | 8 Blunt | 0.5 | 0 |
 | Dagger | 0.945 | 1.445 | 24 Slash | 0.8 | 0.3 |
-| Sword | 1.17 | 1.67 | 30 Slash | 1.2 | 0.3 |
+| Sword | 1.16 | 1.66 | 30 Slash | 1.2 | 0.3 |
 | Mace | 1.05 | 1.55 | 22 Blunt | 1.1 | 0 |
 | Monster lunge | 0.50 | 1.00 | 9 Blunt | 0 | 0 |
 
@@ -36,11 +36,9 @@ The player sees a ground arc for hostile zones and a Slowed indicator during ove
 
 ## Melee
 
-An accepted attack spends stamina and starts the cooldown. The server checks contact after **100 ms** of movement using the original facing. A miss still consumes the cost and cooldown. Reach runs from the attacker's center to the nearest point of the target's body. A wall blocks contact.
+An accepted attack spends stamina and starts the cooldown. The slash locks its height and direction at input. The first tick prepares the weapon. The outward stroke covers 120° in six ticks and stops at the first contact with an actor or terrain. The return retraces the traveled arc. A new stroke requires both the cooldown and the return to finish.
 
-Fists, the mace and the dagger hit a single target nearest the center of the view. A dagger turns its horizontal swing toward that target. The sword sweeps from the weapon side across the front. Its attack area is 2.34 m wide and 1.17 m deep, clipped to the 1.17 m reach. Each intersecting target takes one hit.
-
-The first enemy on the weapon side sets the swing height at half its body height. A slime sets the blade at 25 cm and a cockroach at 16 cm. The blade stays horizontal. A low enemy can escape a swing aimed at a taller enemy. Heavy Strike uses the equipped weapon's targeting and multiplies damage by 1.75.
+The client aims at the torso of the enemy closest to the view center and clamps the height to the equipped weapon's reach. For low targets the blade pitches downward while the grip stays within arm reach. A wall stops the weapon. Heavy Strike uses the same sweep and multiplies damage by 1.75.
 
 ## Knockback
 

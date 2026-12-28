@@ -121,14 +121,14 @@ export class WorldRenderer {
         }
         this.updateRoutes(snapshot.debug?.routes ?? []);
         this.physics.apply(snapshot.debug?.physics, snapshot.controlled_id);
-        const previewActors = new Map<number, PhysicsFrame | null>((snapshot.physics ?? snapshot.debug?.physics)?.actors.map(a => [a.id, a.frame]));
+        const poses = new Map<number, PhysicsFrame | null>((snapshot.physics ?? snapshot.debug?.physics)?.actors.map(a => [a.id, a.frame]));
         const live = new Set<number>();
         this.hostile = new Set(snapshot.entities.find(e => e.id === snapshot.controlled_id)?.hostile_zones);
         for (const state of snapshot.entities) {
             live.add(state.id);
             let visual = this.entities.get(state.id);
             if (!visual) {
-                visual = new Actor(state, previewActors.has(state.id));
+                visual = new Actor(state);
                 this.scene.add(visual.root);
                 this.entities.set(state.id, visual);
                 const marker = new THREE.Mesh(this.markerGeometry, this.markerMaterial);
@@ -143,7 +143,7 @@ export class WorldRenderer {
                 visual.root.add(zone);
                 this.zones.set(state.id, zone);
             }
-            visual.apply(state, snapshot.tick, previewActors.get(state.id));
+            visual.apply(state, snapshot.tick, poses.get(state.id) ?? null);
             const zone = this.zones.get(state.id)!;
             zone.scale.setScalar(state.control_radius);
             zone.children[0].visible = this.hostile.has(state.id) || this.overlay.visible;
@@ -298,7 +298,7 @@ export class WorldRenderer {
         for (const [id, visual] of this.entities) {
             const position = visual.root.position;
             const distance = position.distanceTo(visual.target);
-            if (visual.preview === undefined) {
+            if (!visual.pose) {
                 position.set(
                     this.display.display_position(position.x, visual.target.x, blend),
                     this.display.display_position(position.y, visual.target.y, blend),
@@ -310,7 +310,7 @@ export class WorldRenderer {
             visual.animate(dt, distance * blend / Math.max(dt, 0.001), local, local && drawing);
             if (local && visual.root.visible && visual.isAdventurer) {
                 showHands = true;
-                showRightHand = !visual.preview;
+                showRightHand = !visual.pose;
             }
             this.markers.get(id)!.visible = this.showMarkers;
         }

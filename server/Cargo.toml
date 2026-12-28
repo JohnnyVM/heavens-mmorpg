@@ -1,6 +1,6 @@
 [package]
 name = "heavens-server"
-version = "0.0.0-beta2"
+version = "0.0.0-beta3"
 edition = "2021"
 
 [dependencies]

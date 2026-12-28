@@ -12,7 +12,6 @@ use crate::{
 const SIGHT: f32 = 6.0;
 const ASSIST: f32 = 7.0;
 const LEASH: f32 = 14.0;
-use super::combat::LUNGE;
 const FLEE_LEVEL_GAP: u32 = 5;
 
 pub(super) struct Monster {
@@ -161,11 +160,12 @@ impl Entity for Monster {
     }
     fn accepts(&self, input: &Input) -> bool {
         matches!(input, Input::Aim(_) | Input::Move(..))
-            || (!self.peaceful && matches!(input, Input::Attack(super::orders::Attack::Melee)))
+            || (!self.peaceful
+                && matches!(input, Input::Attack(super::orders::Attack::Melee(None))))
     }
     fn action(&mut self, input: Input, _map: &Map, tick: u64, _id: u32) -> Option<Strike> {
         match input {
-            Input::Attack(super::orders::Attack::Melee) => self.melee(tick),
+            Input::Attack(super::orders::Attack::Melee(None)) => self.melee(tick),
             _ => None,
         }
     }
@@ -277,7 +277,7 @@ impl Entity for Monster {
         {
             self.state = MobState::Flee;
             self.walk(map, others, [2. * mx - x, 2. * mz - z], 3.);
-        } else if self.body.footprint().gap(target.footprint) > LUNGE + 0.00001 {
+        } else if !super::physics::within_lunge(&self.body, others[&target.id].body()) {
             self.state = MobState::Chase;
             if tick > self.body.combat.pushed_until {
                 self.walk(map, others, target.position, 3.);

@@ -191,9 +191,9 @@ function equipment(hand: THREE.Group, side: number) {
     hand.add(longbow);
 }
 
-function practice(bullseye: boolean, fitted = false) {
+function practice(bullseye: boolean) {
     const model = new THREE.Group();
-    block(model, leather, 0, 0.08, 0, fitted ? 0.64 : 0.65, 0.16, fitted ? 0.64 : 0.55, 0.03);
+    block(model, leather, 0, 0.08, 0, 0.64, 0.16, 0.64, 0.03);
     block(model, leather, 0, 0.75, 0, 0.13, 1.5, 0.13, 0.015);
     if (bullseye) {
         const red = new THREE.MeshStandardMaterial({ color: 0xbb3423 });
@@ -203,7 +203,7 @@ function practice(bullseye: boolean, fitted = false) {
                 i % 2 ? ivory : red, 0, 1.45, 0.08 + i * 0.012).rotation.x = Math.PI / 2;
         }
     } else {
-        block(model, leather, 0, 1.24, 0, fitted ? 0.64 : 1.22, 0.1, 0.1, 0.016);
+        block(model, leather, 0, 1.24, 0, 0.64, 0.1, 0.1, 0.016);
         block(model, straw, 0, 1.15, 0, 0.57, 0.77, 0.36, 0.12);
         oval(model, straw, 0, 1.74, 0, 0.175, 0.21, 0.17);
         for (const y of [0.87, 1.42]) block(model, leather, 0, y, 0, 0.58, 0.05, 0.37, 0.015);
@@ -406,7 +406,6 @@ function adventurer() {
 }
 
 export const dummyModel = practice(false);
-export const previewDummyModel = practice(false, true);
 export const bullseyeModel = practice(true);
 export const slimeModel = slime();
 

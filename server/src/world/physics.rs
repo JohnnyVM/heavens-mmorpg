@@ -42,21 +42,39 @@ fn motion(shape: Shape, from: Point, from_yaw: f32, to: Point, to_yaw: f32) -> M
 }
 
 fn obstacle_motion(obstacle: &super::Obstacle) -> Motion {
-    let center = [
-        f64::from((obstacle.rect.min[0] + obstacle.rect.max[0]) / 2.),
-        f64::from(obstacle.height / 2.),
-        f64::from((obstacle.rect.min[1] + obstacle.rect.max[1]) / 2.),
-    ];
-    let half = [
-        f64::from((obstacle.rect.max[0] - obstacle.rect.min[0]) / 2.),
-        f64::from(obstacle.height / 2.),
-        f64::from((obstacle.rect.max[1] - obstacle.rect.min[1]) / 2.),
-    ];
+    let [x, z] = obstacle.rect.min.map(f64::from);
+    let [a, b] = obstacle.rect.max.map(f64::from);
+    let center = [(x + a) / 2., f64::from(obstacle.height / 2.), (z + b) / 2.];
+    let half = [(a - x) / 2., f64::from(obstacle.height / 2.), (b - z) / 2.];
     let pose = Pose {
         pivot: vector(center),
         rotation: [1.into(), 0.into(), 0.into(), 0.into()],
     };
     Motion::new(vector(half), vector([0.; 3]), pose.clone(), pose).expect("valid terrain box")
+}
+
+pub(super) fn terrain_contact(
+    obstacle: &super::Obstacle,
+    from: Point,
+    to: Point,
+    margin: f32,
+) -> Option<Time> {
+    let pose = |p: Point| Pose {
+        pivot: vector([f64::from(p[0]), 0., f64::from(p[1])]),
+        rotation: [1.into(), 0.into(), 0.into(), 0.into()],
+    };
+    let path = if margin == 0. {
+        Motion::segment(pose(from).pivot, pose(to).pivot)
+    } else {
+        Motion::new(
+            vector([f64::from(margin); 3]),
+            vector([0.; 3]),
+            pose(from),
+            pose(to),
+        )
+        .unwrap()
+    };
+    first_contact(&path, &obstacle_motion(obstacle))
 }
 
 fn local_obstacles(map: &Map, start: Point, end: Point, reach: f32) -> Vec<Motion> {
@@ -176,40 +194,42 @@ pub(super) fn clear_step(
     })
 }
 
-/// Move on the world XZ plane with exact 3D box sweeps. Resolving each axis
-/// through the same contact solver preserves wall sliding.
-pub(super) fn move_body(
-    body: &Body,
-    map: &Map,
-    entities: &Entities,
-    delta: Point,
-    ignore: Option<u32>,
-) -> Point {
-    let mut position = body.position;
-    for axis in 0..2 {
-        let mut destination = position;
-        destination[axis] += delta[axis];
-        if !map.bounds.contains(destination, super::RADIUS) || !body.can_occupy(map, destination) {
-            continue;
-        }
-        let moving = motion(body.shape, position, body.yaw, destination, body.yaw);
-        let reach = body.shape.turn_radius() + 0.001;
-        let obstacles = local_obstacles(map, position, destination, reach)
-            .into_iter()
-            .chain(local_actors(entities, ignore, position, destination, reach))
-            .collect::<Vec<_>>();
-        let Ok(resolved) = slide(&moving, &obstacles) else {
-            continue;
-        };
-        let candidate = contact_position(position, &resolved.end);
-        if resolved.contacts.is_empty()
-            && map.bounds.contains(candidate, super::RADIUS)
-            && body.can_occupy(map, candidate)
-        {
-            position = candidate;
-        }
+/// Resolve the full step against the same solid boxes used by weapons.
+pub(super) fn move_body(body: &Body, map: &Map, entities: &Entities, delta: Point) -> Point {
+    let start = body.position;
+    let end = super::shape::add(start, delta);
+    if !map.bounds.contains(end, super::RADIUS)
+        || (!body.safe_zone_access && map.safe(end))
+        || !body.in_pasture(map, end)
+    {
+        return start;
     }
-    position
+    let moving = motion(body.shape, start, body.yaw, end, body.yaw);
+    let reach = body.shape.turn_radius() + 0.001;
+    let mut obstacles = local_obstacles(map, start, end, reach);
+    let walls = obstacles.len();
+    obstacles.extend(local_actors(entities, None, start, end, reach));
+    let Ok(result) = slide(&moving, &obstacles) else {
+        return start;
+    };
+    // A blocked push keeps the tangential part of the requested step.
+    if result.contacts.iter().any(|&i| i >= walls) {
+        let tangent = [
+            result.tangent[0].sample() as f32,
+            result.tangent[2].sample() as f32,
+        ];
+        let candidate = super::shape::add(start, tangent);
+        if body.clear_step(map, entities, start, candidate) {
+            return candidate;
+        }
+        return start;
+    }
+    let candidate = contact_position(start, &result.end);
+    if map.bounds.contains(candidate, super::RADIUS) && body.in_pasture(map, candidate) {
+        candidate
+    } else {
+        start
+    }
 }
 
 // A rounded position must stay on the approach side of the contact plane.
@@ -243,6 +263,32 @@ pub(super) fn blocking_actors(body: &Body, entities: &Entities, delta: Point) ->
         .filter(|(_, other)| !matches!(first_entry(&moving, other), Ok(None)))
         .map(|(id, _)| id)
         .collect()
+}
+
+pub(super) fn within_lunge(body: &Body, target: &Body) -> bool {
+    let start = body.position;
+    let delta = super::shape::sub(target.position, start);
+    let distance = delta[0].hypot(delta[1]);
+    let reach = super::combat::LUNGE + 0.00001;
+    if distance > reach + body.shape.turn_radius() + target.shape.turn_radius() {
+        return false;
+    }
+    let yaw = (-delta[0]).atan2(-delta[1]);
+    let end = super::shape::add(
+        start,
+        super::shape::scale(super::shape::forward(yaw), reach),
+    );
+    first_contact(
+        &motion(body.shape, start, yaw, end, yaw),
+        &motion(
+            target.shape,
+            target.position,
+            target.yaw,
+            target.position,
+            target.yaw,
+        ),
+    )
+    .is_some()
 }
 
 pub(super) fn sweep_body(

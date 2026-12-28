@@ -101,5 +101,6 @@ export function slashHeight(debug: PhysicsDebug, id: number, yaw: number, pitch:
         nearest = distance;
         height = other.body.center[1];
     }
-    return THREE.MathUtils.clamp(height, 0.96, 1.76);
+    const min = actor.frame?.min_height ?? 0.96;
+    return THREE.MathUtils.clamp(height, min, 1.76);
 }

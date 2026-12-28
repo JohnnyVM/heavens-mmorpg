@@ -21,6 +21,8 @@ pub struct ResolvedReturn {
 pub struct SlideResult {
     pub end: Vector,
     pub contacts: Vec<usize>,
+    /// Full requested displacement projected onto the unblocked directions.
+    pub tangent: Vector,
 }
 
 /// First time a moving box enters another box. Existing face contact that is
@@ -166,15 +168,20 @@ pub fn slide(motion: &Motion, obstacles: &[Motion]) -> Result<SlideResult, &'sta
     let mut contacts = Vec::new();
     let mut blocked = Vec::new();
     let end = Scalar::from(1);
+    let start = motion.pose(&0.into()).pivot;
+    let destination = motion.pose(&end).pivot;
+    let mut tangent = array::from_fn(|i| &destination[i] - &start[i]);
     let mut hold = false;
     loop {
         let Some(hit) = earliest(&body, obstacles, false)? else {
             return Ok(SlideResult {
                 end: body.pose(&end).pivot,
                 contacts,
+                tangent,
             });
         };
         contacts.extend(hit.walls);
+        let previous = blocked.len();
         let at = hit.time.exact_value();
         let contact = body.pose(&at).pivot;
         let target = body.pose(&end).pivot;
@@ -186,10 +193,14 @@ pub fn slide(motion: &Motion, obstacles: &[Motion]) -> Result<SlideResult, &'sta
             hold = true;
         }
         body = body.remaining(&at, &delta, hold);
+        for axis in &blocked[previous..] {
+            remove_projection(&mut tangent, axis);
+        }
         if at >= end {
             return Ok(SlideResult {
                 end: body.pose(&end).pivot,
                 contacts,
+                tangent,
             });
         }
     }

@@ -106,7 +106,7 @@ export class Connection {
             this.gameplay('/talk', {});
             return;
         }
-        const slash = input.kind === 'melee' && slashHeight !== undefined
+        const slash = (input.kind === 'melee' || input.kind === 'heavy_strike') && slashHeight !== undefined
             ? { yaw: input.yaw, height: slashHeight } : undefined;
         this.gameplay('/attack', { kind: input.kind, data: input.data, slash });
     }

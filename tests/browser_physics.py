@@ -113,9 +113,10 @@ def issue_orders(command, sample, fighters, fallen):
         alias, weapon = fighters[npc]
         actor = bodies[npc]
         if actor["solving"]:
-            # The preview already captured the attack's movement.
-            command("move", alias=alias, forward=0, strafe=0)
+            # Keep the sidestep through the first outgoing segment.
             continue
+        if actor["frame"]["phase"] == "Swing":
+            command("move", alias=alias, forward=0, strafe=0)
         if actor["frame"]["phase"] != "Ready":
             continue
         enemies = [e for e in living if e["alias"].split("-")[0] != alias.split("-")[0]]
@@ -135,6 +136,7 @@ def issue_orders(command, sample, fighters, fallen):
 def check_battle(samples, fighters):
     starts = {}
     attacks = set()
+    count = 0
     moving = set()
     hits = set()
     solves = []
@@ -147,12 +149,14 @@ def check_battle(samples, fighters):
             npc = actor["id"]
             alias, weapon = fighters[npc]
             assert actor["frame"]["blade"]["label"].lower() == weapon, alias
+            if actor["solve_ms"] is not None:
+                solves.append(actor["solve_ms"])
             if actor["solving"]:
                 starts.setdefault(npc, (tick, actor["body"]["center"]))
                 attacks.add(npc)
+                count += 1
             elif npc in starts and actor["solve_ms"] is not None:
                 start, position = starts.pop(npc)
-                solves.append(actor["solve_ms"])
                 if tick != start + 1:
                     errors.append(f"{alias} missed the next tick at {start}")
                 if math.dist(position, actor["body"]["center"]) > 0.001:
@@ -171,7 +175,7 @@ def check_battle(samples, fighters):
         print(f"Peak {name} {peak:.2f} ms", flush=True)
         if peak >= TICK_MS:
             errors.append(f"{name} over budget")
-    print(f"{len(hits)} hits, {len(solves)} attacks, {len(moving)} moving soldiers", flush=True)
+    print(f"{len(hits)} hits, {count} attacks, {len(moving)} moving soldiers", flush=True)
     return errors
 
 

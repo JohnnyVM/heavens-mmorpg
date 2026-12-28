@@ -48,7 +48,9 @@ Coordinates are metres with Y up. `map_id` and `map_revision` must match the loa
 
 Each entity has a `resistances` object with a percentage per damage type. Adventurers also have `character` with class, gold, XP, next threshold, points, inventory, equipment, pending change and party IDs, plus `derived` stats. A hit includes `damage_type` and `critical` in the latest action result.
 
-Each entity supplies `body_height`, `control_radius` in metres, `hostile_zones` with the IDs of opposing zone owners and `slowed` for current overlap. The optional `attack` records the tick, kind, yaw and strike height for animation. The snapshot's `hits` list retains individual damage results for ten ticks, including all targets of a sword swing. Each entry gives the tick, source and target IDs, amount and critical flag.
+Players receive `physics` with the current terrain, body and weapon boxes. Observers and superusers receive the same data in `debug.physics`. The weapon frame includes `min_height` in metres and the shoulder, elbow and grip coordinates. A melee or Heavy Strike command can include `slash` with the locked yaw and height. For commands without `slash`, the server chooses the height using the current facing.
+
+Each entity supplies `body_height`, `control_radius` in metres, `hostile_zones` with the IDs of opposing zone owners and `slowed` for current overlap. The optional `attack` records the tick, kind, yaw and strike height for animation. The snapshot's `hits` list retains individual damage results for ten ticks. Each entry gives the tick, source and target IDs, amount and critical flag.
 
 Snapshots include active projectiles with IDs, positions and velocities. Each `projectile_impacts` entry supplies the position, velocity, result and damage. A false `contact` indicates flight expiration in open air. For a body impact, `attached` gives the contact point in the target's local coordinates. The server retains arrow contacts for 310 ticks and magic contacts for 50 ticks. See [combat rules](combat.md) for the timing.
 

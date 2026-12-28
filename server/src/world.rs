@@ -7,11 +7,11 @@ mod monsters;
 mod orders;
 mod party;
 mod physics;
-pub(crate) mod preview;
 mod route;
 pub mod rpg;
 mod shape;
 mod verify;
+pub(crate) mod weapons;
 
 use crate::{
     command::{validate_name, Command, ControlAction, Item, Patch, Placement, Result},
@@ -57,32 +57,6 @@ struct Rect {
 impl Rect {
     fn contains(&self, p: [f32; 2], margin: f32) -> bool {
         (0..2).all(|i| p[i] >= self.min[i] + margin && p[i] <= self.max[i] - margin)
-    }
-
-    // Clip the segment's parameter interval against the two axis slabs.
-    fn intersects(&self, from: [f32; 2], to: [f32; 2], margin: f32) -> bool {
-        self.intersection(from, to, margin).is_some()
-    }
-
-    fn intersection(&self, from: [f32; 2], to: [f32; 2], margin: f32) -> Option<f32> {
-        let mut enter = 0.0_f32;
-        let mut exit = 1.0_f32;
-        for axis in 0..2 {
-            let delta = to[axis] - from[axis];
-            let min = self.min[axis] - margin - from[axis];
-            let max = self.max[axis] + margin - from[axis];
-            if delta == 0.0 {
-                if min > 0.0 || max < 0.0 {
-                    return None;
-                }
-            } else {
-                let a = min / delta;
-                let b = max / delta;
-                enter = enter.max(a.min(b));
-                exit = exit.min(a.max(b));
-            }
-        }
-        (enter <= exit).then_some(enter)
     }
 }
 
@@ -154,7 +128,13 @@ impl Map {
         !self
             .obstacles
             .iter()
-            .any(|wall| wall.rect.intersects(from, to, margin))
+            .filter(|wall| {
+                (0..2).all(|axis| {
+                    from[axis].min(to[axis]) - margin <= wall.rect.max[axis]
+                        && from[axis].max(to[axis]) + margin >= wall.rect.min[axis]
+                })
+            })
+            .any(|wall| physics::terrain_contact(wall, from, to, margin).is_some())
     }
 
     fn valid(&self) -> bool {
@@ -245,8 +225,6 @@ pub struct Definition {
     #[serde(default)]
     pub elements: Vec<Placement>,
     #[serde(default)]
-    pub physics_preview: bool,
-    #[serde(default)]
     pub physics_loadout: bool,
 }
 
@@ -263,7 +241,6 @@ pub struct Traveler {
 }
 
 pub struct Instance {
-    physics_preview: bool,
     physics_loadout: bool,
     map: Map,
     spawn: [f32; 2],
@@ -295,7 +272,6 @@ impl Instance {
             return Err("invalid map or spawn".into());
         }
         let mut instance = Self {
-            physics_preview: definition.physics_preview,
             physics_loadout: definition.physics_loadout,
             map,
             spawn: definition.spawn,
@@ -401,9 +377,6 @@ impl Instance {
                 .ok_or("spawn occupied")?;
         } else if !entity::free(&self.entities, body.shape, body.position, body.yaw, None) {
             return Err("placement overlaps a living actor".into());
-        }
-        if self.physics_preview && entity.body().character.is_some() {
-            entity.body_mut().preview = Some(preview::Preview::default());
         }
         entity.assign(entity.default_controller(), self.tick);
         self.entities.insert(id, entity);
@@ -668,15 +641,20 @@ impl Instance {
             Command::Choose(a) => (a.alias, Input::Choose(a.choice)),
             Command::Attack(a) if a.slash.is_some() => {
                 let slash = a.slash.unwrap();
-                if !self.physics_preview
-                    || !matches!(a.kind, crate::protocol::AttackKind::Melee)
-                    || a.data.is_some()
+                if !matches!(
+                    a.kind,
+                    crate::protocol::AttackKind::Melee | crate::protocol::AttackKind::HeavyStrike
+                ) || a.data.is_some()
                     || !valid_angle(slash.yaw)
-                    || !slash.reachable()
                 {
                     return Err("invalid slash".into());
                 }
-                (a.alias, Input::Attack(orders::Attack::Preview(slash)))
+                let attack = if matches!(a.kind, crate::protocol::AttackKind::HeavyStrike) {
+                    orders::Attack::HeavyStrike(Some(slash))
+                } else {
+                    orders::Attack::Melee(Some(slash))
+                };
+                (a.alias, Input::Attack(attack))
             }
             Command::Attack(a) => (
                 a.alias,
@@ -692,23 +670,29 @@ impl Instance {
         };
         let entity = &self.entities[&id];
         let body = entity.body();
-        if matches!(input, Input::Attack(orders::Attack::Preview(_))) && body.preview.is_none() {
-            return Err("slash requires a physics preview actor".into());
-        }
         if body.controller != Some(controller) || alias.is_some_and(|name| name != body.alias) {
             return Err("entity not under your control".into());
         }
         if !entity.accepts(&input) {
             return Err("ability unavailable".into());
         }
+        if let Input::Attack(
+            orders::Attack::Melee(Some(slash)) | orders::Attack::HeavyStrike(Some(slash)),
+        ) = &input
+        {
+            if !body
+                .character
+                .as_ref()
+                .is_some_and(|c| slash.reachable(c.equipment.melee()))
+            {
+                return Err("invalid slash".into());
+            }
+        }
         self.pending.push(id, input);
         Ok((json!({"queued":id}), false))
     }
 
     pub fn step(&mut self) {
-        if self.physics_preview {
-            self.advance_preview();
-        }
         for (id, input) in self.pending.take() {
             match input {
                 Input::Party(action, inviter) => self.party_action(id, action, inviter),
@@ -735,7 +719,7 @@ impl Instance {
             }
             self.entities.insert(id, entity);
         }
-        self.advance_melee();
+        self.advance_weapons();
         self.advance_projectiles();
         self.advance_autonomous();
         self.advance_lunges();
@@ -867,7 +851,7 @@ impl Instance {
 
     pub fn debug(&self, tick_ms: f64) -> DebugState {
         DebugState {
-            physics: self.physics_preview.then(|| self.preview_debug()),
+            physics: self.physics_debug(),
             tick_ms,
             routes: self
                 .entities
@@ -920,14 +904,20 @@ mod tests {
 
     #[test]
     fn obstacle_intersection_reports_first_contact_along_segment() {
-        let wall = Rect {
-            min: [2., -1.],
-            max: [3., 1.],
+        let wall = Obstacle {
+            rect: Rect {
+                min: [2., -1.],
+                max: [3., 1.],
+            },
+            height: 2.,
         };
-        assert_eq!(wall.intersection([0., 0.], [4., 0.], 0.), Some(0.5));
-        assert_eq!(wall.intersection([4., 0.], [0., 0.], 0.), Some(0.25));
-        assert_eq!(wall.intersection([0., 2.], [4., 2.], 0.), None);
-        assert_eq!(wall.intersection([2.5, 0.], [4., 0.], 0.), Some(0.));
+        let contact = |from, to| {
+            physics::terrain_contact(&wall, from, to, 0.).map(|t| t.exact_value().sample())
+        };
+        assert_eq!(contact([0., 0.], [4., 0.]), Some(0.5));
+        assert_eq!(contact([4., 0.], [0., 0.]), Some(0.25));
+        assert_eq!(contact([0., 2.], [4., 2.]), None);
+        assert_eq!(contact([2.5, 0.], [4., 0.]), Some(0.));
     }
 
     #[test]
@@ -1147,7 +1137,7 @@ mod tests {
     }
 
     #[test]
-    fn sword_hits_each_target_once_and_overlapping_zones_slow_only_once() {
+    fn sword_stops_at_first_contact_and_overlapping_zones_slow_only_once() {
         let (mut world, attacker) = encounter([-20., -2.]);
         world.entities.retain(|&id, _| id == attacker);
         let left = world.login().unwrap();
@@ -1161,25 +1151,43 @@ mod tests {
         source.character.as_mut().unwrap().equipment.right = Some(rpg::Gear::Sword);
         world.act(attacker, Input::UseAttack(AttackKind::Melee, None));
         assert_eq!(world.entities[&left].body().combat.health.hp, 100);
-        world.step();
+        advance(&mut world, 7);
         let frame = world.snapshot("test", true, 1);
-        assert_eq!(frame.hits.len(), 2);
+        assert_eq!(frame.hits.len(), 1);
+        assert_eq!(frame.hits[0].target_id, right);
+        assert_eq!(world.entities[&left].body().combat.health.hp, 100);
         assert!(frame
             .hits
             .iter()
             .all(|hit| hit.critical && hit.amount == 45));
         assert_eq!(world.entities[&victim].body().combat.health.hp, 100);
-        for id in [left, right] {
-            let target = frame.entities.iter().find(|e| e.id == id).unwrap();
-            assert_eq!(target.hp, 55);
-            assert!(target.slowed);
-            assert_eq!(target.hostile_zones, [attacker]);
-        }
+        let target = frame.entities.iter().find(|e| e.id == right).unwrap();
+        assert_eq!(target.hp, 55);
+        assert!(target.slowed);
+        assert_eq!(target.hostile_zones, [attacker]);
         let source = frame.entities.iter().find(|e| e.id == attacker).unwrap();
-        assert!((source.control_radius - 1.67).abs() < 0.00001);
-        assert!(source.attack.is_some());
+        assert!((source.control_radius - 1.66).abs() < 0.00001);
+        assert_eq!(
+            source
+                .adventurer
+                .as_ref()
+                .unwrap()
+                .last_action
+                .as_ref()
+                .unwrap()
+                .result,
+            "hit"
+        );
 
         // Both opponents face the attacker. Their zones overlap at its position.
+        world
+            .entities
+            .get_mut(&attacker)
+            .unwrap()
+            .body_mut()
+            .combat
+            .hostile_until
+            .insert(left, world.tick + 100);
         for id in [left, right] {
             world.act(id, Input::Aim(std::f32::consts::PI));
         }
@@ -1193,26 +1201,26 @@ mod tests {
     }
 
     #[test]
-    fn dagger_misses_beyond_reach_and_aims_at_one_target() {
+    fn dagger_misses_beyond_reach_and_keeps_locked_aim() {
         let (mut world, attacker) = encounter([-20., -2.]);
         world.entities.retain(|&id, _| id == attacker);
         let target = world.login().unwrap();
         let other = world.login().unwrap();
-        world.entities.get_mut(&target).unwrap().body_mut().position = [-20., -3.24];
+        world.entities.get_mut(&target).unwrap().body_mut().position = [-20., -3.4];
         world.act(attacker, Input::UseAttack(AttackKind::Melee, None));
-        advance(&mut world, 6);
+        advance(&mut world, 13);
         assert!(world.snapshot("test", true, 1).hits.is_empty());
         world.entities.get_mut(&target).unwrap().body_mut().position = [-20.15, -3.];
         world.entities.get_mut(&other).unwrap().body_mut().position = [-19.45, -2.8];
         world.act(attacker, Input::UseAttack(AttackKind::Melee, None));
-        world.step();
+        advance(&mut world, 7);
         let frame = world.snapshot("test", true, 2);
         assert_eq!(frame.hits.len(), 1);
-        assert_eq!(frame.hits[0].target_id, target);
+        assert_eq!(frame.hits[0].target_id, other);
         assert_eq!(frame.hits[0].amount, 36);
         assert!(frame.hits[0].critical);
         let source = frame.entities.iter().find(|e| e.id == attacker).unwrap();
-        assert!(source.attack.as_ref().unwrap().yaw > 0.);
+        assert_eq!(source.yaw, 0.);
     }
 
     #[test]
@@ -1236,7 +1244,7 @@ mod tests {
         world
             .execute(command, Controller::User(attacker), true)
             .unwrap();
-        world.step();
+        advance(&mut world, 7);
         let snapshot = world.snapshot("test", true, 1);
         let victim = snapshot
             .entities
@@ -1266,7 +1274,7 @@ mod tests {
         world
             .execute(command, Controller::User(attacker), true)
             .unwrap();
-        world.step();
+        advance(&mut world, 7);
         let snapshot = world.snapshot("test", true, 1);
         let victim = snapshot
             .entities
@@ -1382,12 +1390,12 @@ mod tests {
         let second = world.login().unwrap();
         let guard_position = world.entities[&2].body().position;
         let second_body = world.entities.get_mut(&second).unwrap().body_mut();
-        second_body.position = [guard_position[0], guard_position[1] + 1.];
+        second_body.position = [guard_position[0], guard_position[1] + 0.7];
         second_body.stats.strength = 30;
         world.step();
         assert_eq!(mob(&world, 2).target_id, Some(first));
         world.act(second, Input::UseAttack(AttackKind::Melee, None));
-        world.step();
+        advance(&mut world, 5);
         assert_eq!(mob(&world, 2).target_id, Some(second));
         world.logout(second);
         world.logout(first);
@@ -1400,14 +1408,24 @@ mod tests {
 
     #[test]
     fn defeat_locks_actions_and_respawns_both_sides() {
-        let (mut world, id) = encounter([-20., -4.]);
+        let (mut world, id) = encounter([-20., -4.3]);
+        world.entities.remove(&3);
         world.entities.get_mut(&2).unwrap().body_mut().immobilized = true;
-        // Two rear strikes deal 36 damage each, one cooldown apart.
+        // The guard turns to face the attacker after the first hit.
         world.act(id, Input::UseAttack(AttackKind::Melee, None));
-        advance(&mut world, 6);
+        advance(&mut world, 13);
         assert_eq!(world.entities[&2].body().combat.health.hp, 24);
+        world
+            .entities
+            .get_mut(&id)
+            .unwrap()
+            .body_mut()
+            .stats
+            .strength = 6;
         world.act(id, Input::UseAttack(AttackKind::Melee, None));
-        world.step();
+        while world.entities[&2].body().combat.health.hp > 0 && world.tick < 20 {
+            world.step();
+        }
         assert_eq!(mob(&world, 2).state, MobState::Defeated);
         world.logout(id);
         advance(&mut world, 99);
@@ -1485,7 +1503,8 @@ mod tests {
             world.entities[&id]
                 .body()
                 .move_by(&world.map, &Entities::default(), [-0.2, 0.0]);
-        assert_eq!(moved, near_wall);
+        assert!((moved[0] + 22.71).abs() < 0.00001);
+        assert_eq!(moved[1], near_wall[1]);
         let near_edge = [29.6, 0.0];
         world.entities.get_mut(&id).unwrap().body_mut().position = near_edge;
         let moved =
