@@ -16,6 +16,15 @@ The saved description of an instance, including its map, player spawn and initia
 **Instance clock**:
 The simulation time of one instance, measured in ticks. It can run, stop or advance independently of other instances.
 
+**Instance snapshot**:
+A complete view of an instance at a particular tick and revision, including its entities and active projectiles. Revisions order snapshots within one instance, even when its clock is paused.
+
+**Passage**:
+A connection between instances that lets a user move their own NPC through a doorway. The sewer passage also returns defeated players to Village for revival.
+
+**Crossing**:
+An NPC's move through a passage into a free, safe position outside the destination doorway. The NPC keeps its identity and party membership, and stays in the source instance if the destination refuses entry.
+
 **Map**:
 The spatial layout of an instance, including its terrain, zones and obstacles.
 
@@ -108,6 +117,12 @@ An action an adventurer can perform in combat. Melee, Ranged, Bolt, Mend, Heavy 
 
 **Attack**:
 A combat action of a particular kind, including healing. Bow shots, Bolt and Fire Bolt launch projectiles that deliver their attacks on impact.
+
+**Attack outcome**:
+The result of a damaging attack that misses, hits a target or meets safe-zone protection. A hit retains its damage type and critical status even when defense or resistance absorbs all damage.
+
+**Protected contact**:
+Contact with a target that cannot take damage because it is in a safe zone or the attack originated in one. Practice targets are exempt, and a projectile stops on protected contact.
 
 **Projectile**:
 An independent object that travels until it strikes a surface or a living actor's collider, or reaches its flight limit. Arrows launch at 20 metres per second and magical projectiles at 8 metres per second, both from eye height along the chosen aim. Gravity pulls arrows down while magical projectiles travel straight.
@@ -215,6 +230,9 @@ A user with permission to take and release control of NPCs.
 
 **Controller**:
 The single source of gameplay commands for an entity at a given moment.
+
+**Actor order**:
+A gameplay command accepted for a particular actor and awaiting execution on its instance clock. A later order can replace an incompatible order for the same actor before the next tick.
 
 **Takeover**:
 An explicit transfer of control that clears pending inputs and suspends autonomous behavior until control is released.

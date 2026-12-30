@@ -5,7 +5,7 @@ use super::{
     shape::{dot, forward, right, sub},
     Instance, Map, TICK_HZ,
 };
-use crate::protocol::ImpactSurface;
+use crate::protocol::{ActionResult, ImpactSurface};
 use heavens_physics::{
     first_contact_from, skeleton, Arm, Motion, Pose, Scalar, Time, Vector, WeaponMotion, WeaponPose,
 };
@@ -1626,22 +1626,13 @@ impl Instance {
         let mut pushes = Vec::new();
         for (hit, direction, critical, from_behind) in eligible {
             let (attacker, target, strike) = (hit.attacker, hit.target, hit.strike);
-            let amount =
-                self.resolve_part_hit(attacker, target, strike.damage, critical, 1, &hit.parts);
-            let event = self.record_event(attacker, strike, self.tick, "hit", Some(target));
-            event.amount = amount;
-            event.critical = critical;
-            event.from_behind = from_behind;
-            event.killed &= amount > 0;
-            if amount > 0 {
+            let outcome = self.resolve_hit(attacker, target, strike, critical, &hit.parts);
+            self.record_contact(attacker, strike, &outcome, from_behind);
+            if outcome.amount > 0 {
                 pushes.push((target, direction, strike.push));
             }
             let combat = &mut self.entities.get_mut(&attacker).unwrap().body_mut().combat;
-            combat.report(self.tick, strike.name, "hit", Some(target), amount);
-            if let Some(action) = &mut combat.last_action {
-                action.damage_type = Some(strike.damage.kind);
-                action.critical = critical;
-            }
+            combat.last_action = Some(outcome);
         }
         pushes
     }
@@ -1661,17 +1652,16 @@ impl Instance {
         }
         let blocked = if source.team.is_some() && source.team == victim.team {
             Some("blocked")
-        } else if !entity.kind().practice()
-            && (self.map.safe(source.position) || self.map.safe(victim.position))
-        {
+        } else if self.protected_contact(target, self.map.safe(source.position)) {
             Some("protected")
         } else {
             None
         };
         if let Some(reason) = blocked {
+            let outcome = ActionResult::new(self.tick, strike.name, reason, Some(target), 0);
+            self.record_contact(attacker, strike, &outcome, false);
             let combat = &mut self.entities.get_mut(&attacker).unwrap().body_mut().combat;
-            combat.report(self.tick, strike.name, reason, Some(target), 0);
-            self.record_event(attacker, strike, self.tick, reason, Some(target));
+            combat.last_action = Some(outcome);
             return None;
         }
 

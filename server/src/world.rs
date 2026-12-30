@@ -7,6 +7,7 @@ mod monsters;
 mod orders;
 mod parts;
 mod party;
+mod passage;
 mod physics;
 mod route;
 pub mod rpg;
@@ -21,6 +22,7 @@ use crate::{
 use entity::{Entities, Entity, Npc};
 use monsters::Monster;
 use orders::{Input, Orders};
+pub(crate) use passage::{Crossing, CrossingKind, CrossingResult};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::{
@@ -235,12 +237,6 @@ pub enum Controller {
     User(u32),
 }
 
-pub struct Traveler {
-    id: u32,
-    entity: Box<dyn Entity>,
-    tick: u64,
-}
-
 pub struct Instance {
     physics_loadout: bool,
     map: Map,
@@ -249,6 +245,7 @@ pub struct Instance {
     next_id: Arc<Mutex<u32>>,
     entities: Entities,
     pending: Orders,
+    blocked_crossings: BTreeMap<u32, CrossingKind>,
     conversations: BTreeMap<u32, conversation::Conversation>,
     parties: party::Parties,
     projectiles: Vec<combat::Projectile>,
@@ -285,6 +282,7 @@ impl Instance {
             next_id: actors.next_id,
             entities: BTreeMap::new(),
             pending: Orders::default(),
+            blocked_crossings: BTreeMap::new(),
             conversations: BTreeMap::new(),
             projectiles: Vec::new(),
             projectile_impacts: VecDeque::new(),
@@ -522,6 +520,7 @@ impl Instance {
         self.hits.retain(|hit| hit.target_id != id);
         let entity = self.entities.remove(&id).unwrap();
         self.pending.clear(id);
+        self.blocked_crossings.remove(&id);
         for entity in self.entities.values_mut() {
             entity.forget(id);
             entity.body_mut().combat.forget(id);
@@ -546,6 +545,7 @@ impl Instance {
         if entity.apply_patch(&self.map, p)? {
             self.pending.clear_movement(id);
         }
+        self.clear_exited_crossings();
         self.check_conversations();
         Ok(())
     }
@@ -660,28 +660,9 @@ impl Instance {
             }
             Command::Talk(a) => (a.alias, Input::Talk),
             Command::Choose(a) => (a.alias, Input::Choose(a.choice)),
-            Command::Attack(a) if a.slash.is_some() => {
-                let slash = a.slash.unwrap();
-                if !matches!(
-                    a.kind,
-                    crate::protocol::AttackKind::Melee | crate::protocol::AttackKind::HeavyStrike
-                ) || a.data.is_some()
-                    || !valid_angle(slash.yaw)
-                {
-                    return Err("invalid slash".into());
-                }
-                let attack = if matches!(a.kind, crate::protocol::AttackKind::HeavyStrike) {
-                    orders::Attack::HeavyStrike(Some(slash))
-                } else {
-                    orders::Attack::Melee(Some(slash))
-                };
-                (a.alias, Input::Attack(attack))
-            }
             Command::Attack(a) => (
                 a.alias,
-                Input::UseAttack(a.kind, a.data)
-                    .validated()
-                    .ok_or("invalid attack data")?,
+                Input::Attack(orders::Attack::from_command(a.kind, a.data, a.slash)?),
             ),
             _ => return Err("invalid input".into()),
         };
@@ -754,6 +735,7 @@ impl Instance {
         self.advance_projectiles();
         self.advance_autonomous();
         self.advance_lunges();
+        self.clear_exited_crossings();
         self.check_conversations();
     }
 
@@ -769,89 +751,6 @@ impl Instance {
         for (id, in_combat) in stances {
             self.entities.get_mut(&id).unwrap().body_mut().in_combat = in_combat;
         }
-    }
-
-    fn destination(&self, id: u32) -> Option<&str> {
-        let passage = self.map.passage.as_ref()?;
-        let body = self.entities.get(&id)?.body();
-        if body.owner != Some(id) || body.controller != Some(Controller::User(id)) {
-            return None;
-        }
-        let health = &body.combat.health;
-        let crossing = if health.hp == 0 {
-            passage.return_on_death && self.tick >= health.respawn_at
-        } else {
-            passage.door.contains(body.position, 0.)
-        };
-        crossing.then_some(&passage.destination)
-    }
-
-    pub fn destinations(&self) -> BTreeMap<u32, String> {
-        self.entities
-            .keys()
-            .filter_map(|&id| self.destination(id).map(|name| (id, name.to_owned())))
-            .collect()
-    }
-
-    pub fn depart(&mut self, id: u32) -> Option<Traveler> {
-        self.destination(id)?;
-        self.end_conversation(id);
-        self.pending.clear(id);
-        Some(Traveler {
-            id,
-            entity: self.detach(id),
-            tick: self.tick,
-        })
-    }
-
-    pub fn arrive(
-        &mut self,
-        mut traveler: Traveler,
-        paused: bool,
-    ) -> std::result::Result<(), Traveler> {
-        let body = traveler.entity.body_mut();
-        let defeated = body.combat.health.hp == 0;
-        if (paused && !defeated) || self.find(&body.alias).is_some() {
-            return Err(traveler);
-        }
-        let Some(passage) = &self.map.passage else {
-            return Err(traveler);
-        };
-        let original = body.spawn;
-        body.spawn = if defeated {
-            self.spawn
-        } else {
-            passage.arrival
-        };
-        let position = body.spawn_position(&self.map, &self.entities);
-        body.spawn = self.spawn;
-        let Some(position) =
-            position.filter(|&p| self.map.safe(p) && !passage.door.contains(p, 0.))
-        else {
-            body.spawn = original;
-            return Err(traveler);
-        };
-        body.position = position;
-        body.motion_start = None;
-        body.travel_speed = 0.;
-        body.draw = None;
-        body.yaw = if defeated { 0. } else { passage.angle };
-        body.movement = None;
-        if defeated {
-            body.revive();
-        } else {
-            body.combat.change_clock(traveler.tick, self.tick);
-        }
-        self.entities.insert(traveler.id, traveler.entity);
-        Ok(())
-    }
-
-    pub fn restore(&mut self, mut traveler: Traveler) {
-        let body = traveler.entity.body_mut();
-        body.movement = None;
-        body.combat
-            .report(self.tick, "travel", "unavailable", None, 0);
-        self.entities.insert(traveler.id, traveler.entity);
     }
 
     pub fn snapshot(&self, alias: &str, paused: bool, revision: u64) -> Snapshot {
@@ -921,7 +820,8 @@ fn valid_angle(angle: f32) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::protocol::{AttackData, AttackKind, MobState};
+    use crate::protocol::MobState;
+    use orders::Attack;
 
     fn village() -> Instance {
         let definition =
@@ -1143,6 +1043,113 @@ mod tests {
     }
 
     #[test]
+    fn absorbed_critical_hit_keeps_its_damage_type_without_inflicting_damage() {
+        let (mut world, attacker) = encounter([-20., 1.]);
+        world.entities.retain(|&id, _| id == attacker);
+        world
+            .entities
+            .get_mut(&attacker)
+            .unwrap()
+            .body_mut()
+            .stats
+            .luck = 100;
+        let target = world.login().unwrap();
+        let victim = world.entities.get_mut(&target).unwrap().body_mut();
+        victim.position = [-20., 0.];
+        victim.stats.vitality = 100;
+        let hp = victim.combat.health.hp;
+
+        world.act(attacker, Input::Attack(Attack::Melee(None)));
+        advance(&mut world, 7);
+        let health = &world.entities[&target].body().combat.health;
+        assert_eq!(health.hp, hp);
+        assert_eq!(health.last_hit, None);
+        let action = world.entities[&attacker]
+            .body()
+            .combat
+            .last_action
+            .as_ref()
+            .unwrap();
+        assert_eq!(action.result, "hit");
+        assert_eq!(action.target_id, Some(target));
+        assert_eq!(action.amount, 0);
+        assert!(matches!(
+            action.damage_type,
+            Some(damage::DamageType::Slash)
+        ));
+        assert!(action.critical);
+    }
+
+    fn bolt_encounter() -> (Instance, u32, u32) {
+        let (mut world, attacker) = encounter([-20., 7.8]);
+        world.entities.retain(|&id, _| id == attacker);
+        let target = world.login().unwrap();
+        world.entities.get_mut(&target).unwrap().body_mut().position = [-20., 3.8];
+        let bolt = Command::parse(
+            r#"/attack {"kind":"bolt","data":{"pitch":0,"draw_started_at_ms":1,"draw_ms":100}}"#,
+            crate::command::Privilege::Guest,
+        )
+        .unwrap();
+        world
+            .execute(bolt, Controller::User(attacker), true)
+            .unwrap();
+        world.step();
+        assert_eq!(world.projectiles.len(), 1);
+        (world, attacker, target)
+    }
+
+    #[test]
+    fn entering_a_safe_zone_after_launch_does_not_protect_the_target() {
+        let (mut world, attacker, target) = bolt_encounter();
+        assert!(!world.map.safe(world.entities[&attacker].body().position));
+        world.act(attacker, Input::Move(-1., 0.));
+        world.step();
+        assert!(world.map.safe(world.entities[&attacker].body().position));
+        assert_eq!(world.projectiles.len(), 1);
+        advance(&mut world, 3);
+        assert!(world.entities[&target].body().combat.health.hp < 100);
+        let impact = &world.projectile_impacts[0];
+        assert_eq!(impact.target_id, Some(target));
+        assert_eq!(impact.result, "hit");
+        assert!(impact.amount > 0);
+    }
+
+    #[test]
+    fn late_impact_preserves_a_newer_equipment_action() {
+        let (mut world, attacker, target) = bolt_encounter();
+        let equip = Command::parse(
+            r#"/equip {"item":"bow","equip":true}"#,
+            crate::command::Privilege::Guest,
+        )
+        .unwrap();
+        world
+            .execute(equip, Controller::User(attacker), true)
+            .unwrap();
+        world.step();
+        assert_eq!(world.projectiles.len(), 1);
+        advance(&mut world, 3);
+        let impact = &world.projectile_impacts[0];
+        assert_eq!(impact.target_id, Some(target));
+        assert_eq!(impact.result, "hit");
+        assert_eq!(
+            world.entities[&target].body().combat.health.hp,
+            100 - impact.amount
+        );
+        let action = world.entities[&attacker]
+            .body()
+            .combat
+            .last_action
+            .as_ref()
+            .unwrap();
+        assert_eq!(action.action, "equipment");
+        assert_eq!(action.result, "changing");
+        assert_eq!(action.target_id, None);
+        assert_eq!(action.amount, 0);
+        assert!(action.damage_type.is_none());
+        assert!(!action.critical);
+    }
+
+    #[test]
     fn projectile_stops_on_protected_adventurer() {
         let (mut world, attacker) = encounter([-20., 7.]);
         world.entities.retain(|&id, _| id == attacker);
@@ -1298,7 +1305,7 @@ mod tests {
         world.entities.get_mut(&victim).unwrap().body_mut().position = [-20., -3.8];
         let source = world.entities.get_mut(&attacker).unwrap().body_mut();
         source.character.as_mut().unwrap().equipment.right = Some(rpg::Gear::Sword);
-        world.act(attacker, Input::UseAttack(AttackKind::Melee, None));
+        world.act(attacker, Input::Attack(Attack::Melee(None)));
         assert_eq!(world.entities[&left].body().combat.health.hp, 100);
         advance(&mut world, 7);
         let frame = world.snapshot("test", true, 1);
@@ -1356,12 +1363,12 @@ mod tests {
         let target = world.login().unwrap();
         let other = world.login().unwrap();
         world.entities.get_mut(&target).unwrap().body_mut().position = [-20., -3.4];
-        world.act(attacker, Input::UseAttack(AttackKind::Melee, None));
+        world.act(attacker, Input::Attack(Attack::Melee(None)));
         advance(&mut world, 13);
         assert!(world.snapshot("test", true, 1).hits.is_empty());
         world.entities.get_mut(&target).unwrap().body_mut().position = [-20.15, -3.];
         world.entities.get_mut(&other).unwrap().body_mut().position = [-19.45, -2.8];
-        world.act(attacker, Input::UseAttack(AttackKind::Melee, None));
+        world.act(attacker, Input::Attack(Attack::Melee(None)));
         advance(&mut world, 7);
         let frame = world.snapshot("test", true, 2);
         assert_eq!(frame.hits.len(), 1);
@@ -1382,7 +1389,7 @@ mod tests {
         source.stats.strength = 6;
         source.yaw = std::f32::consts::FRAC_PI_2;
 
-        world.act(attacker, Input::UseAttack(AttackKind::Melee, None));
+        world.act(attacker, Input::Attack(Attack::Melee(None)));
         advance(&mut world, 7);
         let frame = world.snapshot("test", true, 1);
         assert!(frame.hits.iter().any(|hit| hit.target_id == target));
@@ -1410,7 +1417,7 @@ mod tests {
         source.stats.strength = 6;
         source.yaw = std::f32::consts::PI;
 
-        world.act(attacker, Input::UseAttack(AttackKind::Melee, None));
+        world.act(attacker, Input::Attack(Attack::Melee(None)));
         advance(&mut world, 7);
         let frame = world.snapshot("test", true, 1);
         assert!(frame.hits.iter().any(|hit| hit.target_id == guard));
@@ -1469,7 +1476,7 @@ mod tests {
             .body_mut()
             .immobilized = true;
 
-        world.act(attacker, Input::UseAttack(AttackKind::Melee, None));
+        world.act(attacker, Input::Attack(Attack::Melee(None)));
         advance(&mut world, 7);
         let frame = world.snapshot("test", true, 1);
         assert!(frame
@@ -1556,6 +1563,75 @@ mod tests {
     }
 
     #[test]
+    fn malformed_attack_preserves_a_pending_attack() {
+        let (mut world, id) = encounter([-20., 4.]);
+        let user = Controller::User(id);
+        let melee = Command::parse(
+            r#"/attack {"kind":"melee"}"#,
+            crate::command::Privilege::Guest,
+        )
+        .unwrap();
+        world.execute(melee, user, true).unwrap();
+        let invalid = Command::parse(
+            r#"/attack {"kind":"ranged","data":{"strength":1,"pitch":0}}"#,
+            crate::command::Privilege::Guest,
+        )
+        .unwrap();
+        assert_eq!(
+            world.execute(invalid, user, true).unwrap_err(),
+            "invalid attack data"
+        );
+        world.step();
+        let combat = &world.entities[&id].body().combat;
+        assert_eq!(combat.last_action.as_ref().unwrap().action, "melee");
+        assert_eq!(combat.stamina, 88);
+    }
+
+    #[test]
+    fn later_facing_cancels_only_its_actors_attack() {
+        for facing in [r#"/aim {"angle":1}"#, r#"/draw {"angle":1}"#] {
+            let (mut world, first) = encounter([-20., 4.]);
+            let second = world.login().unwrap();
+            world.entities.get_mut(&second).unwrap().body_mut().position = [-16., 4.];
+            for id in [first, second] {
+                let melee = Command::parse(
+                    r#"/attack {"kind":"melee"}"#,
+                    crate::command::Privilege::Guest,
+                )
+                .unwrap();
+                world.execute(melee, Controller::User(id), true).unwrap();
+            }
+            let turn = Command::parse(facing, crate::command::Privilege::Guest).unwrap();
+            world.execute(turn, Controller::User(first), true).unwrap();
+            world.step();
+            let actor = world.entities[&first].body();
+            assert_eq!(actor.yaw, 1.);
+            assert_eq!(actor.combat.stamina, 100);
+            assert!(actor.combat.last_action.is_none());
+            let other = &world.entities[&second].body().combat;
+            assert_eq!(other.last_action.as_ref().unwrap().action, "melee");
+            assert_eq!(other.stamina, 88);
+        }
+    }
+
+    #[test]
+    fn valid_ranged_order_replaces_melee_before_the_bow_check() {
+        let (mut world, id) = encounter([-20., 4.]);
+        let user = Controller::User(id);
+        for line in [
+            r#"/attack {"kind":"melee"}"#,
+            r#"/attack {"kind":"ranged","data":{"strength":1,"offset":0,"pitch":0}}"#,
+        ] {
+            let attack = Command::parse(line, crate::command::Privilege::Guest).unwrap();
+            world.execute(attack, user, true).unwrap();
+        }
+        world.step();
+        let combat = &world.entities[&id].body().combat;
+        assert_eq!(combat.last_action.as_ref().unwrap().result, "bow_required");
+        assert_eq!(combat.stamina, 100);
+    }
+
+    #[test]
     fn spell_command_validates_draw_and_records_timing() {
         let (mut world, id) = encounter([-20., 4.]);
         let invalid = Command::parse(
@@ -1617,16 +1693,11 @@ mod tests {
             .hp = 100;
         world.act(
             first,
-            Input::UseAttack(
-                AttackKind::Bolt,
-                Some(AttackData {
-                    strength: None,
-                    offset: None,
-                    pitch: Some(-0.14),
-                    draw_started_at_ms: Some(1),
-                    draw_ms: Some(100),
-                }),
-            ),
+            Input::Attack(Attack::Bolt {
+                pitch: -0.14,
+                started_at_ms: 1,
+                duration_ms: 100,
+            }),
         );
         advance(&mut world, 13);
         for index in [2, 3] {
@@ -1649,7 +1720,7 @@ mod tests {
         second_body.stats.strength = 30;
         world.step();
         assert_eq!(mob(&world, 2).target_id, Some(first));
-        world.act(second, Input::UseAttack(AttackKind::Melee, None));
+        world.act(second, Input::Attack(Attack::Melee(None)));
         advance(&mut world, 5);
         assert_eq!(mob(&world, 2).target_id, Some(second));
         world.logout(second);
@@ -1667,7 +1738,7 @@ mod tests {
         world.entities.remove(&3);
         world.entities.get_mut(&2).unwrap().body_mut().immobilized = true;
         // The guard turns to face the attacker after the first hit.
-        world.act(id, Input::UseAttack(AttackKind::Melee, None));
+        world.act(id, Input::Attack(Attack::Melee(None)));
         advance(&mut world, 13);
         assert_eq!(world.entities[&2].body().combat.health.hp, 24);
         world
@@ -1677,7 +1748,7 @@ mod tests {
             .body_mut()
             .stats
             .strength = 6;
-        world.act(id, Input::UseAttack(AttackKind::Melee, None));
+        world.act(id, Input::Attack(Attack::Melee(None)));
         while world.entities[&2].body().combat.health.hp > 0 && world.tick < 20 {
             world.step();
         }
@@ -1696,7 +1767,7 @@ mod tests {
             world.step();
         }
         assert_eq!(world.entities[&id].body().combat.health.hp, 0);
-        world.act(id, Input::UseAttack(AttackKind::Melee, None));
+        world.act(id, Input::Attack(Attack::Melee(None)));
         world.act(id, Input::Move(1., 0.));
         advance(&mut world, 49);
         assert_eq!(world.entities[&id].body().combat.health.hp, 0);

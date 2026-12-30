@@ -118,6 +118,146 @@ async function checkPartyXp(portal) {
     });
 }
 
+async function checkPassages() {
+    await run('/world {"resource":"world1","alias":"passages"}');
+    const { portal } = await run('/portal {"world":"passages","port":0}');
+    const { join, close } = sessions(new URL(portal));
+    const setup = (instance, name, args) => run('/' + name + ' ' + JSON.stringify({
+        world: 'passages', instance, ...args,
+    }));
+    const village = (name, args) => setup('village', name, args);
+    const sewer = (name, args) => setup('sewer', name, args);
+    try {
+        const player = await join('player');
+        const partner = await join('player');
+        const initial = await snapshot(player, s => entity(s, partner.id));
+        const alias = entity(initial, player.id).alias;
+        await village('set', { alias, position: [-25, 15.2] });
+        const partnerAlias = entity(initial, partner.id).alias;
+        await village('set', { alias: partnerAlias, position: [-25, 13.2] });
+        await command(player, '/talk');
+        await village('time', { args: 'advance', ticks: 1 });
+        await snapshot(player, s => entity(s, player.id)?.adventurer.dialogue?.partner_id === partner.id);
+
+        await village('set', { alias, position: [-25, 14.2] });
+        const error = await player.waitFor(m => m.type === 'error');
+        assert.equal(error.code, 'travel_unavailable');
+        const rejected = await snapshot(player, s => entity(s, player.id)?.adventurer.last_action?.action === 'travel');
+        assert.equal(rejected.instance_id, 'village');
+        assert.equal(rejected.controlled_id, player.id);
+        assert.equal(entity(rejected, player.id).adventurer.dialogue?.partner_id, partner.id);
+        console.log('PASS: a paused destination rejects travel without ending the conversation.');
+
+        // A live crossing requires leaving the doorway before trying again.
+        await sewer('time', { args: 'advance', ticks: 200 });
+        await sewer('time', { args: 'resume' });
+        await command(player, '/choose {"choice":"exit"}');
+        await village('time', { args: 'advance', ticks: 1 });
+        const stillHere = await snapshot(player, s => s.tick === 2);
+        assert.equal(stillHere.instance_id, 'village');
+        assert.equal(entity(stillHere, player.id).adventurer.dialogue, null);
+
+        await village('set', { alias, position: [-6, 18] });
+        await command(player, '/attack {"kind":"bolt","data":{"pitch":0,"draw_started_at_ms":1,"draw_ms":100}}');
+        await village('time', { args: 'advance', ticks: 1 });
+        const launch = await snapshot(player, s => s.tick === 3);
+        assert.equal(launch.projectiles.length, 1);
+        await village('set', { alias, position: [-25.5, 15] });
+        await village('set', { alias: partnerAlias, position: [-24.5, 15] });
+        for (const client of [player, partner]) {
+            await command(client, '/move {"forward":1,"strafe":0}');
+        }
+        await village('time', { args: 'advance', ticks: 1 });
+        for (const client of [player, partner]) {
+            const joined = await client.waitFor(m => m.type === 'joined');
+            assert.equal(joined.instance_id, 'sewer');
+            assert.equal(joined.npc_id, client.id);
+        }
+        const arrived = await snapshot(player, s => s.instance_id === 'sewer' && entity(s, partner.id));
+        const a = entity(arrived, player.id);
+        const b = entity(arrived, partner.id);
+        assert.ok(a.safe_zone && b.safe_zone);
+        assert.ok(Math.hypot(a.position[0] - b.position[0], a.position[2] - b.position[2]) >= 0.7 - 1e-5);
+        assert.ok(arrived.tick >= 200);
+        assert.ok(a.adventurer.cooldown_ticks > 0 && a.adventurer.cooldown_ticks <= 4);
+        await village('verify', { alias, exists: false });
+        await village('verify', { alias: partnerAlias, exists: false });
+        console.log('PASS: competing crossings keep distinct positions, identity and remaining cooldown.');
+
+        const departing = await join('player');
+        const before = await snapshot(departing, s => s.controlled_id === departing.id);
+        const departingAlias = entity(before, departing.id).alias;
+        const closed = once(departing.socket, 'close');
+        const joined = departing.waitFor(m => m.type === 'joined');
+        departing.socket.addEventListener('message', event => {
+            if (JSON.parse(event.data).type === 'joined') departing.socket.close();
+        });
+        await village('set', { alias: departingAlias, position: [-25, 14.2] });
+        assert.equal((await joined).instance_id, 'sewer');
+        await closed;
+        await snapshot(player, s => s.instance_id === 'sewer' && s.tick > arrived.tick && !entity(s, departing.id));
+        await village('verify', { alias: departingAlias, exists: false });
+        await sewer('verify', { alias: departingAlias, exists: false });
+        console.log('PASS: disconnect during a crossing removes the NPC from the destination.');
+
+        await sewer('time', { args: 'stop' });
+        // An alias collision blocks revival without filling the whole safe zone.
+        await village('create', { item: 'adventurer', alias, position: [-20, 16] });
+        await sewer('set', { alias: 'poring-1', position: [-10, -15] });
+        await sewer('set', { alias, position: [-10, -14], hp: 1 });
+        const failures = [];
+        player.socket.addEventListener('message', event => {
+            const message = JSON.parse(event.data);
+            if (message.type === 'error') failures.push(message.code);
+        });
+        await sewer('time', { args: 'advance', ticks: 51 });
+        const blocked = await player.waitFor(m => m.type === 'error');
+        assert.equal(blocked.code, 'travel_unavailable');
+        const waiting = await snapshot(player, s => s.instance_id === 'sewer' && entity(s, player.id)?.hp === 0);
+        assert.ok(waiting.paused);
+        const { tick } = await sewer('time', { args: 'advance', ticks: 1 });
+        await snapshot(player, s => s.instance_id === 'sewer' && s.tick === tick);
+        await village('remove', { alias });
+        const revival = await player.waitFor(m => m.type === 'joined');
+        assert.equal(revival.npc_id, player.id);
+        assert.equal(revival.instance_id, 'village');
+        const home = await snapshot(player, s => s.instance_id === 'village' && s.controlled_id === player.id && s.tick === 4);
+        assert.ok(home.paused);
+        assert.equal(entity(home, player.id).hp, entity(home, player.id).max_hp);
+        assert.deepEqual(failures, ['travel_unavailable']);
+        console.log('PASS: a blocked revival retries on destination changes with both clocks paused.');
+    } finally {
+        close();
+    }
+}
+
+async function checkLateDestination() {
+    await run('/world {"alias":"late"}');
+    await run('/instance {"args":"create","world":"late","alias":"sewer","map":"sewer","spawn":[0,32]}');
+    const { portal } = await run('/portal {"world":"late","port":0}');
+    const { join, close } = sessions(new URL(portal));
+    try {
+        const player = await join('player');
+        const initial = await snapshot(player, s => s.controlled_id === player.id);
+        const alias = entity(initial, player.id).alias;
+        await run('/create {"world":"late","instance":"sewer","item":"guard","alias":"guard","position":[-10,-15]}');
+        await run('/set ' + JSON.stringify({ world: 'late', instance: 'sewer', alias, position: [-10, -14], hp: 1 }));
+        await run('/time {"world":"late","instance":"sewer","args":"advance","ticks":51}');
+        assert.equal((await player.waitFor(m => m.type === 'error')).code, 'travel_unavailable');
+        await snapshot(player, s => entity(s, player.id)?.adventurer.last_action?.action === 'travel');
+        await run('/instance {"args":"create","world":"late","alias":"village","map":"village","spawn":[-20,16]}');
+        const joined = await player.waitFor(m => m.type === 'joined');
+        assert.equal(joined.instance_id, 'village');
+        assert.equal(joined.npc_id, player.id);
+        const revived = await snapshot(player, s => s.instance_id === 'village');
+        assert.equal(revived.tick, 0);
+        assert.equal(entity(revived, player.id).hp, 100);
+        console.log('PASS: creating the missing destination wakes a blocked revival.');
+    } finally {
+        close();
+    }
+}
+
 function distanceXZ(a, b) {
     return Math.hypot(a.position[0] - b.position[0], a.position[2] - b.position[2]);
 }
@@ -367,6 +507,8 @@ try {
     await run('/instance {"args":"create","world":"empty","alias":"arena","map":"test_world","spawn":[-20,16]}');
     const partyPortal = await run('/portal {"world":"empty","port":0}');
     await checkPartyXp(partyPortal.portal);
+    await checkPassages();
+    await checkLateDestination();
     await checkCockroachFight(partyPortal.portal);
     await checkPartyDefeat(partyPortal.portal);
     await checkPartyRevival(partyPortal.portal, [-20, 0], true);

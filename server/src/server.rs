@@ -22,6 +22,7 @@ struct WorldDefinition {
 pub struct World {
     pub entry: Option<String>,
     pub instances: BTreeMap<String, Runtime>,
+    pub instance_added: tokio::sync::watch::Sender<()>,
     pub maps: BTreeMap<String, Arc<MapFiles>>,
     portal: bool,
     actors: WorldActors,
@@ -76,6 +77,7 @@ impl World {
         let map = runtime.frames.borrow().snapshot.map_id.clone();
         self.maps.insert(map, files);
         self.instances.insert(alias, runtime);
+        self.instance_added.send_replace(());
     }
 }
 

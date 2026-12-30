@@ -4,6 +4,7 @@ import { version as clientVersion } from '../package.json';
 import { CameraManager } from './camera';
 import { Control } from './control';
 import { Input } from './input';
+import { InstanceSnapshots } from './instance-snapshots';
 import { Connection } from './network';
 import { RpgMenu, attributes, gearNames } from './rpg';
 import type { Choice, Dialogue, EntityState, Role, ServerMessage, Snapshot } from './protocol';
@@ -93,12 +94,8 @@ async function main(): Promise<void> {
     const { map } = await portal.json() as { map: string };
     const entry = await WorldRenderer.create(viewport, map, message => { status.textContent = message; });
     let world = entry;
-    let loading: Promise<WorldRenderer> | null = null;
-    let latest: Snapshot | null = null;
     let connection: Connection | null = null;
     let role: Role | null = null;
-    let snapshot: Snapshot | null = null;
-    let joined = false;
     let lastError = '';
     let lastSnapshotTime = 0;
     let renderFailed = false;
@@ -119,8 +116,10 @@ async function main(): Promise<void> {
     let showBoxes = true;
     const input = new Input(world.renderer.domElement, toggleCamera,
         element<HTMLCanvasElement>('gesture'), action => {
-            const physics = snapshot?.physics ?? snapshot?.debug?.physics;
-            const id = snapshot?.controlled_id;
+            const snapshot = snapshots.snapshot;
+            if (!snapshot) return;
+            const physics = snapshot.physics ?? snapshot.debug?.physics;
+            const id = snapshot.controlled_id;
             const height = physics && id != null && action.type === 'attack' && (action.kind === 'melee' || action.kind === 'heavy_strike')
                 ? slashHeight(physics, id, action.yaw, input.pitch) : undefined;
             connection?.act(action, height);
@@ -133,7 +132,7 @@ async function main(): Promise<void> {
     cameras.startObserver();
 
     function updateDebug(): void {
-        const physics = !!snapshot?.debug?.physics;
+        const physics = !!snapshots.snapshot?.debug?.physics;
         world.debug(role !== 'player' && geometry.checked && !physics, role === 'observer' && markers.checked);
         world.physics.group.visible = physics && showBoxes && geometry.checked;
         physicsPanel.hidden = !physics || (role !== 'observer' && !world.physics.group.visible);
@@ -149,18 +148,20 @@ async function main(): Promise<void> {
         rotate.hidden = !portrait;
         document.body.classList.toggle('touch-player', touchPlayer);
         for (const panel of [viewport, connectPanel, hud, dialogue, invitation]) panel.inert = portrait;
-        touchControls.hidden = !touchPlayer || portrait || !joined || !hud.hidden || !dialogue.hidden;
+        const ready = snapshots.snapshot !== null;
+        touchControls.hidden = !touchPlayer || portrait || !ready || !hud.hidden || !dialogue.hidden;
         input.setTouchEnabled(!touchControls.hidden);
-        gameMenu.hidden = !joined || role === 'observer' || portrait || !hud.hidden || !dialogue.hidden;
+        gameMenu.hidden = !ready || role === 'observer' || portrait || !hud.hidden || !dialogue.hidden;
         if (gameMenu.hidden) { menuOptions.hidden = true; menuToggle.setAttribute('aria-expanded', 'false'); }
     }
 
     function updateHud(): void {
         updateTouchControls();
         mode.textContent = role === 'observer' ? 'Observer · Free camera' : cameras.mode === 'third_person' ? 'Player · Third person' : 'Player · First person';
-        cameraButton.hidden = role !== 'superuser';
+        const snapshot = snapshots.snapshot;
+        cameraButton.hidden = role !== 'superuser' || !snapshot;
         cameraButton.textContent = cameras.mode === 'third_person' ? 'First person (C)' : 'Third person (C)';
-        aimGuide.hidden = !input.drawing || !joined || snapshot?.controlled_id == null || role === 'observer' ||
+        aimGuide.hidden = !input.drawing || snapshot?.controlled_id == null || role === 'observer' ||
             cameras.mode !== 'first_person' || !dialogue.hidden || !hud.hidden;
         const player = snapshot?.entities.find(entity => entity.id === snapshot?.controlled_id);
         prompt.hidden = !player?.adventurer?.can_talk || !dialogue.hidden || !terminal.hidden ||
@@ -183,6 +184,7 @@ async function main(): Promise<void> {
         hud.hidden = !open;
         if (open) {
             releaseInput();
+            const snapshot = snapshots.snapshot;
             const controlled = snapshot?.entities.find(entity => entity.id === snapshot?.controlled_id);
             if (controlled && snapshot) rpg.update(controlled, snapshot);
             else rpg.clear();
@@ -242,9 +244,9 @@ async function main(): Promise<void> {
         connection?.gameplay('/choose', { choice: option });
     }
 
-    function updateDamage(frame: Snapshot): void {
-        if (!snapshot || frame.controlled_id === null || frame.controlled_id !== snapshot.controlled_id) return;
-        const previousTick = snapshot.tick;
+    function updateDamage(frame: Snapshot, previous: Snapshot | null): void {
+        if (!previous || frame.controlled_id === null || frame.controlled_id !== previous.controlled_id) return;
+        const previousTick = previous.tick;
         const hits = frame.combat_events.filter(event => event.result === 'hit' && event.amount > 0 &&
             event.target_id === frame.controlled_id && event.tick > previousTick && (!frame.paused || event.tick === frame.tick));
         if (!hits.length) return;
@@ -345,7 +347,7 @@ async function main(): Promise<void> {
         }
     }
     function toggleCamera(): void {
-        if (role !== 'superuser') return;
+        if (role !== 'superuser' || !snapshots.snapshot) return;
         cameras.toggle();
         updateHud();
     }
@@ -354,7 +356,6 @@ async function main(): Promise<void> {
         output.scrollTop = output.scrollHeight;
     }
     function resetControl(actor: string | null, angle: number): void {
-        bodyStatus.hidden = true;
         cameras.shake(false);
         for (const effect of [damageFlash, rearHit]) effect.getAnimations().forEach(animation => animation.cancel());
         input.reset(angle);
@@ -365,8 +366,17 @@ async function main(): Promise<void> {
         invitation.hidden = true;
     }
     const control = new Control(resetControl);
+    const snapshots = new InstanceSnapshots(
+        id => entry.loadMap(id),
+        activate,
+        error => {
+            lastError = String(error);
+            connection?.close();
+        },
+        entry,
+    );
 
-    function onMessage(message: ServerMessage, received = performance.now()): void {
+    function onMessage(message: ServerMessage, received: number): void {
         if (message.type === 'command_result') {
             if (message.result && typeof message.result === 'object' && 'queued' in message.result) return;
             log(JSON.stringify(message.result));
@@ -374,31 +384,41 @@ async function main(): Promise<void> {
         }
         if (message.type === 'error') {
             if (message.code === 'travel_unavailable') { feedback.textContent = message.message; return; }
-            if (joined && !terminal.hidden) { log(message.message); return; }
+            if (snapshots.joined && !terminal.hidden) { log(message.message); return; }
             lastError = `${message.code}: ${message.message}`;
-            if (joined) { notice.hidden = false; notice.textContent = lastError; }
+            if (snapshots.joined) { notice.hidden = false; notice.textContent = lastError; }
             else status.textContent = lastError;
             return;
         }
         if (message.type === 'joined') {
-            peaks.step = peaks.solve = peaks.client = 0;
+            snapshots.join(message.instance_id);
+            control.clear();
+            control.join(message.npc_id);
+            releaseInput();
+            audio.setWorld(true);
+            dialogue.hidden = terminal.hidden = true;
+            attackEffect.getAnimations().forEach(animation => animation.cancel());
             pendingFrame = null;
+            notice.textContent = 'Entering ' + message.instance_id + '…';
+            notice.hidden = false;
+            updateHud();
+        }
+        if (message.type === 'snapshot') snapshots.receive(message, received);
+    }
+
+    function activate(next: WorldRenderer, message: Snapshot, previous: Snapshot | null, received: number): void {
+        if (!previous) {
+            world.clear();
+            world = next;
+            cameras.map = world.map;
+            world.attachCamera(cameras.camera);
+            attackTick = -1;
+            peaks.step = peaks.solve = peaks.client = 0;
             for (const cell of observerStats.querySelectorAll('td')) {
                 cell.textContent = '—';
                 cell.classList.remove('over-budget');
             }
-            if (joined) {
-                snapshot = null;
-                lastSnapshotTime = performance.now();
-                control.clear();
-                world.clear();
-                dialogue.hidden = true;
-                notice.hidden = true;
-            }
-            joined = true;
-            audio.setWorld(true);
             hud.querySelector('.panel-heading')!.append(soundButton);
-            control.join(message.npc_id);
             element('instance').textContent = message.instance_id;
             if (role === 'observer') cameras.startObserver(); else cameras.startPlayer();
             connectPanel.hidden = true;
@@ -406,113 +426,78 @@ async function main(): Promise<void> {
             resume.hidden = role === 'observer';
             debugPanel.hidden = role === 'player';
             combat.hidden = role === 'observer';
-            updateDebug();
-            updateHud();
+            notice.hidden = true;
             input.focus();
         }
-        if (message.type === 'snapshot') {
-            if (snapshot && message.revision <= snapshot.revision) return;
-            if (world.definition.id !== message.map_id) {
-                latest = message;
-                if (loading) return;
-                const current = connection;
-                notice.textContent = 'Entering ' + message.instance_id + '…';
-                notice.hidden = false;
-                loading = entry.loadMap(message.map_id);
-                loading.then(next => {
-                    if (connection !== current || !latest) return;
-                    world = next;
-                    cameras.map = next.map;
-                    world.attachCamera(cameras.camera);
-                    notice.hidden = true;
-                    updateDebug();
-                    const frame = latest;
-                    latest = null;
-                    loading = null;
-                    onMessage(frame);
-                }).catch(error => {
-                    if (connection !== current) return;
-                    lastError = String(error);
-                    connection?.close();
-                });
-                return;
+        world.apply(message);
+        const player = control.apply(message);
+        const physics = message.debug?.physics;
+        if (physics && !previous?.debug?.physics && role === 'observer' && message.map_id === 'physics') {
+            cameras.frameArena(physics);
+        }
+        if (physics && !previous?.debug?.physics && role === 'superuser' && message.map_id === 'physics') {
+            hud.hidden = true;
+            cameras.mode = 'third_person';
+            input.reset(input.yaw, -0.19);
+            input.focus();
+        }
+        updateDamage(message, previous);
+        if (physics && role === 'observer') {
+            observerStats.hidden = false;
+            playerStats.hidden = true;
+            element('physics-weapon').textContent = 'Physics · ' + physics.actors.length + ' actors';
+            if (!message.paused) {
+                timing('step', message.debug!.tick_ms);
+                const solves = physics.actors.flatMap(a => a.solve_ms === null ? [] : [a.solve_ms]);
+                if (solves.length) timing('solve', Math.max(...solves));
+                // Measure the oldest snapshot waiting for this frame.
+                pendingFrame ??= received;
             }
-            try { world.apply(message); }
-            catch (error) {
-                lastError = String(error);
-                connection?.close();
-                return;
+        } else if (physics) {
+            observerStats.hidden = true;
+            playerStats.hidden = false;
+            const actor = physics.actors.find(a => a.id === message.controlled_id);
+            const frame = actor?.frame;
+            element('physics-weapon').textContent = frame ? 'Physics · ' + frame.blade.label : 'Physics';
+            const phase = actor?.solving ? 'Solving…' : frame?.phase ?? 'Ready';
+            element('physics-phase').textContent = phase + (frame ? ' · ' + Math.round(frame.progress * 100) + '%' : '');
+            element('physics-hit').textContent = actor?.contact
+                ? actor.contact + ' · ' + ((actor.fraction ?? 0) * 100).toFixed(2) + '% of arc time' : 'No swing yet';
+            element('physics-position').textContent = 'XYZ  ' + (player?.position ?? []).map(v => v.toFixed(2)).join('  ');
+            element('physics-time').textContent = 'Tick ' + message.tick + (actor?.solve_ms != null ? ' · Solve ' + actor.solve_ms.toFixed(0) + ' ms' : '');
+        }
+        if (!previous || physics) updateDebug();
+        lastSnapshotTime = performance.now();
+        const debug = message.debug;
+        metrics.textContent = `Tick ${message.tick}${message.paused ? ' · Paused' : ''} · ${message.entities.length} entities`;
+        characterStats.hidden = !player || message.controlled_id !== player.id;
+        if (player && !characterStats.hidden) {
+            for (const name of attributes) {
+                const value = element(name);
+                const text = String(player.stats[name]);
+                if (value.textContent !== text) value.textContent = text;
             }
-            const player = control.apply(message);
-            const physics = message.debug?.physics;
-            if (physics && !snapshot?.debug?.physics && role === 'observer' && message.map_id === 'physics') {
-                cameras.frameArena(physics);
-            }
-            if (physics && !snapshot?.debug?.physics && role === 'superuser' && message.map_id === 'physics') {
-                hud.hidden = true;
-                cameras.mode = 'third_person';
-                input.reset(input.yaw, -0.19);
-                input.focus();
-            }
-            updateDamage(message);
-            snapshot = message;
-            if (physics && role === 'observer') {
-                observerStats.hidden = false;
-                playerStats.hidden = true;
-                element('physics-weapon').textContent = 'Physics · ' + physics.actors.length + ' actors';
-                if (!message.paused) {
-                    timing('step', message.debug!.tick_ms);
-                    const solves = physics.actors.flatMap(a => a.solve_ms === null ? [] : [a.solve_ms]);
-                    if (solves.length) timing('solve', Math.max(...solves));
-                    // Measure the oldest snapshot waiting for this frame.
-                    pendingFrame ??= received;
-                }
-                updateDebug();
-            } else if (physics) {
-                observerStats.hidden = true;
-                playerStats.hidden = false;
-                const actor = physics.actors.find(a => a.id === message.controlled_id);
-                const frame = actor?.frame;
-                element('physics-weapon').textContent = frame ? 'Physics · ' + frame.blade.label : 'Physics';
-                const phase = actor?.solving ? 'Solving…' : frame?.phase ?? 'Ready';
-                element('physics-phase').textContent = phase + (frame ? ' · ' + Math.round(frame.progress * 100) + '%' : '');
-                element('physics-hit').textContent = actor?.contact
-                    ? actor.contact + ' · ' + ((actor.fraction ?? 0) * 100).toFixed(2) + '% of arc time' : 'No swing yet';
-                element('physics-position').textContent = 'XYZ  ' + (player?.position ?? []).map(v => v.toFixed(2)).join('  ');
-                element('physics-time').textContent = 'Tick ' + message.tick + (actor?.solve_ms != null ? ' · Solve ' + actor.solve_ms.toFixed(0) + ' ms' : '');
-                updateDebug();
-            }
-            lastSnapshotTime = performance.now();
-            const debug = message.debug;
-            metrics.textContent = `Tick ${message.tick}${message.paused ? ' · Paused' : ''} · ${message.entities.length} entities`;
-            characterStats.hidden = !player || message.controlled_id !== player.id;
-            if (player && !characterStats.hidden) {
-                for (const name of attributes) {
-                    const value = element(name);
-                    const text = String(player.stats[name]);
-                    if (value.textContent !== text) value.textContent = text;
-                }
-            }
-            if (player) {
-                metrics.textContent += ` · ${player.alias} · Lv ${player.level} · ${player.zone}${player.safe_zone ? ' · Safe zone' : ''}`;
-                metrics.textContent += ` · Position [${player.position.map(v => v.toFixed(2)).join(', ')}]`;
-                updateCombat(player, message.controlled_id === player.id, message);
-            } else {
-                input.setCombatState(false);
-                rpg.clear();
-                inviter = null;
-                invitation.hidden = true;
-                showDialogue(null, message);
-            }
-            updateHud();
-            if (role === 'observer' && debug) {
-                if (!physics) metrics.textContent += ` · Step ${debug.tick_ms.toFixed(2)} ms`;
-                entities.textContent = message.entities.map(e => {
-                        if (physics) return `${e.alias} · ${e.hp}/${e.max_hp}`;
-                        const behavior = e.mob ? ` ${e.mob.state}${e.mob.target_id ? ` → #${e.mob.target_id}` : ''}` : '';
-                        return `#${e.id} ${e.alias} ${e.type} Lv ${e.level} ${e.hp}/${e.max_hp}${behavior}\n  ${e.zone} [${e.position.map(v => v.toFixed(1)).join(', ')}]`;
-                    }).join('\n');
-            }
+        }
+        if (player) {
+            metrics.textContent += ` · ${player.alias} · Lv ${player.level} · ${player.zone}${player.safe_zone ? ' · Safe zone' : ''}`;
+            metrics.textContent += ` · Position [${player.position.map(v => v.toFixed(2)).join(', ')}]`;
+            updateCombat(player, message.controlled_id === player.id, message);
+        } else {
+            bodyStatus.hidden = combatStatus.hidden = true;
+            input.setCombatState(false);
+            rpg.clear();
+            inviter = null;
+            invitation.hidden = true;
+            showDialogue(null, message);
+        }
+        updateHud();
+        if (role === 'observer' && debug) {
+            if (!physics) metrics.textContent += ` · Step ${debug.tick_ms.toFixed(2)} ms`;
+            entities.textContent = message.entities.map(e => {
+                if (physics) return `${e.alias} · ${e.hp}/${e.max_hp}`;
+                const behavior = e.mob ? ` ${e.mob.state}${e.mob.target_id ? ` → #${e.mob.target_id}` : ''}` : '';
+                return `#${e.id} ${e.alias} ${e.type} Lv ${e.level} ${e.hp}/${e.max_hp}${behavior}\n  ${e.zone} [${e.position.map(v => v.toFixed(1)).join(', ')}]`;
+            }).join('\n');
         }
     }
     function start(selectedRole: Role): void {
@@ -523,17 +508,15 @@ async function main(): Promise<void> {
         status.textContent = 'Connecting to the Heavens server…';
         playerButton.disabled = observerButton.disabled = superuserButton.disabled = true;
         connection = new Connection(selectedRole, token.value, onMessage, () => {
+            snapshots.clear();
             control.clear();
             connection = null;
             role = null;
-            joined = false;
             audio.setWorld(false);
             connectPanel.querySelector('.panel-heading')!.append(soundButton);
             terminal.hidden = true;
             output.textContent = command.value = '';
-            snapshot = latest = null;
             pendingFrame = null;
-            loading = null;
             world.clear();
             world = entry;
             cameras.map = entry.map;
@@ -542,6 +525,7 @@ async function main(): Promise<void> {
             if (document.pointerLockElement) document.exitPointerLock();
             attackTick = -1;
             hud.hidden = aimGuide.hidden = combatStatus.hidden = notice.hidden = dialogue.hidden = combat.hidden = true;
+            bodyStatus.hidden = true;
             overlay.hidden = prompt.hidden = invitation.hidden = physicsPanel.hidden = true;
             connectPanel.hidden = false;
             playerButton.disabled = observerButton.disabled = superuserButton.disabled = renderFailed;
@@ -556,8 +540,9 @@ async function main(): Promise<void> {
         start(event.submitter === superuserButton ? 'superuser' : 'observer');
     });
     window.addEventListener('keydown', event => {
-        if (!joined || event.repeat || confirm.open || !rotate.hidden) return;
-        if (event.code === 'KeyH' && snapshot?.debug?.physics && terminal.hidden) {
+        const snapshot = snapshots.snapshot;
+        if (!snapshot || event.repeat || confirm.open || !rotate.hidden) return;
+        if (event.code === 'KeyH' && snapshot.debug?.physics && terminal.hidden) {
             showBoxes = !showBoxes;
             updateDebug();
             return;
@@ -611,7 +596,7 @@ async function main(): Promise<void> {
     });
     terminal.addEventListener('submit', event => {
         event.preventDefault();
-        if (!joined || role !== 'superuser' || terminal.hidden) return;
+        if (!snapshots.snapshot || role !== 'superuser' || terminal.hidden) return;
         const line = command.value.trim();
         if (!line) return;
         log('> ' + line);
@@ -663,7 +648,7 @@ async function main(): Promise<void> {
         }
         const dt = Math.min(0.1, (now - previous) / 1000);
         previous = now;
-        input.update(dt);
+        const snapshot = snapshots.snapshot;
         frames++;
         if (now - sampleStart >= 500) {
             fps = Math.round(frames * 1000 / (now - sampleStart));
@@ -677,15 +662,18 @@ async function main(): Promise<void> {
             mapInfo.textContent = snapshot.map_id + ' / ' + (player?.zone ?? snapshot.instance_id);
             positionInfo.textContent = 'XYZ ' + position.map(value => value.toFixed(2)).join('  ');
         }
-        aimGuide.hidden = !input.drawing || cameras.mode !== 'first_person';
-        const draw = input.bowDraw;
-        world.update(dt, control.viewedId, cameras.mode === 'first_person', {
-            forward: input.forward, strafe: input.strafe, yaw: input.yaw, draw,
-        });
-        cameras.update(dt, world.position(control.viewedId));
-        const drawing = draw && snapshot?.entities.some(entity =>
-            entity.id === snapshot?.controlled_id && entity.can_attack);
-        audio.update(cameras.camera, snapshot, lastSnapshotTime, drawing ? draw.strength : 0);
+        if (!snapshots.joined || snapshot) {
+            input.update(dt);
+            aimGuide.hidden = !input.drawing || cameras.mode !== 'first_person';
+            const draw = input.bowDraw;
+            world.update(dt, control.viewedId, cameras.mode === 'first_person', {
+                forward: input.forward, strafe: input.strafe, yaw: input.yaw, draw,
+            });
+            cameras.update(dt, world.position(control.viewedId));
+            const drawing = draw && snapshot?.entities.some(entity =>
+                entity.id === snapshot?.controlled_id && entity.can_attack);
+            audio.update(cameras.camera, snapshot, lastSnapshotTime, drawing ? draw.strength : 0);
+        }
         try {
             world.renderDamage(cameras.camera);
             world.renderer.render(world.scene, cameras.camera);
@@ -702,13 +690,13 @@ async function main(): Promise<void> {
             console.error(error);
             return;
         }
-        if (joined && !loading && !snapshot?.paused && now - lastSnapshotTime > 2000) {
+        if (snapshot && !snapshot.paused && now - lastSnapshotTime > 2000) {
             notice.textContent = 'Waiting for live server snapshots…';
             notice.hidden = false;
         } else if (notice.textContent === 'Waiting for live server snapshots…') notice.hidden = true;
     });
     window.setInterval(() => {
-        if (joined && dialogue.hidden && snapshot?.controlled_id != null) {
+        if (dialogue.hidden && snapshots.snapshot?.controlled_id != null) {
             connection?.move(input.forward, input.strafe, input.yaw, input.bowDraw);
         }
     }, 50);
