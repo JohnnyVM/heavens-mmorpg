@@ -59,7 +59,9 @@ impl Monster {
     }
 
     fn melee(&mut self, tick: u64) -> Option<Strike> {
+        let start = tick + u64::from(self.body.controller.is_some());
         if self.body.combat.ready_at > tick
+            || self.body.combat.push_at(start).is_some()
             || self.body.immobilized
             || !self.body.parts.can_attack()
         {
@@ -171,9 +173,12 @@ impl Entity for Monster {
     }
     fn snapshot(&self, id: u32, map: &Map, tick: u64) -> EntityState {
         let mut snapshot = self.body.snapshot(self.kind(), id, map, tick);
+        let push = self.body.combat.push_at(tick).filter(|_| snapshot.hp > 0);
+        snapshot.can_attack &= push.is_none();
         snapshot.mob = Some(MobStatus {
             state: self.state,
             target_id: self.target,
+            push,
         });
         snapshot
     }
@@ -265,7 +270,7 @@ impl Entity for Monster {
         tick: u64,
         target: Option<Target>,
     ) -> Option<Strike> {
-        if self.body.combat.in_lunge(tick) {
+        if self.body.combat.in_lunge(tick) || self.body.combat.push_at(tick).is_some() {
             return None;
         }
         self.target = target.as_ref().map(|t| t.id);
@@ -284,9 +289,7 @@ impl Entity for Monster {
             self.walk(map, others, [2. * mx - x, 2. * mz - z], 3.);
         } else if !super::physics::within_lunge(&self.body, others[&target.id].body()) {
             self.state = MobState::Chase;
-            if tick > self.body.combat.pushed_until {
-                self.walk(map, others, target.position, 3.);
-            }
+            self.walk(map, others, target.position, 3.);
         } else {
             self.state = MobState::Attack;
             self.body.turn(map, others, (mx - x).atan2(mz - z));

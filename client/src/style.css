@@ -51,7 +51,7 @@ form { margin-top: 20px; border-top: 1px solid var(--rule); padding-top: 16px; }
 label { font-size: 13px; display: block; margin: 7px 0; }
 input[type=password] { width: 100%; padding: 8px; border: 1px solid var(--rule); border-radius: 3px; background: #171412; }
 pre { font-size: 11px; white-space: pre-wrap; overflow-wrap: anywhere; }
-#aim-guide, #attack-effect, #slowed, .combat-damage {
+#aim-guide, #attack-effect, #combat-status, .combat-damage {
     position: absolute;
     left: 50%;
     top: 50%;
@@ -85,7 +85,7 @@ pre { font-size: 11px; white-space: pre-wrap; overflow-wrap: anywhere; }
 #attack-effect[data-kind="fire_bolt"] {
     background: radial-gradient(transparent 25%, #ff984a 55%, transparent 70%);
 }
-#slowed { top: 61%; color: #ffd2aa; font-size: 15px; text-shadow: 0 1px 3px black; }
+#combat-status { top: 61%; color: #ffd2aa; font-size: 15px; text-shadow: 0 1px 3px black; }
 .combat-damage { color: white; font: bold 18px sans-serif; text-shadow: 0 1px 4px black; }
 .combat-damage.critical { color: #ffce61; font-size: 22px; }
 

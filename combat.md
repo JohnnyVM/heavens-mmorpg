@@ -32,11 +32,11 @@ An enemy moves at **50% speed** while its body overlaps a zone. Only the part of
 
 Hostile monsters and adventurers oppose each other immediately. Two adventurers outside the same party become opponents for **10 seconds** after either damages the other. Further damage refreshes the timer. Party members, peaceful guards and practice targets do not slow each other. Safe areas and walls block control effects.
 
-The player sees a ground arc for hostile zones and a Slowed indicator during overlap. The debug overlay shows the filled semicircles.
+An actor enters combat when a visible opponent with a control zone is within the larger of their two control radii plus 0.50 m, regardless of facing. A melee weapon lifts into guard between strikes. The player sees a ground arc for hostile zones and a Slowed indicator during overlap. The debug overlay shows the filled semicircles.
 
 ## Melee
 
-An accepted attack spends stamina and starts the cooldown. The slash locks its height and direction at input. The first tick prepares the weapon. The outward stroke covers 120° in six ticks and stops at the first contact with a part, another outward blade or terrain. Two touching blades both return. A wall or another blade blocks damage to a part touched at the same instant. The return retraces the traveled arc. A new stroke requires both the cooldown and the return to finish.
+An accepted attack spends stamina and starts the cooldown. The slash locks its height and direction at input. The first tick prepares the weapon. The dagger sweeps 120° in three ticks. Other weapons take six ticks. The outward stroke stops at the first contact with a part, another outward blade or terrain. Two touching blades both return. A wall or another blade blocks damage to a part touched at the same instant. The return retraces the traveled arc at 20° per tick. A new stroke requires both the cooldown and the return to finish.
 
 The client aims at the torso of the enemy closest to the view center and clamps the height to the equipped weapon's reach. For low targets the blade pitches downward while the grip stays within arm reach. A wall stops the weapon. Heavy Strike uses the same sweep and multiplies damage by 1.75.
 
@@ -54,7 +54,7 @@ A damaging physical hit pushes a surviving target **10 cm per point of effective
 | Longbow | 10 × draw fraction | 1 m at full draw |
 | Monster | Monster Strength minus target Strength, minimum 0 | 20 cm at a difference of 2 |
 
-Double Shot pushes once. A pushed monster delays ordinary pursuit for 300 ms. After simultaneous melee contacts resolve, the server recalculates the remaining outward contacts for each displaced actor or changed arm. A reversal can create or prevent a later hit even when the wielder stands still. The actual displacement moves the actor's hitboxes and any active blade. A blocked push alone leaves the path unchanged. Player hits resolve before monster lunges on the same tick.
+Double Shot pushes once. A pushed monster interrupts its lunge and cannot attack or pursue for 300 ms from impact, even when a wall stops displacement. After simultaneous melee contacts resolve, the server recalculates the remaining outward contacts for each displaced actor or changed arm. A reversal can create or prevent a later hit even when the wielder stands still. The actual displacement moves the actor's hitboxes and any active blade. A blocked push alone leaves the path unchanged. Player hits resolve before monster lunges on the same tick.
 
 ## Monster attack cycle
 

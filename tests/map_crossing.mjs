@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
+import { readFileSync } from 'node:fs';
 import { createInterface } from 'node:readline';
 import { entity, sessions } from './sessions.mjs';
 
@@ -29,27 +30,7 @@ async function terminal(line) {
 }
 
 // Follow the road through the gate, around the cottages and down the pump house stairs.
-const route = [
-    ['Meadow', -20, -7],
-    ['Dungeon Entrance', -21, -12],
-    ['Meadow', -20, -7],
-    ['Village', -20, 16],
-    ['Village road', -20, 23],
-    ['Training yard', -6, 23],
-    ['Village road', -20, 23],
-    ['Village', -20, 16],
-    ['Pump house', -25, 16],
-    ['Sewer', -25, 14, 'sewer'],
-    ['Sewer corridor', 2.5, 27],
-    ['Sewer corridor', 2.5, 20],
-    ['Sewer pasture', 6, 20],
-    ['Sewer pasture', 6, 15],
-    ['Sewer corridor', 6, 20],
-    ['Sewer corridor', 2.5, 20],
-    ['Sewer stairs', 2.5, 27],
-    ['Sewer stairs', 0, 32],
-    ['Village', 0, 35.5, 'village'],
-];
+const route = JSON.parse(readFileSync(new URL('./map_route.json', import.meta.url), 'utf8'));
 
 function report(samples) {
     for (const area of new Set(samples.map(s => s.area))) {

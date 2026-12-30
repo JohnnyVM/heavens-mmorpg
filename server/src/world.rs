@@ -714,6 +714,7 @@ impl Instance {
     }
 
     pub fn step(&mut self) {
+        self.update_stances();
         for entity in self.entities.values_mut() {
             let body = entity.body_mut();
             body.motion_start = Some(body.skeleton_input());
@@ -748,11 +749,26 @@ impl Instance {
             }
             self.entities.insert(id, entity);
         }
+        self.update_stances();
         self.advance_weapons();
         self.advance_projectiles();
         self.advance_autonomous();
         self.advance_lunges();
         self.check_conversations();
+    }
+
+    // Capture the weapon posture at both ends of the movement interval.
+    // A snapshot can also be requested while paused, so it checks live positions.
+    fn update_stances(&mut self) {
+        let stances: Vec<_> = self
+            .entities
+            .iter()
+            .filter(|(_, entity)| entity.body().character.is_some())
+            .map(|(&id, _)| (id, self.in_combat(id)))
+            .collect();
+        for (id, in_combat) in stances {
+            self.entities.get_mut(&id).unwrap().body_mut().in_combat = in_combat;
+        }
     }
 
     fn destination(&self, id: u32) -> Option<&str> {
@@ -861,6 +877,7 @@ impl Instance {
                     let mut state = entity.snapshot(id, &self.map, self.tick);
                     state.control_radius = self.control_radius(id);
                     let zones = self.zones(id);
+                    state.in_combat = zones.iter().any(|zone| zone.nearby);
                     state.slowed = zones
                         .iter()
                         .any(|zone| zone.contains(entity.body().footprint()));
