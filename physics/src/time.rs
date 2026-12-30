@@ -1,8 +1,7 @@
 use crate::polynomial::{Poly, Sturm};
 use crate::Scalar;
-use std::cell::OnceCell;
 use std::cmp::Ordering;
-use std::rc::Rc;
+use std::sync::{Arc, OnceLock};
 
 /// A fraction of the supplied motion interval. Comparison is exact, even
 /// when two different polynomials describe the same contact instant.
@@ -12,10 +11,10 @@ pub struct Time {
     hi: Scalar,
     // If lo < hi, this polynomial has exactly one simple root in
     // (lo, hi), with neither endpoint a root. Otherwise lo is the time.
-    root: Option<Rc<Poly>>,
+    root: Option<Arc<Poly>>,
     // Display samples never participate in exact comparisons. A pose
     // typically reads the same contact root for all of its coordinates.
-    sample: OnceCell<Scalar>,
+    sample: OnceLock<Scalar>,
 }
 
 fn midpoint(lo: &Scalar, hi: &Scalar) -> Scalar {
@@ -28,7 +27,7 @@ impl Time {
             lo: value.clone(),
             hi: value,
             root: None,
-            sample: OnceCell::new(),
+            sample: OnceLock::new(),
         }
     }
 
@@ -38,7 +37,7 @@ impl Time {
 
     pub fn exact_value(&self) -> Scalar {
         match &self.root {
-            Some(_) => Scalar::at_root(Rc::new(self.clone()), Poly::linear(&0.into(), &1.into())),
+            Some(_) => Scalar::at_root(Arc::new(self.clone()), Poly::linear(&0.into(), &1.into())),
             None => self.lo.clone(),
         }
     }
@@ -133,8 +132,8 @@ impl Time {
                 let mut root = Self {
                     lo: zero,
                     hi: one,
-                    root: Some(Rc::new(poly.clone())),
-                    sample: OnceCell::new(),
+                    root: Some(Arc::new(poly.clone())),
+                    sample: OnceLock::new(),
                 };
                 root.narrow();
                 roots.push(root);
@@ -151,7 +150,7 @@ impl Time {
     fn isolate(poly: &Poly) -> Vec<Self> {
         let zero = Scalar::from(0);
         let one = Scalar::from(1);
-        let poly = Rc::new(poly.square_free());
+        let poly = Arc::new(poly.square_free());
         let sturm = Sturm::new(&poly);
         let mut roots = Vec::new();
         for end in [&zero, &one] {
@@ -170,7 +169,7 @@ impl Time {
                     lo,
                     hi,
                     root: Some(poly.clone()),
-                    sample: OnceCell::new(),
+                    sample: OnceLock::new(),
                 });
                 continue;
             }

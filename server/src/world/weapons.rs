@@ -3,17 +3,18 @@ use super::{
     entity::Body,
     rpg::Gear,
     shape::{dot, forward, right, sub},
-    Instance, TICK_HZ,
+    Instance, Map, TICK_HZ,
 };
-use heavens_physics::{
-    first_contact, Arm, Motion, Pose, Scalar, Time, Vector, WeaponMotion, WeaponPose,
-};
+use heavens_physics::{Arm, Motion, Pose, Scalar, Time, Vector, WeaponMotion, WeaponPose};
 use serde::{Deserialize, Serialize};
 use std::sync::LazyLock;
 use std::time::Instant;
 
 const SHOULDER: f32 = 1.36;
 const GRIP: f64 = 0.48;
+const GRIP_DROP: f32 = 0.4;
+const MAX_SHOULDER_DROP: f32 = 0.5;
+const MAX_DOWNWARD_PITCH: f64 = std::f64::consts::FRAC_PI_4;
 const ARM: Arm = Arm {
     upper_length: 0.34,
     forearm_length: 0.34,
@@ -69,8 +70,6 @@ struct Frame {
     elbow: [f64; 3],
     grip: [f64; 3],
     blade: Hitbox,
-    #[serde(skip)]
-    position: [f32; 2],
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -104,30 +103,60 @@ struct Stroke {
     aim: Slash,
     started: u64,
     origin: [f32; 2],
-    path: Vec<Frame>,
-    returning: bool,
+    piece: usize,
+    returning: Option<Pose>,
 }
 
 impl WeaponState {
     pub fn active(&self) -> bool {
         self.stroke.is_some()
     }
-}
 
-impl Frame {
-    fn translated(mut self, position: [f32; 2]) -> Self {
-        let delta = sub(position, self.position);
-        for point in [
-            &mut self.shoulder,
-            &mut self.elbow,
-            &mut self.grip,
-            &mut self.blade.center,
-        ] {
-            point[0] += f64::from(delta[0]);
-            point[2] += f64::from(delta[1]);
+    fn prepare_sweep(&mut self, tick: u64, position: [f32; 2], map: &Map) -> Option<Stroke> {
+        let stroke = self.stroke.as_mut()?;
+        if stroke.started + 1 == tick {
+            stroke.origin = position;
+            return None;
         }
-        self.position = position;
-        self
+        if stroke.returning.is_some() {
+            self.advance_return(position, map);
+            return None;
+        }
+        self.stroke.take()
+    }
+
+    pub(super) fn allows_movement(&self, map: &Map, position: [f32; 2]) -> bool {
+        self.stroke.as_ref().is_none_or(|stroke| {
+            stroke.returning.is_none() || stroke.next_step(position).clear_of_walls(map)
+        })
+    }
+
+    fn advance_return(&mut self, position: [f32; 2], map: &Map) {
+        let stroke = self.stroke.as_mut().unwrap();
+        let step = stroke.next_step(position);
+        if !step.clear_of_walls(map) {
+            // Rotation alone can be blocked. Hold the last clear pose until
+            // the actor moves away and the next part of the arc fits again.
+            if let Some(frame) = &mut self.frame {
+                frame.phase = "Return";
+            }
+            return;
+        }
+        if stroke.piece == 0 {
+            self.stroke = None;
+            self.frame = None;
+            return;
+        }
+        let Ok(weapon) = step.compute_hitbox() else {
+            return;
+        };
+        let Ok(frame) = step.sample_frame(&weapon, &Time::at(1.into()), "Return", step.begin)
+        else {
+            return;
+        };
+        self.frame = Some(frame);
+        stroke.returning = Some(step.to);
+        stroke.piece -= 1;
     }
 }
 
@@ -184,11 +213,6 @@ fn ready_pose(body: &Body) -> Option<Frame> {
     }
     let profile = sweep(equipment.melee());
     let pivot = shoulder(body.position, body.yaw);
-    let offset = [
-        pivot[0] - body.position[0] as f64,
-        0.,
-        pivot[2] - body.position[1] as f64,
-    ];
     let angle = body.yaw as f64 - std::f64::consts::FRAC_PI_3;
     let (sin, cos) = angle.sin_cos();
     let (s, c) = (angle / 2.).sin_cos();
@@ -196,7 +220,7 @@ fn ready_pose(body: &Body) -> Option<Frame> {
         grip: [pivot[0] - GRIP * sin, 1.2, pivot[2] - GRIP * cos],
         rotation: [c, 0., s, 0.],
     };
-    profile.frame("Ready", 0., pivot, pose, offset).ok()
+    profile.frame("Ready", 0., pivot, pose).ok()
 }
 
 impl Sweep {
@@ -206,7 +230,6 @@ impl Sweep {
         progress: f64,
         pivot: [f64; 3],
         pose: WeaponPose,
-        offset: [f64; 3],
     ) -> Result<Frame, &'static str> {
         let arm = ARM.solve(pivot, &pose)?;
         let [w, x, y, z] = pose.rotation;
@@ -228,18 +251,18 @@ impl Sweep {
                 rotation: pose.rotation,
                 label: self.label.into(),
             },
-            position: [(pivot[0] - offset[0]) as f32, (pivot[2] - offset[2]) as f32],
         })
     }
 }
 
-// Each weapon owns its local box and the swept volume of that box per tick.
-// Each outward stroke spans six simulation ticks.
+// The outward stroke spans six ticks. Each piece bounds one tick of the arc
+// so we can skip distant targets before solving contact with the blade itself.
 const DEFAULT_TICKS: usize = TICK_HZ as usize * 6 / 10;
 const ARC: f64 = 2. * std::f64::consts::PI / 3.;
 
 struct Sweep {
     label: &'static str,
+    // Local half-extents in metres, with the blade's length along Z.
     half: [f64; 3],
     pieces: Vec<Piece>,
 }
@@ -312,52 +335,145 @@ impl Sweep {
             pieces,
         }
     }
-
-    fn motion(&self, grip: [f64; 3], start: Pose, end: Pose) -> Result<Motion, &'static str> {
-        Motion::new(
-            vector(self.half),
-            vector([0., grip[1], grip[2] - self.half[2]]),
-            start,
-            end,
-        )
-    }
 }
 
-impl Piece {
-    fn overlaps(&self, b: &Hitbox, aim: Slash, start: &Pose, end: &Pose, profile: &Sweep) -> bool {
-        let (sin, cos) = f64::from(aim.yaw).sin_cos();
-        let [x, z] = self.center;
-        let [a, h, c] = self.half;
-        let center = [x * cos + z * sin, -x * sin + z * cos];
-        let half = [a * cos.abs() + c * sin.abs(), a * sin.abs() + c * cos.abs()];
-        if aim.height < SHOULDER - 0.4 {
-            let radius = GRIP + 2. * profile.half[2] + profile.half[0];
-            return b.center[1] + b.half[1] >= f64::from(aim.height) - h
-                && [0, 2].into_iter().all(|i| {
-                    let from = start.pivot[i].sample();
-                    let to = end.pivot[i].sample();
-                    let extent = radius + b.half[0].hypot(b.half[2]);
-                    from.min(to) - extent <= b.center[i] && b.center[i] <= from.max(to) + extent
-                });
+struct SlashStep {
+    profile: &'static Sweep,
+    piece: &'static Piece,
+    aim: Slash,
+    begin: f64,
+    from: Pose,
+    to: Pose,
+}
+
+impl SlashStep {
+    // Rotate the precomputed bounds into world space. For a pitched blade,
+    // search the full horizontal reach around the shoulder instead.
+    fn horizontal_bounds(&self) -> ([f64; 2], [f64; 2]) {
+        if self.aim.height < SHOULDER - GRIP_DROP {
+            let radius = GRIP + 2. * self.profile.half[2] + self.profile.half[0];
+            return ([0.; 2], [radius; 2]);
         }
-        (f64::from(aim.height) - b.center[1]).abs() <= h + b.half[1] + 0.000001
-            && [0, 2].into_iter().all(|i| {
-                let from = start.pivot[i].sample() + center[i / 2];
-                let to = end.pivot[i].sample() + center[i / 2];
-                let extent = half[i / 2] + b.half[0].hypot(b.half[2]);
-                from.min(to) - extent <= b.center[i] && b.center[i] <= from.max(to) + extent
+        let [x, z] = self.piece.center;
+        let [width, _, depth] = self.piece.half;
+        let (sin, cos) = f64::from(self.aim.yaw).sin_cos();
+        let center = [x * cos + z * sin, -x * sin + z * cos];
+        let half = [
+            width * cos.abs() + depth * sin.abs(),
+            width * sin.abs() + depth * cos.abs(),
+        ];
+        (center, half)
+    }
+
+    fn swept_bounds(&self) -> ([f64; 2], [f64; 2]) {
+        let (center, half) = self.horizontal_bounds();
+        let start = [
+            self.from.pivot[0].sample() + center[0],
+            self.from.pivot[2].sample() + center[1],
+        ];
+        let end = [
+            self.to.pivot[0].sample() + center[0],
+            self.to.pivot[2].sample() + center[1],
+        ];
+        let min = std::array::from_fn(|i| start[i].min(end[i]) - half[i]);
+        let max = std::array::from_fn(|i| start[i].max(end[i]) + half[i]);
+        (min, max)
+    }
+
+    fn nearby_objects<'a>(
+        &self,
+        walls: &'a [Hitbox],
+        targets: &'a [(u32, Hitbox)],
+    ) -> impl Iterator<Item = (Option<u32>, &'a Hitbox)> + 'a {
+        let (min, max) = self.swept_bounds();
+        let height = f64::from(self.aim.height);
+        let half_height = self.piece.half[1];
+        let low = self.aim.height < SHOULDER - GRIP_DROP;
+
+        walls
+            .iter()
+            .map(|wall| (None, wall))
+            .chain(targets.iter().map(|(id, body)| (Some(*id), body)))
+            .filter(move |(_, object)| {
+                let within_height = if low {
+                    object.center[1] + object.half[1] >= height - half_height
+                } else {
+                    (height - object.center[1]).abs() <= half_height + object.half[1] + 0.000001
+                };
+                let radius = object.half[0].hypot(object.half[2]);
+                within_height
+                    && [0, 1].into_iter().all(|i| {
+                        let coord = object.center[2 * i];
+                        min[i] - radius <= coord && coord <= max[i] + radius
+                    })
             })
+    }
+
+    fn compute_hitbox(&self) -> Result<WeaponMotion, &'static str> {
+        // The shoulder is the pivot. The blade extends from the grip along local
+        // -Z, placing its center half a blade length beyond the grip.
+        let grip = self.profile.grip_offset(self.aim);
+        let center = [0., grip[1], grip[2] - self.profile.half[2]];
+        let blade = Motion::new(
+            vector(self.profile.half),
+            vector(center),
+            self.from.clone(),
+            self.to.clone(),
+        )?;
+        Ok(WeaponMotion::new(blade, vector(grip)))
+    }
+
+    fn clear_of_walls(&self, map: &Map) -> bool {
+        let (min, max) = self.swept_bounds();
+        let mut walls = map
+            .obstacles
+            .iter()
+            .filter(|wall| {
+                (0..2).all(|i| {
+                    min[i] <= f64::from(wall.rect.max[i]) && max[i] >= f64::from(wall.rect.min[i])
+                })
+            })
+            .peekable();
+        if walls.peek().is_none() {
+            return true;
+        }
+        let Ok(weapon) = self.compute_hitbox() else {
+            return false;
+        };
+        walls.all(|wall| {
+            let obstacle = super::physics::obstacle_motion(wall);
+            matches!(
+                heavens_physics::first_entry(weapon.body(), &obstacle),
+                Ok(None)
+            )
+        })
+    }
+
+    fn sample_frame(
+        &self,
+        weapon: &WeaponMotion,
+        time: &Time,
+        phase: &'static str,
+        progress: f64,
+    ) -> Result<Frame, &'static str> {
+        let (pivot, pose) = weapon.sample_world(time)?;
+        self.profile
+            .frame(phase, progress, pivot.map(|v| v.sample()), pose)
     }
 }
 
 impl Sweep {
     fn minimum_height(&self) -> f32 {
-        SHOULDER - 0.4 - (2. * self.half[2]) as f32
+        let blade_drop = 2. * self.half[2] * MAX_DOWNWARD_PITCH.sin();
+        (SHOULDER - GRIP_DROP - MAX_SHOULDER_DROP - blade_drop as f32).max(0.)
     }
 
     fn pitch(&self, aim: Slash) -> f64 {
-        let drop = f64::from(aim.height - (SHOULDER - 0.4));
-        (drop / (2. * self.half[2])).clamp(-1., 0.).asin()
+        let drop = f64::from(aim.height - (SHOULDER - GRIP_DROP));
+        (drop / (2. * self.half[2]))
+            .clamp(-1., 0.)
+            .asin()
+            .max(-MAX_DOWNWARD_PITCH)
     }
 
     fn pose(&self, aim: Slash, position: [f32; 2], t: f64) -> Pose {
@@ -367,94 +483,147 @@ impl Sweep {
         let mut rotation = std::array::from_fn(|i| &start[i] + &(&(&end[i] - &start[i]) * &t));
         // A low target requires a downward blade. The grip follows the
         // same rotation so the wrist stays within the arm's reach.
-        if aim.height < SHOULDER - 0.4 {
-            let (sin, cos) = (self.pitch(aim) / 2.).sin_cos();
+        let mut pivot = shoulder(position, aim.yaw);
+        if aim.height < SHOULDER - GRIP_DROP {
+            let pitch = self.pitch(aim);
+            // Lower the shoulder once the blade reaches its steepest angle.
+            // This keeps the wrist within reach and leaves forward reach at the tip.
+            pivot[1] = f64::from(aim.height + GRIP_DROP) - 2. * self.half[2] * pitch.sin();
+            let (sin, cos) = (pitch / 2.).sin_cos();
             let s = Scalar::from_sample(sin).unwrap();
             let c = Scalar::from_sample(cos).unwrap();
             let [w, _, y, _] = rotation;
             rotation = [&w * &c, &w * &s, &y * &c, -&(&y * &s)];
         }
         Pose {
-            pivot: vector(shoulder(position, aim.yaw)),
+            pivot: vector(pivot),
             rotation,
         }
     }
 
     fn grip_offset(&self, aim: Slash) -> [f64; 3] {
-        let dy = f64::from(aim.height - SHOULDER).max(-0.4);
+        let dy = f64::from(aim.height - SHOULDER).max(-f64::from(GRIP_DROP));
         let (sin, cos) = self.pitch(aim).sin_cos();
         [0., dy * cos - GRIP * sin, -dy * sin - GRIP * cos]
     }
 }
 
 struct Contact {
+    time: Time,
     target: Option<u32>,
     label: String,
 }
 
+struct MeleeHit {
+    time: Time,
+    attacker: u32,
+    target: u32,
+    strike: Strike,
+}
+
+struct SweepJob {
+    attacker: u32,
+    position: [f32; 2],
+    stroke: Stroke,
+    targets: Vec<(u32, Hitbox)>,
+}
+
+struct SolvedSweep {
+    attacker: u32,
+    stroke: Stroke,
+    result: Result<(Frame, Option<Contact>), &'static str>,
+    solve_ms: f64,
+}
+
+impl SweepJob {
+    fn solve(mut self, walls: &[Hitbox]) -> SolvedSweep {
+        let start = Instant::now();
+        let result = self.stroke.advance(self.position, walls, &self.targets);
+        SolvedSweep {
+            attacker: self.attacker,
+            stroke: self.stroke,
+            result,
+            solve_ms: start.elapsed().as_secs_f64() * 1000.,
+        }
+    }
+}
+
+// Each worker uses the same tick's geometry. Join in actor order so worker
+// scheduling cannot change the order in which the server applies the results.
+fn solve_sweeps(jobs: Vec<SweepJob>, walls: &[Hitbox]) -> Vec<SolvedSweep> {
+    if jobs.len() <= 1 {
+        return jobs.into_iter().map(|job| job.solve(walls)).collect();
+    }
+    std::thread::scope(|scope| {
+        let workers: Vec<_> = jobs
+            .into_iter()
+            .map(|job| scope.spawn(|| job.solve(walls)))
+            .collect();
+        workers
+            .into_iter()
+            .map(|worker| worker.join().unwrap())
+            .collect()
+    })
+}
+
 impl Stroke {
-    fn advance(
-        &mut self,
-        position: [f32; 2],
-        walls: &[Hitbox],
-        targets: &[(u32, Hitbox)],
-    ) -> Result<(Frame, Option<Contact>), &'static str> {
+    fn next_step(&self, position: [f32; 2]) -> SlashStep {
         let profile = sweep(self.strike.weapon);
-        let index = self.path.len();
+        let index = self.piece;
         let piece = &profile.pieces[index];
         let begin = if index == 0 {
             0.
         } else {
             profile.pieces[index - 1].end
         };
-        let from = profile.pose(self.aim, self.origin, begin);
-        let to = profile.pose(self.aim, position, piece.end);
-        let grip = profile.grip_offset(self.aim);
-        let weapon = WeaponMotion::new(
-            profile.motion(grip, from.clone(), to.clone())?,
-            vector(grip),
-        );
-        let mut first: Option<(Time, Contact)> = None;
-        for (id, box_) in walls
-            .iter()
-            .map(|b| (None, b))
-            .chain(targets.iter().map(|(id, b)| (Some(*id), b)))
-        {
-            if !piece.overlaps(box_, self.aim, &from, &to, profile) {
-                continue;
-            }
-            if let Some(time) = first_contact(weapon.body(), &box_.motion()) {
-                if first.as_ref().is_none_or(|(earliest, _)| time < *earliest) {
-                    first = Some((
-                        time,
-                        Contact {
-                            target: id,
-                            label: box_.label.clone(),
-                        },
-                    ));
-                }
-            }
-        }
-        let (time, contact) = match first {
-            Some((time, contact)) => (time, Some(contact)),
-            None => (Time::at(1.into()), None),
+        let (from, to) = if let Some(turnaround) = &self.returning {
+            (turnaround.clone(), profile.pose(self.aim, position, begin))
+        } else {
+            (
+                profile.pose(self.aim, self.origin, begin),
+                profile.pose(self.aim, position, piece.end),
+            )
         };
-        let progress = begin + (piece.end - begin) * time.exact_value().sample();
-        let (pivot, pose) = weapon.sample_world(&time)?;
-        self.returning = contact.is_some() || index + 1 == profile.pieces.len();
-        let phase = if self.returning { "Contact" } else { "Swing" };
-        let pivot = pivot.map(|v| v.sample());
-        let offset = right(self.aim.yaw);
-        let frame = profile.frame(
-            phase,
-            progress,
-            pivot,
-            pose,
-            [f64::from(offset[0] * 0.2), 0., f64::from(offset[1] * 0.2)],
-        )?;
+        SlashStep {
+            profile,
+            piece,
+            aim: self.aim,
+            begin,
+            from,
+            to,
+        }
+    }
+
+    fn advance(
+        &mut self,
+        position: [f32; 2],
+        walls: &[Hitbox],
+        targets: &[(u32, Hitbox)],
+    ) -> Result<(Frame, Option<Contact>), &'static str> {
+        let step = self.next_step(position);
+        let objects = step.nearby_objects(walls, targets);
+        let weapon = step.compute_hitbox()?;
+        let contact = super::physics::first_box_contact(
+            weapon.body(),
+            objects.map(|(id, object)| ((id, object), object.motion())),
+        );
+        let contact = contact.map(|(time, (target, object))| Contact {
+            time,
+            target,
+            label: object.label.clone(),
+        });
+        let returning = contact.is_some() || self.piece + 1 == step.profile.pieces.len();
+        let phase = if returning { "Contact" } else { "Swing" };
+        let end = Time::at(1.into());
+        let time = contact.as_ref().map_or(&end, |hit| &hit.time);
+        // Convert the fraction of this tick to progress along the whole arc.
+        let progress = step.begin + (step.piece.end - step.begin) * time.exact_value().sample();
+        let frame = step.sample_frame(&weapon, time, phase, progress)?;
         self.origin = position;
-        if !self.returning {
-            self.path.push(frame.clone());
+        if returning {
+            self.returning = Some(weapon.body().pose(&time.exact_value()));
+        } else {
+            self.piece += 1;
         }
         Ok((frame, contact))
     }
@@ -537,167 +706,184 @@ impl Instance {
                 aim,
                 started: self.tick,
                 origin: body.position,
-                path: Vec::new(),
-                returning: false,
+                piece: 0,
+                returning: None,
             }),
             ..Default::default()
         };
     }
 
     pub(super) fn advance_weapons(&mut self) {
+        let jobs = self.prepare_sweeps();
+        if jobs.is_empty() {
+            return;
+        }
+        let results = solve_sweeps(jobs, &self.walls());
+        let mut hits: Vec<_> = results
+            .into_iter()
+            .filter_map(|sweep| self.apply_sweep(sweep))
+            .collect();
+        hits.sort_by(|a, b| a.time.cmp(&b.time));
+        for group in hits.chunk_by(|a, b| a.time == b.time) {
+            self.resolve_melee_group(group);
+        }
+    }
+
+    fn prepare_sweeps(&mut self) -> Vec<SweepJob> {
         let active: Vec<_> = self
             .entities
             .iter()
             .filter_map(|(&id, entity)| entity.body().combat.weapon.active().then_some(id))
             .collect();
-        if active.is_empty() {
-            return;
-        }
-        let walls = self.walls();
-        let mut hits = Vec::new();
         let mut jobs = Vec::new();
-        for id in active {
-            let attacker = &self.entities[&id];
-            let body = attacker.body();
+        for attacker in active {
+            let body = self.entities.get_mut(&attacker).unwrap().body_mut();
             let position = body.position;
-            let stroke = body.combat.weapon.stroke.as_ref().unwrap();
-            if stroke.started + 1 == self.tick || stroke.returning {
-                let state = &mut self.entities.get_mut(&id).unwrap().body_mut().combat.weapon;
-                let stroke = state.stroke.as_mut().unwrap();
-                if stroke.started + 1 == self.tick {
-                    stroke.origin = position;
-                } else if let Some(mut frame) = stroke.path.pop() {
-                    frame.phase = "Return";
-                    state.frame = Some(frame.translated(position));
-                } else {
-                    state.frame = None;
-                    state.stroke = None;
-                }
-                continue;
-            }
-            let targets: Vec<_> = self
-                .entities
-                .iter()
-                .filter(|(&other, entity)| {
-                    other != id
-                        && entity.body().combat.health.hp > 0
-                        && attacker.can_target(entity.as_ref())
-                        && body.in_pasture(&self.map, entity.body().position)
-                })
-                .map(|(&other, entity)| (other, actor_box(entity.body())))
-                .collect();
-            let stroke = self
-                .entities
-                .get_mut(&id)
-                .unwrap()
-                .body_mut()
+            let Some(stroke) = body
                 .combat
                 .weapon
-                .stroke
-                .take()
-                .unwrap();
-            jobs.push((id, position, stroke, targets));
-        }
-        let solve = |(id, position, mut stroke, targets): (u32, _, Stroke, Vec<_>)| {
-            let now = Instant::now();
-            let result = stroke.advance(position, &walls, &targets);
-            (id, stroke, result, now.elapsed().as_secs_f64() * 1000.)
-        };
-        // All workers see the same tick's geometry. Commit in actor order,
-        // independently of the order in which the sweeps finish.
-        let results: Vec<_> = if jobs.len() <= 1 {
-            jobs.into_iter().map(solve).collect()
-        } else {
-            std::thread::scope(|scope| {
-                let workers: Vec<_> = jobs
-                    .into_iter()
-                    .map(|job| scope.spawn(|| solve(job)))
-                    .collect();
-                workers
-                    .into_iter()
-                    .map(|worker| worker.join().unwrap())
-                    .collect()
-            })
-        };
-        for (id, stroke, result, solve_ms) in results {
-            let body = self.entities.get_mut(&id).unwrap().body_mut();
-            let state = &mut body.combat.weapon;
-            state.solve_ms = Some(solve_ms);
-            let strike = stroke.strike;
-            let returning = stroke.returning;
-            state.stroke = Some(stroke);
-            let Ok((frame, contact)) = result else {
-                body.combat
-                    .report(self.tick, strike.name, "blocked", None, 0);
-                body.combat.weapon = Default::default();
+                .prepare_sweep(self.tick, position, &self.map)
+            else {
                 continue;
             };
-            state.frame = Some(frame.clone());
-            if returning {
-                state.fraction = Some(frame.progress);
-                state.contact = Some(
-                    contact
-                        .as_ref()
-                        .map_or_else(|| "Clear".into(), |c| c.label.clone()),
-                );
-                if let Some(other) = contact.as_ref().and_then(|c| c.target) {
-                    hits.push((id, other, strike));
-                } else {
-                    body.combat.report(
-                        self.tick,
-                        strike.name,
-                        if contact.is_some() { "blocked" } else { "miss" },
-                        None,
-                        0,
-                    );
-                }
-            }
+            jobs.push(SweepJob {
+                attacker,
+                position,
+                stroke,
+                targets: self.melee_targets(attacker),
+            });
         }
-        for (id, other, strike) in hits {
-            if !self.entities.contains_key(&other) {
+        jobs
+    }
+
+    fn melee_targets(&self, id: u32) -> Vec<(u32, Hitbox)> {
+        let attacker = &self.entities[&id];
+        self.entities
+            .iter()
+            .filter(|(&other, entity)| {
+                let body = entity.body();
+                other != id
+                    && body.combat.health.hp > 0
+                    && attacker.can_target(entity.as_ref())
+                    && attacker.body().in_pasture(&self.map, body.position)
+            })
+            .map(|(&other, entity)| (other, actor_box(entity.body())))
+            .collect()
+    }
+
+    fn apply_sweep(&mut self, sweep: SolvedSweep) -> Option<MeleeHit> {
+        let SolvedSweep {
+            attacker,
+            stroke,
+            result,
+            solve_ms,
+        } = sweep;
+        let combat = &mut self.entities.get_mut(&attacker).unwrap().body_mut().combat;
+        let strike = stroke.strike;
+        let Ok((frame, contact)) = result else {
+            combat.report(self.tick, strike.name, "blocked", None, 0);
+            combat.weapon = Default::default();
+            return None;
+        };
+
+        let state = &mut combat.weapon;
+        state.solve_ms = Some(solve_ms);
+        let returning = stroke.returning.is_some();
+        let progress = frame.progress;
+        state.stroke = Some(stroke);
+        state.frame = Some(frame);
+        if !returning {
+            return None;
+        }
+        state.fraction = Some(progress);
+        let Some(contact) = contact else {
+            state.contact = Some("Clear".into());
+            combat.report(self.tick, strike.name, "miss", None, 0);
+            return None;
+        };
+        state.contact = Some(contact.label);
+        if let Some(target) = contact.target {
+            return Some(MeleeHit {
+                time: contact.time,
+                attacker,
+                target,
+                strike,
+            });
+        }
+        combat.report(self.tick, strike.name, "blocked", None, 0);
+        None
+    }
+
+    fn resolve_melee_group(&mut self, hits: &[MeleeHit]) {
+        // Decide every strike from the same pre-impact state. A lethal hit
+        // cannot cancel a strike that connected at the same instant.
+        let eligible: Vec<_> = hits
+            .iter()
+            .filter_map(|hit| {
+                self.check_melee_hit(hit)
+                    .map(|(direction, critical)| (hit, direction, critical))
+            })
+            .collect();
+        let mut pushes = Vec::new();
+        for (hit, direction, critical) in eligible {
+            let MeleeHit {
+                attacker,
+                target,
+                strike,
+                ..
+            } = *hit;
+            if self.entities[&target].body().combat.health.hp == 0 {
                 continue;
             }
-            let source = self.entities[&id].body();
-            let target = &self.entities[&other];
-            let victim = target.body();
-            if victim.combat.health.hp == 0 || source.combat.health.hp == 0 {
-                continue;
-            }
-            if source.team.is_some() && source.team == victim.team {
-                self.entities
-                    .get_mut(&id)
-                    .unwrap()
-                    .body_mut()
-                    .combat
-                    .report(self.tick, strike.name, "blocked", Some(other), 0);
-                continue;
-            }
-            if !target.kind().practice()
-                && (self.map.safe(source.position) || self.map.safe(victim.position))
-            {
-                self.entities
-                    .get_mut(&id)
-                    .unwrap()
-                    .body_mut()
-                    .combat
-                    .report(self.tick, strike.name, "protected", Some(other), 0);
-                continue;
-            }
-            let direction = sub(victim.position, source.position);
-            let critical = dot(direction, forward(victim.yaw)) > 0.
-                || rand::random_range(0..100)
-                    < source.derived().map_or(0, |stats| stats.critical_percent);
-            let amount = self.resolve_hit(id, other, strike.damage, critical, 1);
+            let amount = self.resolve_hit(attacker, target, strike.damage, critical, 1);
             if amount > 0 {
-                self.knockback(other, direction, strike.push);
+                pushes.push((target, direction, strike.push));
             }
-            let combat = &mut self.entities.get_mut(&id).unwrap().body_mut().combat;
-            combat.report(self.tick, strike.name, "hit", Some(other), amount);
+            let combat = &mut self.entities.get_mut(&attacker).unwrap().body_mut().combat;
+            combat.report(self.tick, strike.name, "hit", Some(target), amount);
             if let Some(action) = &mut combat.last_action {
                 action.damage_type = Some(strike.damage.kind);
                 action.critical = critical;
             }
         }
+        for (target, direction, distance) in pushes {
+            self.knockback(target, direction, distance);
+        }
+    }
+
+    fn check_melee_hit(&mut self, hit: &MeleeHit) -> Option<([f32; 2], bool)> {
+        let MeleeHit {
+            attacker,
+            target,
+            strike,
+            ..
+        } = *hit;
+        let entity = &self.entities[&target];
+        let source = self.entities[&attacker].body();
+        let victim = entity.body();
+        if victim.combat.health.hp == 0 || source.combat.health.hp == 0 {
+            return None;
+        }
+        let blocked = if source.team.is_some() && source.team == victim.team {
+            Some("blocked")
+        } else if !entity.kind().practice()
+            && (self.map.safe(source.position) || self.map.safe(victim.position))
+        {
+            Some("protected")
+        } else {
+            None
+        };
+        if let Some(reason) = blocked {
+            let combat = &mut self.entities.get_mut(&attacker).unwrap().body_mut().combat;
+            combat.report(self.tick, strike.name, reason, Some(target), 0);
+            return None;
+        }
+
+        let direction = sub(victim.position, source.position);
+        let critical = dot(direction, forward(victim.yaw)) > 0.
+            || rand::random_range(0..100)
+                < source.derived().map_or(0, |stats| stats.critical_percent);
+        Some((direction, critical))
     }
 
     pub(super) fn physics_debug(&self) -> PhysicsDebug {
@@ -724,6 +910,64 @@ impl Instance {
                     }
                 })
                 .collect(),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::world::Input;
+    use heavens_physics::first_entry;
+
+    #[test]
+    fn walking_during_return_keeps_the_blade_out_of_terrain() {
+        let definition =
+            serde_json::from_str(include_str!("../../../resources/instances/physics.json"))
+                .unwrap();
+        let mut world = Instance::new(
+            definition,
+            include_bytes!("../../../resources/maps/physics/physics.json"),
+        )
+        .unwrap();
+        let attacker = world
+            .create(
+                serde_json::from_value(serde_json::json!({
+                    "item": "adventurer", "alias": "hero", "position": [0.5, 0.25]
+                }))
+                .unwrap(),
+                false,
+            )
+            .unwrap();
+        let slash = Slash {
+            yaw: 0.,
+            height: 1.2,
+        };
+        world.act(
+            attacker,
+            Input::Attack(crate::world::orders::Attack::Melee(Some(slash))),
+        );
+        for _ in 0..7 {
+            world.step();
+        }
+        let weapon = &world.entities[&attacker].body().combat.weapon;
+        assert_eq!(weapon.contact.as_deref(), Some("Clear"));
+
+        world.act(attacker, Input::Move(1., 0.));
+        for _ in 0..2 {
+            world.step();
+            let weapon = &world.entities[&attacker].body().combat.weapon;
+            let frame = weapon.frame.as_ref().unwrap();
+            assert_eq!(frame.phase, "Return");
+            // A stationary box may touch a wall, but starting inside it is an error.
+            for wall in world.walls() {
+                assert!(
+                    first_entry(&frame.blade.motion(), &wall.motion()).is_ok(),
+                    "blade inside {} at tick {}",
+                    wall.label,
+                    world.tick
+                );
+            }
         }
     }
 }

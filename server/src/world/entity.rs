@@ -341,11 +341,19 @@ impl Body {
 
     // Forced movement stops at contact and never slides along a wall.
     pub fn sweep(&self, map: &Map, others: &Entities, delta: [f32; 2]) -> ([f32; 2], Option<u32>) {
-        physics::sweep_body(self, map, others, delta)
+        let (position, hit) = physics::sweep_body(self, map, others, delta);
+        if self.combat.weapon.allows_movement(map, position) {
+            (position, hit)
+        } else {
+            (self.position, None)
+        }
     }
 
     fn walk(&self, map: &Map, others: &mut Entities, delta: [f32; 2]) -> [f32; 2] {
         let destination = super::shape::add(self.position, delta);
+        if !self.combat.weapon.allows_movement(map, destination) {
+            return self.position;
+        }
         if self.stats.strength == 0 || !self.can_occupy(map, destination) {
             return self.move_by(map, others, delta);
         }
@@ -374,7 +382,8 @@ impl Body {
         for id in &group {
             let target = others[id].body();
             let end = super::shape::add(target.position, step);
-            if !target.can_occupy(map, end)
+            if !target.combat.weapon.allows_movement(map, end)
+                || !target.can_occupy(map, end)
                 || !physics::clear_step(
                     target.shape,
                     target.yaw,

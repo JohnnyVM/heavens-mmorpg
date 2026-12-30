@@ -1224,6 +1224,107 @@ mod tests {
     }
 
     #[test]
+    fn knockback_stops_at_map_edge_before_snapshot() {
+        let (mut world, attacker) = encounter([-29., -5.]);
+        world.entities.retain(|&id, _| id == attacker);
+        let target = world.login().unwrap();
+        world.entities.get_mut(&target).unwrap().body_mut().position = [-29.7, -5.];
+        let source = world.entities.get_mut(&attacker).unwrap().body_mut();
+        source.stats.strength = 6;
+        source.yaw = std::f32::consts::FRAC_PI_2;
+
+        world.act(attacker, Input::UseAttack(AttackKind::Melee, None));
+        advance(&mut world, 7);
+        let frame = world.snapshot("test", true, 1);
+        assert!(frame.hits.iter().any(|hit| hit.target_id == target));
+        let victim = world.entities[&target].body();
+        assert!(world
+            .map
+            .bounds
+            .contains(victim.position, victim.shape.radius));
+    }
+
+    #[test]
+    fn knockback_keeps_monsters_out_of_safe_zones() {
+        let (mut world, attacker) = encounter([-20., 7.2]);
+        world.entities.retain(|&id, _| id == attacker);
+        let guard = world
+            .create(
+                serde_json::from_value(json!({
+                    "item": "guard", "alias": "guard", "position": [-20., 7.9], "peaceful": true
+                }))
+                .unwrap(),
+                false,
+            )
+            .unwrap();
+        let source = world.entities.get_mut(&attacker).unwrap().body_mut();
+        source.stats.strength = 6;
+        source.yaw = std::f32::consts::PI;
+
+        world.act(attacker, Input::UseAttack(AttackKind::Melee, None));
+        advance(&mut world, 7);
+        let frame = world.snapshot("test", true, 1);
+        assert!(frame.hits.iter().any(|hit| hit.target_id == guard));
+        let position = world.entities[&guard].body().position;
+        assert!(!world.map.safe(position), "guard pushed to {position:?}");
+    }
+
+    #[test]
+    fn simultaneous_lethal_slashes_defeat_both_adventurers() {
+        let (mut world, first) = encounter([-20., -1.]);
+        world.entities.retain(|&id, _| id == first);
+        let second = world.login().unwrap();
+        world.entities.get_mut(&second).unwrap().body_mut().position = [-20., -2.];
+        for (id, yaw) in [(first, 0.), (second, std::f32::consts::PI)] {
+            world
+                .entities
+                .get_mut(&id)
+                .unwrap()
+                .body_mut()
+                .combat
+                .health
+                .hp = 1;
+            let slash = weapons::Slash { yaw, height: 0.885 };
+            world.act(id, Input::Attack(orders::Attack::Melee(Some(slash))));
+        }
+
+        advance(&mut world, 7);
+        let frame = world.snapshot("test", true, 1);
+        assert_eq!(frame.hits.len(), 2);
+        assert_eq!(frame.hits[0].tick, frame.hits[1].tick);
+        assert!(frame.entities.iter().all(|actor| actor.hp == 0));
+    }
+
+    #[test]
+    fn starter_dagger_reaches_a_cockroach_in_front() {
+        let (mut world, attacker) = encounter([-20., -1.]);
+        world.entities.retain(|&id, _| id == attacker);
+        let roach = world
+            .create(
+                serde_json::from_value(json!({
+                    "item": "cockroach", "alias": "roach", "position": [-20., -2.]
+                }))
+                .unwrap(),
+                false,
+            )
+            .unwrap();
+        world
+            .entities
+            .get_mut(&roach)
+            .unwrap()
+            .body_mut()
+            .immobilized = true;
+
+        world.act(attacker, Input::UseAttack(AttackKind::Melee, None));
+        advance(&mut world, 7);
+        let frame = world.snapshot("test", true, 1);
+        assert!(frame
+            .hits
+            .iter()
+            .any(|hit| hit.target_id == roach && hit.amount > 0));
+    }
+
+    #[test]
     fn melee_can_damage_another_adventurer_without_awarding_xp() {
         let (mut world, attacker) = encounter([-20., 1.]);
         let target = world.login().unwrap();

@@ -3,7 +3,7 @@ use num_rational::BigRational;
 use num_traits::{Signed, ToPrimitive, Zero};
 use std::cmp::Ordering;
 use std::ops::{Add, Div, Mul, Neg, Sub};
-use std::rc::Rc;
+use std::sync::Arc;
 
 /// The ordinary coefficients are a + b√3. A return can additionally
 /// contain polynomials evaluated at the exact contact root.
@@ -13,7 +13,7 @@ pub struct Scalar(Value);
 #[derive(Clone, Debug)]
 enum Value {
     Quadratic(BigRational, BigRational),
-    AtRoot { root: Rc<Time>, value: Rc<Poly> },
+    AtRoot { root: Arc<Time>, value: Arc<Poly> },
 }
 
 impl Scalar {
@@ -31,7 +31,7 @@ impl Scalar {
         ))
     }
 
-    pub(crate) fn at_root(root: Rc<Time>, value: Poly) -> Self {
+    pub(crate) fn at_root(root: Arc<Time>, value: Poly) -> Self {
         if value.is_constant() {
             return value.constant_term();
         }
@@ -41,16 +41,16 @@ impl Scalar {
         }
         Self(Value::AtRoot {
             root,
-            value: Rc::new(reduced),
+            value: Arc::new(reduced),
         })
     }
 
     // Lift both operands into the same polynomial basis. In a single return
     // all extended coefficients share one root, including the pivot and q.
-    fn operands(&self, rhs: &Self) -> (Rc<Time>, Poly, Poly) {
+    fn operands(&self, rhs: &Self) -> (Arc<Time>, Poly, Poly) {
         match (&self.0, &rhs.0) {
             (Value::AtRoot { root: a, value: p }, Value::AtRoot { root: b, value: q })
-                if Rc::ptr_eq(a, b) || a == b =>
+                if Arc::ptr_eq(a, b) || a == b =>
             {
                 (a.clone(), (**p).clone(), (**q).clone())
             }

@@ -90,6 +90,47 @@
 /time {"world":"test","instance":"combat","args":"advance","ticks":100}
 /verify {"world":"test","instance":"combat","alias":"guard","hp":60,"level":3,"state":"guard"}
 
+# An archer faces a sword-wielding warrior. Guaranteed critical hits keep the damage checks deterministic.
+/instance {"world":"test","args":"create","alias":"archer_vs_soldier","map":"test_world","spawn":[-20,16]}
+/create {"world":"test","instance":"archer_vs_soldier","alias":"archer","item":"adventurer","level":5,"position":[-20,16],"stats":{"luck":100}}
+/create {"world":"test","instance":"archer_vs_soldier","alias":"soldier","item":"adventurer","level":5,"position":[-20,14],"angle":3.14159265,"stats":{"luck":100}}
+/class {"world":"test","instance":"archer_vs_soldier","alias":"archer","class":"archer"}
+/class {"world":"test","instance":"archer_vs_soldier","alias":"soldier","class":"warrior"}
+/time {"world":"test","instance":"archer_vs_soldier","args":"advance","ticks":1}
+/grant {"world":"test","instance":"archer_vs_soldier","alias":"soldier","item":"sword"}
+/equip {"world":"test","instance":"archer_vs_soldier","alias":"soldier","item":"sword","equip":true}
+/equip {"world":"test","instance":"archer_vs_soldier","alias":"archer","item":"bow","equip":true}
+/time {"world":"test","instance":"archer_vs_soldier","args":"advance","ticks":40}
+
+# The soldier closes in while the first arrow travels. Its impact pushes him back half a metre.
+/set {"world":"test","instance":"archer_vs_soldier","alias":"archer","position":[-20,2]}
+/set {"world":"test","instance":"archer_vs_soldier","alias":"soldier","position":[-20,-2]}
+/move {"world":"test","instance":"archer_vs_soldier","alias":"soldier","forward":1,"strafe":0}
+/attack {"world":"test","instance":"archer_vs_soldier","alias":"archer","kind":"double_shot","data":{"strength":1,"pitch":0}}
+/time {"world":"test","instance":"archer_vs_soldier","args":"advance","ticks":1}
+/verify {"world":"test","instance":"archer_vs_soldier","alias":"soldier","hp":100}
+/time {"world":"test","instance":"archer_vs_soldier","args":"advance","ticks":1}
+/verify {"world":"test","instance":"archer_vs_soldier","alias":"soldier","hp":60,"position":[-20,-1.6]}
+/time {"world":"test","instance":"archer_vs_soldier","args":"advance","ticks":4}
+/move {"world":"test","instance":"archer_vs_soldier","alias":"soldier","forward":1,"strafe":0}
+/time {"world":"test","instance":"archer_vs_soldier","args":"advance","ticks":2}
+
+# The soldier reaches melee range and knocks the archer back with a sword strike.
+/move {"world":"test","instance":"archer_vs_soldier","alias":"soldier","forward":0,"strafe":0}
+/attack {"world":"test","instance":"archer_vs_soldier","alias":"soldier","kind":"melee"}
+/time {"world":"test","instance":"archer_vs_soldier","args":"advance","ticks":7}
+/verify {"world":"test","instance":"archer_vs_soldier","alias":"archer","hp":55,"position":[-20,2.1]}
+/verify {"world":"test","instance":"archer_vs_soldier","alias":"soldier","action":"melee","result":"hit"}
+
+# Two more shots, separated by the archer's cooldown, finish the duel.
+/attack {"world":"test","instance":"archer_vs_soldier","alias":"archer","kind":"double_shot","data":{"strength":1,"pitch":0}}
+/time {"world":"test","instance":"archer_vs_soldier","args":"advance","ticks":6}
+/verify {"world":"test","instance":"archer_vs_soldier","alias":"soldier","hp":20}
+/attack {"world":"test","instance":"archer_vs_soldier","alias":"archer","kind":"double_shot","data":{"strength":1,"pitch":0}}
+/time {"world":"test","instance":"archer_vs_soldier","args":"advance","ticks":1}
+/verify {"world":"test","instance":"archer_vs_soldier","alias":"soldier","hp":0}
+/verify {"world":"test","instance":"archer_vs_soldier","alias":"archer","hp":55,"action":"double_shot","result":"hit"}
+
 # Independent clocks and equivalent placement from commands
 /create {"world":"test","instance":"arena","item":"patrol","alias":"patrol","position":[8,-15],"route":[[8,-15],[18,-15],[18,5],[8,5]]}
 /verify {"world":"test","instance":"arena","alias":"patrol","position":[8,-15],"state":"patrol","tick":0,"paused":true}

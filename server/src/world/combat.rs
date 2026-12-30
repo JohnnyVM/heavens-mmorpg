@@ -270,6 +270,17 @@ pub(super) struct Projectile {
 }
 
 impl Projectile {
+    fn flight_endpoint(&mut self) -> [f32; 3] {
+        let dt = self.remaining.min(super::DT);
+        let mut to = std::array::from_fn(|axis| self.position[axis] + self.velocity[axis] * dt);
+        if self.gravity {
+            to[1] -= 0.5 * 9.81 * dt * dt;
+            self.velocity[1] -= 9.81 * dt;
+        }
+        self.remaining -= dt;
+        to
+    }
+
     pub fn snapshot(&self) -> ProjectileState {
         ProjectileState {
             id: self.id,
@@ -501,6 +512,15 @@ impl Npc {
 
 impl Instance {
     pub(super) fn advance_projectiles(&mut self) {
+        self.expire_impacts();
+        for projectile in std::mem::take(&mut self.projectiles) {
+            if self.entities.contains_key(&projectile.source) {
+                self.advance_projectile(projectile);
+            }
+        }
+    }
+
+    fn expire_impacts(&mut self) {
         self.hits.retain(|hit| self.tick - hit.tick < 10);
         self.projectile_impacts.retain(|impact| {
             let arrow = matches!(impact.kind, "ranged" | "double_shot");
@@ -518,149 +538,111 @@ impl Instance {
                         .is_some_and(|e| e.body().combat.health.hp > 0)
                 })
         });
-        let projectiles = std::mem::take(&mut self.projectiles);
-        for mut projectile in projectiles {
-            if !self.entities.contains_key(&projectile.source) {
-                continue;
-            }
-            let dt = projectile.remaining.min(super::DT);
-            let from = projectile.position;
-            let mut to = std::array::from_fn(|axis| from[axis] + projectile.velocity[axis] * dt);
-            if projectile.gravity {
-                to[1] -= 0.5 * 9.81 * dt * dt;
-                projectile.velocity[1] -= 9.81 * dt;
-            }
-            projectile.remaining -= dt;
-            let mut contact = 1.0_f32;
-            let mut hit = None;
-            let mut stopped = false;
-            if to[1] <= 0. && from[1] > 0. {
-                contact = from[1] / (from[1] - to[1]);
-                stopped = true;
-            }
-            for axis in [0, 2] {
-                let map_axis = axis / 2;
-                let delta = to[axis] - from[axis];
-                if delta != 0. {
-                    let edge = if delta > 0. {
-                        self.map.bounds.max[map_axis]
-                    } else {
-                        self.map.bounds.min[map_axis]
-                    };
-                    let t = (edge - from[axis]) / delta;
-                    if (0. ..=contact).contains(&t) {
-                        contact = t;
-                        stopped = true;
-                    }
-                }
-            }
-            if let (Some(t), target) = super::physics::projectile_contact(
-                &self.map,
-                &self.entities,
-                projectile.source,
-                from,
-                to,
-            ) {
-                if t < contact || t == contact && !stopped {
-                    contact = t;
-                    hit = target;
-                    stopped = true;
-                }
-            }
-            let surface = stopped;
-            stopped |= projectile.remaining <= 0.;
-            let position =
-                std::array::from_fn(|axis| from[axis] + (to[axis] - from[axis]) * contact);
-            let mut attached = None;
-            let mut outcome = "miss";
-            let mut amount = 0;
-            if let Some(target_id) = hit {
-                let target = &self.entities[&target_id];
-                let body = target.body();
-                let offset = sub([position[0], position[2]], body.position);
-                attached = Some([
-                    dot(offset, right(body.yaw)),
-                    position[1],
-                    -dot(offset, forward(body.yaw)),
-                ]);
-                let direction = [projectile.velocity[0], projectile.velocity[2]];
-                projectile.critical |= dot(direction, forward(body.yaw)) > 0.;
-                let protected = !target.kind().practice()
-                    && (projectile.practice_only || self.map.safe(target.body().position));
-                let dealt = if protected {
-                    0
-                } else {
-                    self.resolve_hit(
-                        projectile.source,
-                        target_id,
-                        projectile.damage,
-                        projectile.critical,
-                        projectile.multiplier,
-                    )
-                };
-                if dealt > 0 && projectile.push > 0. {
-                    self.knockback(target_id, direction, projectile.push);
-                }
-                outcome = if protected { "protected" } else { "hit" };
-                amount = dealt;
-                let combat = &mut self
-                    .entities
-                    .get_mut(&projectile.source)
-                    .unwrap()
-                    .body_mut()
-                    .combat;
-                if combat.last_action.as_ref().is_some_and(|action| {
-                    action.tick == projectile.launched && action.result == "launched"
-                }) {
-                    combat.report(
-                        self.tick,
-                        projectile.name,
-                        if protected { "protected" } else { "hit" },
-                        Some(target_id),
-                        dealt,
-                    );
-                    if let Some(result) = &mut combat.last_action {
-                        if !protected {
-                            result.damage_type = Some(projectile.damage.kind);
-                            result.critical = projectile.critical;
-                        }
-                    }
-                }
-            } else if stopped {
-                let combat = &mut self
-                    .entities
-                    .get_mut(&projectile.source)
-                    .unwrap()
-                    .body_mut()
-                    .combat;
-                if combat.last_action.as_ref().is_some_and(|action| {
-                    action.tick == projectile.launched && action.result == "launched"
-                }) {
-                    combat.report(self.tick, projectile.name, "miss", None, 0);
-                }
-            }
-            if stopped {
-                if hit.is_some_and(|id| self.entities[&id].body().combat.health.hp == 0) {
-                    continue;
-                }
-                self.projectile_impacts.push_back(ProjectileImpact {
-                    id: projectile.id,
-                    source_id: projectile.source,
-                    kind: projectile.name,
-                    velocity: projectile.velocity,
-                    contact: surface,
-                    attached,
-                    position,
-                    tick: self.tick,
-                    target_id: hit,
-                    result: outcome,
-                    amount,
-                    critical: projectile.critical && outcome == "hit",
-                });
-            } else {
-                projectile.position = to;
-                self.projectiles.push(projectile);
-            }
+    }
+
+    fn advance_projectile(&mut self, mut projectile: Projectile) {
+        let from = projectile.position;
+        let to = projectile.flight_endpoint();
+        let contact = super::physics::projectile_contact(
+            &self.map,
+            &self.entities,
+            projectile.source,
+            from,
+            to,
+        );
+        if contact.is_none() && projectile.remaining > 0. {
+            projectile.position = to;
+            self.projectiles.push(projectile);
+            return;
+        }
+
+        let fraction = contact.as_ref().map_or(1., |hit| hit.fraction);
+        let mut impact = ProjectileImpact {
+            id: projectile.id,
+            source_id: projectile.source,
+            kind: projectile.name,
+            velocity: projectile.velocity,
+            contact: contact.is_some(),
+            attached: None,
+            position: std::array::from_fn(|i| from[i] + (to[i] - from[i]) * fraction),
+            tick: self.tick,
+            target_id: contact.and_then(|hit| hit.target),
+            result: "miss",
+            amount: 0,
+            critical: false,
+        };
+        if let Some(target) = impact.target_id {
+            self.resolve_projectile_hit(&projectile, target, &mut impact);
+        }
+        self.report_projectile_result(&projectile, &impact);
+        if impact
+            .target_id
+            .is_none_or(|id| self.entities[&id].body().combat.health.hp > 0)
+        {
+            self.projectile_impacts.push_back(impact);
+        }
+    }
+
+    fn resolve_projectile_hit(
+        &mut self,
+        projectile: &Projectile,
+        id: u32,
+        impact: &mut ProjectileImpact,
+    ) {
+        let target = &self.entities[&id];
+        let body = target.body();
+        // Attach the mark in the target's local coordinates before knockback moves it.
+        let offset = sub([impact.position[0], impact.position[2]], body.position);
+        impact.attached = Some([
+            dot(offset, right(body.yaw)),
+            impact.position[1],
+            -dot(offset, forward(body.yaw)),
+        ]);
+        if !target.kind().practice() && (projectile.practice_only || self.map.safe(body.position)) {
+            impact.result = "protected";
+            return;
+        }
+        let direction = [projectile.velocity[0], projectile.velocity[2]];
+        impact.result = "hit";
+        impact.critical = projectile.critical || dot(direction, forward(body.yaw)) > 0.;
+        impact.amount = self.resolve_hit(
+            projectile.source,
+            id,
+            projectile.damage,
+            impact.critical,
+            projectile.multiplier,
+        );
+        if impact.amount > 0 && projectile.push > 0. {
+            self.knockback(id, direction, projectile.push);
+        }
+    }
+
+    fn report_projectile_result(&mut self, projectile: &Projectile, impact: &ProjectileImpact) {
+        let combat = &mut self
+            .entities
+            .get_mut(&projectile.source)
+            .unwrap()
+            .body_mut()
+            .combat;
+        // A projectile still in flight may outlive the action that launched it.
+        if !combat
+            .last_action
+            .as_ref()
+            .is_some_and(|action| action.tick == projectile.launched && action.result == "launched")
+        {
+            return;
+        }
+        combat.report(
+            self.tick,
+            projectile.name,
+            impact.result,
+            impact.target_id,
+            impact.amount,
+        );
+        if impact.result == "hit" {
+            let action = combat.last_action.as_mut().unwrap();
+            action.damage_type = Some(projectile.damage.kind);
+            action.critical = impact.critical;
         }
     }
 
