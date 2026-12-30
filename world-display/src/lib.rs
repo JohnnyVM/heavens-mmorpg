@@ -52,10 +52,7 @@ pub extern "C" fn pose(
         } else {
             Kind::Cockroach
         };
-        for (joint, output) in skeleton::pose(kind, input)
-            .iter()
-            .zip(values.chunks_exact_mut(7))
-        {
+        for (joint, output) in skeleton::pose(kind, input).iter().zip(values.chunks_mut(7)) {
             output[..3].copy_from_slice(&joint.position);
             output[3..].copy_from_slice(&joint.rotation);
         }
