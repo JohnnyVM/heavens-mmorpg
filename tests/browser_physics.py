@@ -127,7 +127,7 @@ def choose_target(soldier, enemies):
     return math.atan2(-dx, -dz), math.hypot(dx, dz)
 
 
-def issue_orders(command, sample, fighters, fallen):
+def issue_orders(command, sample, fighters, fallen, returns):
     bodies = {a["id"]: a for a in sample["actors"]}
     living = [e for e in sample["entities"] if e["hp"] > 0]
     for e in sample["entities"]:
@@ -151,6 +151,18 @@ def issue_orders(command, sample, fighters, fallen):
             continue
         if actor["frame"]["phase"] == "Swing":
             command("move", alias=alias, forward=0, strafe=0)
+        if actor["frame"]["phase"] == "Return":
+            progress = actor["frame"]["progress"]
+            if returns.get(npc) == progress:
+                # A wall can hold the return until the shoulder moves clear.
+                # Keep approaching the opponent while the weapon is held.
+                enemies = [e for e in living if e["alias"].split("-")[0] != alias.split("-")[0]]
+                yaw, _ = choose_target(soldier, enemies)
+                command("aim", alias=alias, angle=yaw)
+                command("move", alias=alias, forward=1, strafe=0)
+            returns[npc] = progress
+            continue
+        returns.pop(npc, None)
         if actor["frame"]["phase"] != "Ready":
             continue
         enemies = [e for e in living if e["alias"].split("-")[0] != alias.split("-")[0]]
@@ -279,10 +291,11 @@ def fight(command, fighters, read_samples, read_final):
     command("time", args="resume")
     samples = []
     fallen = set()
+    returns = {}
     while len(samples) < 450:
         batch = read_samples()
         samples.extend(batch)
-        winner = issue_orders(command, batch[-1], fighters, fallen)
+        winner = issue_orders(command, batch[-1], fighters, fallen, returns)
         if winner:
             print(f"{winner} wins on tick {batch[-1]['tick']} with {8 - len(fallen)} surviving soldiers", flush=True)
             stopped = command("time", args="stop")["tick"]
