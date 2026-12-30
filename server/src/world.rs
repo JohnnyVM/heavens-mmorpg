@@ -706,6 +706,14 @@ impl Instance {
         Ok((json!({"queued":id}), false))
     }
 
+    pub(crate) fn has_pending_comparisons(&self) -> bool {
+        self.comparison.pending()
+    }
+
+    pub(crate) fn collect_comparisons(&mut self) -> bool {
+        self.comparison.collect()
+    }
+
     pub fn step(&mut self) {
         let sweeping = self
             .entities

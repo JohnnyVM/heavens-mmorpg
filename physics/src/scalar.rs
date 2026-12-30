@@ -1,6 +1,7 @@
 use crate::{polynomial::Poly, Time};
+use num_bigint::BigInt;
 use num_rational::BigRational;
-use num_traits::{Signed, ToPrimitive, Zero};
+use num_traits::{One, Signed, ToPrimitive, Zero};
 use std::cmp::Ordering;
 use std::ops::{Add, Div, Mul, Neg, Sub};
 use std::sync::Arc;
@@ -14,6 +15,49 @@ pub struct Scalar(Value);
 enum Value {
     Quadratic(BigRational, BigRational),
     AtRoot { root: Arc<Time>, value: Arc<Poly> },
+}
+
+// Most coefficients come from binary floats. Their denominators are powers
+// of two, so reduction needs shifts rather than a full integer GCD.
+fn binary_exponent(q: &BigRational) -> Option<usize> {
+    let denominator = q.denom();
+    let exponent = denominator.bits() - 1;
+    (denominator.trailing_zeros() == Some(exponent)).then_some(exponent as usize)
+}
+
+fn binary_fraction(numerator: BigInt, exponent: usize) -> BigRational {
+    let Some(zeros) = numerator.trailing_zeros() else {
+        return BigRational::zero();
+    };
+    let shift = exponent.min(zeros as usize);
+    BigRational::new_raw(numerator >> shift, BigInt::from(1) << (exponent - shift))
+}
+
+fn sum(a: &BigRational, b: &BigRational) -> BigRational {
+    if let (Some(x), Some(y)) = (binary_exponent(a), binary_exponent(b)) {
+        let exponent = x.max(y);
+        let numerator = (a.numer() << (exponent - x)) + (b.numer() << (exponent - y));
+        binary_fraction(numerator, exponent)
+    } else {
+        a + b
+    }
+}
+
+fn product(a: &BigRational, b: &BigRational) -> BigRational {
+    if a.is_zero() || b.is_zero() {
+        return BigRational::zero();
+    }
+    if a.is_one() {
+        return b.clone();
+    }
+    if b.is_one() {
+        return a.clone();
+    }
+    if let (Some(x), Some(y)) = (binary_exponent(a), binary_exponent(b)) {
+        binary_fraction(a.numer() * b.numer(), x + y)
+    } else {
+        a * b
+    }
 }
 
 impl Scalar {
@@ -108,8 +152,12 @@ impl Scalar {
                 a.cmp(&BigRational::zero())
             };
         }
-        let a_squared = a * a;
-        let b_squared = b * b * num_bigint::BigInt::from(3);
+        // Only the ordering of a² and 3b² matters. Squaring the cross
+        // products avoids reducing two large rational numbers.
+        let x = a.numer() * b.denom();
+        let y = b.numer() * a.denom();
+        let a_squared = &x * &x;
+        let b_squared = &y * &y * 3;
         if a.is_positive() {
             a_squared.cmp(&b_squared)
         } else {
@@ -146,6 +194,9 @@ impl PartialOrd for Scalar {
 
 impl PartialEq for Scalar {
     fn eq(&self, other: &Self) -> bool {
+        if let (Value::Quadratic(a, b), Value::Quadratic(c, d)) = (&self.0, &other.0) {
+            return a == c && b == d;
+        }
         self.cmp(other).is_eq()
     }
 }
@@ -173,7 +224,7 @@ impl Add for &Scalar {
             if c.is_zero() && d.is_zero() {
                 return self.clone();
             }
-            return Scalar(Value::Quadratic(a + c, b + d));
+            return Scalar(Value::Quadratic(sum(a, c), sum(b, d)));
         }
         let (root, p, q) = self.operands(rhs);
         Scalar::at_root(root, p.add(&q))
@@ -192,17 +243,17 @@ impl Mul for &Scalar {
     fn mul(self, rhs: Self) -> Scalar {
         if let (Value::Quadratic(a, b), Value::Quadratic(c, d)) = (&self.0, &rhs.0) {
             if b.is_zero() && d.is_zero() {
-                return Scalar(Value::Quadratic(a * c, BigRational::zero()));
+                return Scalar(Value::Quadratic(product(a, c), BigRational::zero()));
             }
             if b.is_zero() {
-                return Scalar(Value::Quadratic(a * c, a * d));
+                return Scalar(Value::Quadratic(product(a, c), product(a, d)));
             }
             if d.is_zero() {
-                return Scalar(Value::Quadratic(a * c, b * c));
+                return Scalar(Value::Quadratic(product(a, c), product(b, c)));
             }
             return Scalar(Value::Quadratic(
-                a * c + b * d * num_bigint::BigInt::from(3),
-                a * d + b * c,
+                sum(&product(a, c), &(product(b, d) * BigInt::from(3))),
+                sum(&product(a, d), &product(b, c)),
             ));
         }
         let (root, p, q) = self.operands(rhs);
@@ -228,5 +279,32 @@ impl Div for &Scalar {
             return Scalar::at_root(root, p.scale(&(&Scalar::from(1) / &q.constant_term())));
         }
         Scalar::at_root(root.clone(), p.mul(&q.inverse_at_root(root.modulus())))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn binary_arithmetic_matches_rational_reduction() {
+        let values = [
+            BigRational::zero(),
+            BigRational::from_float(f64::from_bits(1)).unwrap(),
+            BigRational::from_float(-0.1).unwrap(),
+            BigRational::from_float(0.1).unwrap(),
+            BigRational::from_float(1.0 / 3.0).unwrap(),
+            BigRational::new(1.into(), 3.into()),
+            BigRational::from_integer((-8).into()),
+            BigRational::from_float(0.125).unwrap(),
+        ];
+        for a in &values {
+            for b in &values {
+                for (fast, reference) in [(sum(a, b), a + b), (product(a, b), a * b)] {
+                    assert_eq!(fast.numer(), reference.numer());
+                    assert_eq!(fast.denom(), reference.denom());
+                }
+            }
+        }
     }
 }

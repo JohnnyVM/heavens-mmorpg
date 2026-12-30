@@ -127,6 +127,17 @@ pub fn parts(kind: Kind) -> &'static [Part] {
     }
 }
 
+/// Match a swept box to the part that owns it and its index within that part.
+pub fn hitbox_name(kind: Kind, mut index: usize) -> (&'static str, usize) {
+    for part in parts(kind) {
+        if index < part.boxes.len() {
+            return (&part.name, index);
+        }
+        index -= part.boxes.len();
+    }
+    unreachable!("hitbox index outside the skeleton definition")
+}
+
 fn length(v: Point) -> f64 {
     v[0].hypot(v[1]).hypot(v[2])
 }

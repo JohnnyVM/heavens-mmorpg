@@ -1,5 +1,6 @@
 """Run eight scripted NPCs in the physics arena and measure the live Chrome observer."""
 import argparse
+from collections import Counter
 import json
 import math
 import os
@@ -18,6 +19,7 @@ TICK_MS = 100
 # The HUD tick confirms that the client applied this snapshot before that frame.
 MONITOR = """
 window.samples = [];
+window.finalSample = null;
 let lastTick = -1;
 const Socket = window.WebSocket;
 window.WebSocket = class extends Socket {
@@ -25,15 +27,23 @@ window.WebSocket = class extends Socket {
         super(...args);
         this.addEventListener('message', event => {
             const message = JSON.parse(event.data);
-            if (message.type !== 'snapshot' || message.paused || message.tick <= lastTick) return;
+            if (message.type !== 'snapshot') return;
+            const physics = message.debug.physics;
+            if (message.paused) {
+                if (physics.comparison.pending === 0) {
+                    window.finalSample = {tick: message.tick, comparison: physics.comparison};
+                }
+                return;
+            }
+            if (message.tick <= lastTick) return;
             lastTick = message.tick;
             requestAnimationFrame(() => {
                 const elapsed = performance.now() - event.timeStamp;
                 const tick = Number(document.querySelector('#metrics').textContent.split(' ')[1]);
                 window.samples.push({
                     tick: message.tick, applied: tick, elapsed,
-                    server: message.debug.tick_ms, actors: message.debug.physics.actors,
-                    comparison: message.debug.physics.comparison,
+                    server: message.debug.tick_ms, actors: physics.actors,
+                    outgoing: physics.outgoing, comparison: physics.comparison,
                     hits: message.hits, entities: message.entities,
                 });
             });
@@ -105,7 +115,6 @@ def issue_orders(command, sample, fighters, fallen):
             fallen.add(e["id"])
     teams = {e["alias"].split("-")[0] for e in living}
     if len(teams) <= 1:
-        command("time", args="stop")
         assert teams, "Both teams were wiped out"
         return teams.pop()
 
@@ -134,29 +143,37 @@ def issue_orders(command, sample, fighters, fallen):
     return None
 
 
-def check_battle(samples, fighters):
+def check_battle(samples, fighters, final):
     starts = {}
     attacks = set()
     count = 0
     moving = set()
     hits = set()
     solves = []
+    outgoing = set()
+    batches = set()
     errors = []
     for index, sample in enumerate(samples):
         tick = sample["tick"]
         if tick != samples[0]["tick"] + index or sample.get("applied", tick) != tick:
             errors.append(f"Missed or skipped snapshot at tick {tick}")
+        if sample["outgoing"]:
+            batches.add(tick)
+            for npc in sample["outgoing"]:
+                assert npc in fighters and (tick, npc) not in outgoing
+                outgoing.add((tick, npc))
         for actor in sample["actors"]:
             npc = actor["id"]
             alias, weapon = fighters[npc]
             assert actor["frame"]["blade"]["label"].lower() == weapon, alias
-            if actor["solve_ms"] is not None:
+            if (tick, npc) in outgoing:
+                assert actor["solve_ms"] is not None
                 solves.append(actor["solve_ms"])
             if actor["solving"]:
                 starts.setdefault(npc, (tick, actor["body"]["center"]))
                 attacks.add(npc)
                 count += 1
-            elif npc in starts and actor["solve_ms"] is not None:
+            elif npc in starts and (tick, npc) in outgoing:
                 start, position = starts.pop(npc)
                 if tick != start + 1:
                     errors.append(f"{alias} missed the next tick at {start}")
@@ -169,10 +186,27 @@ def check_battle(samples, fighters):
     assert attacks == fighters.keys(), f"Missing attackers: {fighters.keys() - attacks}"
     assert moving == fighters.keys(), f"Stationary attacks: {fighters.keys() - moving}"
     assert hits and solves
-    counts = samples[-1]["comparison"].copy()
+    counts = final["comparison"].copy()
+    differences = counts.pop("differences")
     counts["revisions"] = sum(s["comparison"]["revisions"] for s in samples)
+    counts["peak_pending"] = max(s["comparison"]["pending"] for s in samples)
     assert counts["candidates"] and counts["evaluations"]
     print("Skeleton comparison", counts, flush=True)
+    if final["tick"] != samples[-1]["tick"]:
+        errors.append(f"Missing live ticks before pause at tick {final['tick']}")
+    if counts["submitted"] != len(batches) or counts["completed"] != len(batches):
+        errors.append(f"Expected {len(batches)} comparison batches")
+    if counts["pending"] or counts["skipped"] or counts["failed"]:
+        errors.append("Incomplete comparison batches")
+    if counts["sweeps"] != len(outgoing) or counts["tick"] != max(batches):
+        errors.append(f"Expected {len(outgoing)} comparisons through tick {max(batches)}")
+    if len(differences) != counts["disagreements"] or Counter(d["cause"] for d in differences) != counts["causes"]:
+        errors.append("Missing disagreement details")
+    for difference in differences:
+        key = (difference["tick"], difference["attacker"])
+        if key not in outgoing:
+            errors.append(f"Disagreement without live sweep at {key}")
+        print("Difference", json.dumps(difference), flush=True)
     peaks = {"solver": max(solves), "server step": max(s["server"] for s in samples)}
     if "elapsed" in samples[0]:
         peaks["client frame"] = max(s["elapsed"] for s in samples)
@@ -184,7 +218,7 @@ def check_battle(samples, fighters):
     return errors
 
 
-def fight(command, fighters, read_samples):
+def fight(command, fighters, read_samples, read_final):
     command("time", args="resume")
     samples = []
     fallen = set()
@@ -194,7 +228,11 @@ def fight(command, fighters, read_samples):
         winner = issue_orders(command, batch[-1], fighters, fallen)
         if winner:
             print(f"{winner} wins on tick {batch[-1]['tick']} with {8 - len(fallen)} surviving soldiers", flush=True)
-            return check_battle(samples, fighters)
+            stopped = command("time", args="stop")["tick"]
+            while samples[-1]["tick"] < stopped:
+                samples.extend(read_samples())
+            final = read_final(stopped)
+            return check_battle(samples, fighters, final)
     raise AssertionError("Battle did not finish in 450 ticks")
 
 
@@ -206,11 +244,13 @@ def live_fight(command, fighters, portal, token):
         const client = await sessions(process.argv[1]).join('observer', process.env.HEAVENS_OBSERVER_TOKEN);
         let last = -1;
         while (true) {
-            const s = await client.waitFor(m => m.type === 'snapshot' && !m.paused && m.tick > last, 3600000);
+            const s = await client.waitFor(m => m.type === 'snapshot' &&
+                (m.paused ? last >= 0 && m.tick >= last && m.debug.physics.comparison.pending === 0
+                          : m.tick > last), 180000);
             last = s.tick;
-            console.log(JSON.stringify({tick: s.tick, server: s.debug.tick_ms,
+            console.log(JSON.stringify({tick: s.tick, paused: s.paused, server: s.debug.tick_ms,
                 actors: s.debug.physics.actors, comparison: s.debug.physics.comparison,
-                entities: s.entities, hits: s.hits}));
+                outgoing: s.debug.physics.outgoing, entities: s.entities, hits: s.hits}));
         }
     """
     stream = subprocess.Popen(["node", "--input-type=module", "-e", listener, portal],
@@ -220,7 +260,15 @@ def live_fight(command, fighters, portal, token):
         print(f"Observer portal {portal}", flush=True)
         print(f"Observer token {token}", flush=True)
         input("Press Enter to start the fight.\n")
-        for error in fight(command, fighters, lambda: [json.loads(stream.stdout.readline())]):
+        def read_sample():
+            return json.loads(stream.stdout.readline())
+
+        def final(stopped):
+            sample = read_sample()
+            assert sample["paused"] and sample["tick"] == stopped
+            return sample
+
+        for error in fight(command, fighters, lambda: [read_sample()], final):
             print(error, flush=True)
     finally:
         stream.terminate()
@@ -232,13 +280,17 @@ def browser_fight(page, command, fighters, portal, token):
     command("time", args="resume")
     observe(page, portal, token)
     command("time", args="stop")
-    page.evaluate("window.samples = []")
+    page.evaluate("window.samples = []; window.finalSample = null")
 
     def samples():
         page.wait_for_function("window.samples.length > 0", timeout=5000)
         return page.evaluate("window.samples.splice(0)")
 
-    errors = fight(command, fighters, samples)
+    def final(stopped):
+        page.wait_for_function("tick => window.finalSample?.tick === tick", arg=stopped, timeout=180000)
+        return page.evaluate("window.finalSample")
+
+    errors = fight(command, fighters, samples, final)
     assert not errors, errors
 
 

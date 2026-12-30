@@ -1,5 +1,6 @@
 use heavens_physics::{
-    contacts, first_contacts, Arm, Motion, Pose, Scalar, Time, Vector, WeaponMotion, WeaponPose,
+    contacts, first_contacts, first_entry, Arm, Motion, Pose, Scalar, Time, Vector, WeaponMotion,
+    WeaponPose,
 };
 
 fn vector(x: i64, y: i64, z: i64) -> Vector {
@@ -467,6 +468,26 @@ fn edge_cross_product() {
 }
 
 #[cfg_attr(not(target_arch = "wasm32"), test)]
+fn initial_wall_contact_distinguishes_entry_from_retreat() {
+    let wall = stationary(vector(2, 0, 0), vector(1, 4, 4));
+    let start = pose(vector(0, 0, 0), 0, 0, 0);
+    let moving =
+        |end: Pose| Motion::new(vector(1, 1, 1), vector(0, 0, 0), start.clone(), end).unwrap();
+    assert_eq!(
+        first_entry(&moving(pose(vector(0, 0, 0), 0, 1, 0)), &wall),
+        Ok(Some(at(0, 1)))
+    );
+    assert_eq!(
+        first_entry(&moving(pose(vector(-2, 0, 0), 0, 1, 0)), &wall),
+        Ok(None)
+    );
+    assert_eq!(
+        first_entry(&moving(pose(vector(0, 1, 0), 0, 0, 0)), &wall),
+        Ok(None)
+    );
+}
+
+#[cfg_attr(not(target_arch = "wasm32"), test)]
 fn persistent_and_invalid() {
     let blade = swing(vector(1, 1, 1));
     let floor = stationary(vector(0, -2, 0), vector(10, 1, 10));
@@ -500,5 +521,6 @@ pub fn check_contacts() {
     arm_reach_and_singularities();
     independent_rotation();
     edge_cross_product();
+    initial_wall_contact_distinguishes_entry_from_retreat();
     persistent_and_invalid();
 }

@@ -114,9 +114,22 @@ export interface PhysicsFrame {
 }
 export interface PhysicsDebug {
     walls: Hitbox[];
+    outgoing: number[];
     comparison: {
-        tick: number; completed: number; skipped: number;
+        tick: number; submitted: number; completed: number; pending: number; failed: number; skipped: number;
+        sweeps: number;
         candidates: number; evaluations: number; disagreements: number; revisions: number;
+        causes: Record<string, number>;
+        differences: {
+            tick: number;
+            attacker: number;
+            live: string | null;
+            shadow: string[];
+            live_time: number | null;
+            shadow_time: number | null;
+            relation: 'earlier' | 'later' | 'equal' | 'live_only' | 'shadow_only';
+            cause: string;
+        }[];
     };
     actors: {
         id: number;

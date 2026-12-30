@@ -22,6 +22,10 @@ fn midpoint(lo: &Scalar, hi: &Scalar) -> Scalar {
 }
 
 impl Time {
+    pub(crate) fn is_start(&self) -> bool {
+        self.root.is_none() && self.lo.is_zero()
+    }
+
     pub fn at(value: Scalar) -> Self {
         Self {
             lo: value.clone(),
@@ -127,7 +131,7 @@ impl Time {
             }
             if variations == 1 {
                 if at_zero || at_one {
-                    return Self::isolate(poly);
+                    return Self::split_roots(poly);
                 }
                 let mut root = Self {
                     lo: zero,
@@ -144,7 +148,55 @@ impl Time {
             }
             return roots;
         }
-        Self::isolate(poly)
+        Self::split_roots(poly)
+    }
+
+    // Descartes' rule usually separates crossing roots after a few splits.
+    // Keep the original polynomial in each bracket for exact comparisons.
+    // Repeated or very close roots fall back to square-free Sturm isolation.
+    fn split_roots(poly: &Poly) -> Vec<Self> {
+        let zero = Scalar::from(0);
+        let one = Scalar::from(1);
+        let mut roots = Vec::new();
+        for end in [&zero, &one] {
+            if poly.value(end).is_zero() {
+                roots.push(Self::at(end.clone()));
+            }
+        }
+        let polynomial = Arc::new(poly.clone());
+        let mut pending = vec![(zero, one, poly.clone(), 0)];
+        while let Some((lo, hi, segment, depth)) = pending.pop() {
+            let variations = segment.unit_variations();
+            if variations == 0 {
+                continue;
+            }
+            if variations == 1
+                && !segment.value(&0.into()).is_zero()
+                && !segment.value(&1.into()).is_zero()
+            {
+                let mut root = Self {
+                    lo,
+                    hi,
+                    root: Some(polynomial.clone()),
+                    sample: OnceLock::new(),
+                };
+                root.narrow();
+                roots.push(root);
+                continue;
+            }
+            if depth == 12 {
+                return Self::isolate(poly);
+            }
+            let mid = midpoint(&lo, &hi);
+            let (left, right) = segment.halves();
+            if right.constant_term().is_zero() {
+                roots.push(Self::at(mid.clone()));
+            }
+            pending.push((mid.clone(), hi, right, depth + 1));
+            pending.push((lo, mid, left, depth + 1));
+        }
+        roots.sort();
+        roots
     }
 
     fn isolate(poly: &Poly) -> Vec<Self> {
@@ -236,6 +288,11 @@ impl Ord for Time {
         if self.root.is_none() && other.root.is_none() {
             return self.lo.cmp(&other.lo);
         }
+        if let (Some(a), Some(b)) = (&self.root, &other.root) {
+            if Arc::ptr_eq(a, b) && self.lo == other.lo && self.hi == other.hi {
+                return Ordering::Equal;
+            }
+        }
         let mut a = self.clone();
         let mut b = other.clone();
         let mut checked_common = false;
@@ -284,3 +341,39 @@ impl PartialEq for Time {
 }
 
 impl Eq for Time {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn split_roots_preserve_endpoints_and_close_tangencies() {
+        let half = Scalar::ratio(1, 2);
+        let nearby = &half + &Scalar::ratio(1, 1 << 20);
+        let tangent = Scalar::ratio(1, 3);
+        let factor = |x: &Scalar| Poly::linear(&-x, &(&Scalar::from(1) - x));
+        let poly = factor(&0.into())
+            .mul(&factor(&1.into()))
+            .mul(&factor(&half))
+            .mul(&factor(&nearby))
+            .mul(&factor(&tangent))
+            .mul(&factor(&tangent));
+        assert_eq!(
+            Time::roots(&poly),
+            [0.into(), tangent, half, nearby, 1.into()].map(Time::at)
+        );
+    }
+
+    #[test]
+    fn split_roots_isolate_distinct_crossings_once() {
+        let roots = [
+            Scalar::ratio(1, 5),
+            Scalar::ratio(1, 2),
+            Scalar::ratio(3, 4),
+        ];
+        let poly = roots.iter().fold(Poly::constant(1.into()), |p, x| {
+            p.mul(&Poly::linear(&-x, &(&Scalar::from(1) - x)))
+        });
+        assert_eq!(Time::roots(&poly), roots.map(Time::at));
+    }
+}
