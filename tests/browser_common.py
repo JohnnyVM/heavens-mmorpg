@@ -18,7 +18,7 @@ def browser_options(description):
     return args
 
 
-def launch(playwright, options):
+def launch(playwright, options, *, capture_frames=False):
     flags = []
     if options.headless and sys.platform == "linux":
         # GitHub-hosted Linux runners use SwiftShader for WebGPU.
@@ -26,11 +26,13 @@ def launch(playwright, options):
             "--enable-unsafe-webgpu",
             "--enable-unsafe-swiftshader",
             "--use-angle=swiftshader",
+        ]
+        if capture_frames:
             # The compositor needs Vulkan to share the WebGPU canvas on Linux.
             # https://issues.chromium.org/issues/575926500
-            "--use-vulkan=swiftshader",
-            "--enable-features=Vulkan",
-        ]
+            flags.extend(["--use-vulkan=swiftshader", "--enable-features=Vulkan"])
+        else:
+            flags.append("--use-webgpu-adapter=swiftshader")
     return playwright.chromium.launch(
         channel=options.channel, headless=options.headless, args=flags,
         executable_path=os.environ.get("CHROME_BIN"),

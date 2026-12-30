@@ -115,7 +115,7 @@ def check_floor(page, location):
 def main():
     args = browser_options(__doc__)
     with sync_playwright() as playwright:
-        browser = launch(playwright, args)
+        browser = launch(playwright, args, capture_frames=True)
         page = browser.new_page(viewport={"width": 640, "height": 448})
         errors = set()
         def log_error(item):
