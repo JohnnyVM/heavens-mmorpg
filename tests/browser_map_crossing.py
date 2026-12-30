@@ -66,15 +66,15 @@ def check_floor(page, location):
     # The pitch limit makes this repeatable after a portal resets the camera.
     look(page, 750)
     look(page, -150)
-    clip = {"x": 410, "y": 240, "width": 180, "height": 110}
+    clip = {"x": 256, "y": 154, "width": 128, "height": 70}
     frames = []
-    for dy in (0, 0, 1):
+    for dy in (0, 0, 2):
         look(page, dy)
         # Capture the complete composited frame. A clipped capture can omit
         # the WebGPU layer on headless Chrome.
         frames.append(base64.b64encode(page.screenshot()).decode())
-    # At 700 px and a 70° field of view, one mouse unit (0.002 rad)
-    # moves the center of the image up one pixel. Compare the same ground.
+    # At 448 px and a 70° field of view, two mouse units (0.004 rad)
+    # move the center of the image up about one pixel. Compare the same ground.
     stats = page.evaluate("""async ({frames, x, y, width, height}) => {
         const canvas = document.createElement('canvas');
         canvas.width = width;
@@ -112,14 +112,25 @@ def main():
     args = browser_options(__doc__)
     with sync_playwright() as playwright:
         browser = launch(playwright, args)
-        page = browser.new_page(viewport={"width": 1000, "height": 700})
+        page = browser.new_page(viewport={"width": 640, "height": 448})
+        errors = set()
+        page.on("console", lambda item: errors.add(item.text) if item.type == "error" else None)
         # Use the player's existing connection, leaving all rendering and
         # snapshot handling to the client under test.
         page.add_init_script("""const configure = GPUCanvasContext.prototype.configure;
         GPUCanvasContext.prototype.configure = function(options) {
             window.gameQueue = options.device.queue;
+            options.device.lost.then(info => console.error("WebGPU device lost: " + info.message));
+            options.device.addEventListener("uncapturederror", event => console.error(event.error.message));
             return configure.call(this, options);
         };
+        // Keep only one frame in flight on the software renderer. The server
+        // clock and player socket continue independently between frames.
+        const frame = window.requestAnimationFrame.bind(window);
+        window.requestAnimationFrame = callback => frame(async time => {
+            if (window.gameQueue) await window.gameQueue.onSubmittedWorkDone();
+            callback(time);
+        });
         window.WebSocket = class extends WebSocket {
             constructor(...args) {
                 super(...args);
@@ -140,6 +151,8 @@ def main():
             assert "Training yard" in checked
             print("PASS: Chrome crossed the Village and sewer with stable rendered floors.")
         except Exception:
+            for error in sorted(errors):
+                print("Browser error:", error, flush=True)
             FAILURE.parent.mkdir(exist_ok=True)
             page.screenshot(path=FAILURE)
             raise
