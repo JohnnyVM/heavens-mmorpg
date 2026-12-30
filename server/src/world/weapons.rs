@@ -657,28 +657,36 @@ impl SweepTarget {
 }
 
 impl SweepTarget {
-    // A removable part can disappear before a later stroke reaches it.
-    // Keep later contacts with other parts of the same actor available.
-    fn contacts(&self, moving: &Motion, start: &Time, changed_only: bool) -> Vec<(Time, usize)> {
-        let mut contacts = Vec::new();
+    fn contact_candidates<'a>(
+        &'a self,
+        moving: &Motion,
+        start: &'a Time,
+        changed_only: bool,
+    ) -> impl Iterator<Item = (usize, &'a Motion)> + 'a {
         let bounds = moving.bounds();
-        for (index, shape) in self.boxes().iter().enumerate() {
-            if changed_only && !shape.revised_at(start) {
-                continue;
-            }
-            let part = self.kind.map(|kind| skeleton::hitbox_part(kind, index).0);
-            if part.is_some_and(|i| !self.attached[i])
-                || bounds
-                    .iter()
-                    .zip(shape.bounds())
-                    .any(|(&(lo, hi), (a, b))| hi < a || b < lo)
-            {
-                continue;
-            }
-            if let Some(time) = first_contact_from(moving, shape, start) {
-                contacts.push((time, index));
-            }
-        }
+        self.boxes()
+            .iter()
+            .enumerate()
+            .filter(move |&(index, shape)| {
+                if changed_only && !shape.revised_at(start) {
+                    return false;
+                }
+                let part = self.kind.map(|kind| skeleton::hitbox_part(kind, index).0);
+                part.is_none_or(|i| self.attached[i])
+                    && !bounds
+                        .iter()
+                        .zip(shape.bounds())
+                        .any(|(&(lo, hi), (a, b))| hi < a || b < lo)
+            })
+    }
+
+    fn contacts(&self, moving: &Motion, start: &Time, changed_only: bool) -> Vec<(Time, usize)> {
+        let mut contacts: Vec<_> = self
+            .contact_candidates(moving, start, changed_only)
+            .filter_map(|(index, shape)| {
+                first_contact_from(moving, shape, start).map(|time| (time, index))
+            })
+            .collect();
         contacts.sort_by(|a, b| a.0.cmp(&b.0));
         contacts
     }
@@ -913,12 +921,11 @@ impl SolvedSweep {
         let blade = self.job.weapon.body();
         let (min, max) = self.job.step.swept_bounds();
         let moved_attacker = moved.is_none_or(|ids| ids.contains_key(&self.job.attacker));
+        let mut pairs = Vec::new();
         if moved_attacker {
             for (index, wall) in walls.iter().enumerate() {
                 if blade.may_overlap(wall) {
-                    if let Some(time) = first_contact_from(blade, wall, start) {
-                        self.events.push((time, Contact::Wall(index)));
-                    }
+                    pairs.push((Contact::Wall(index), wall));
                 }
             }
         }
@@ -929,9 +936,7 @@ impl SolvedSweep {
             if self.job.attacker < target.id {
                 if let Some(other) = &target.blade {
                     if blade.may_overlap(other.body()) {
-                        if let Some(time) = first_contact_from(blade, other.body(), start) {
-                            self.events.push((time, Contact::Blade(target.id)));
-                        }
+                        pairs.push((Contact::Blade(target.id), other.body()));
                     }
                 }
             }
@@ -939,10 +944,23 @@ impl SolvedSweep {
                 self.candidates += 1;
                 let changed_only =
                     !moved_attacker && moved.is_some_and(|ids| ids[&target.id] == [0.; 2]);
-                for (time, index) in target.contacts(blade, start, changed_only) {
-                    self.events.push((time, Contact::Body(target.id, index)));
-                }
+                pairs.extend(
+                    target
+                        .contact_candidates(blade, start, changed_only)
+                        .map(|(index, shape)| (Contact::Body(target.id, index), shape)),
+                );
             }
+        }
+        // Keep later hits in case a part disappears before impact. Indexed
+        // collection preserves the original order of simultaneous contacts.
+        let solve = |(contact, other): (Contact, &Motion)| {
+            first_contact_from(blade, other, start).map(|time| (time, contact))
+        };
+        if pairs.len() <= 2 {
+            self.events.extend(pairs.into_iter().filter_map(solve));
+        } else {
+            let results: Vec<_> = pairs.into_par_iter().map(solve).collect();
+            self.events.extend(results.into_iter().flatten());
         }
         self.solve_ms += before.elapsed().as_secs_f64() * 1000.;
     }
