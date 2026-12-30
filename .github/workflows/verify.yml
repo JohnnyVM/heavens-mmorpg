@@ -6,6 +6,8 @@ on:
 jobs:
   verify:
     runs-on: ubuntu-latest
+    env:
+      HEAVENS_SERVER_BINARY: target/release/heavens-server
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -19,7 +21,8 @@ jobs:
           cargo fmt --all -- --check
           cargo clippy --workspace --all-targets --locked -- -D warnings
           cargo test --workspace --locked
-          cargo build --workspace --locked
+          # Live checks need the same optimized physics solver as the Docker server.
+          cargo build --release --locked -p heavens-server
       - name: Map tests
         run: python3 tests/test_map.py
       - name: Client build
@@ -35,7 +38,7 @@ jobs:
         env:
           HEAVENS_OBSERVER_TOKEN: ci-observer-token
         run: |
-          target/debug/heavens-server --script scripts/normal.hvn &
+          "$HEAVENS_SERVER_BINARY" --script scripts/normal.hvn &
           server_pid=$!
           trap 'kill "$server_pid" 2>/dev/null || true' EXIT
           for i in {1..30}; do
@@ -50,7 +53,7 @@ jobs:
           python3 -m pip install playwright==1.66.1
           google-chrome --version
           run_browser_checks() (
-            target/debug/heavens-server --script "scripts/$1.hvn" &
+            "$HEAVENS_SERVER_BINARY" --script "scripts/$1.hvn" &
             server_pid=$!
             trap 'kill "$server_pid" 2>/dev/null || true; wait "$server_pid" || true' EXIT
             curl --retry 30 --retry-connrefused --retry-delay 1 -fsS -o /dev/null "$portal/health"
