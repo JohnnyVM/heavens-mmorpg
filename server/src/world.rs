@@ -16,7 +16,7 @@ pub(crate) mod weapons;
 
 use crate::{
     command::{validate_name, Command, ControlAction, Item, Patch, Placement, Result},
-    protocol::{BowDraw, DebugState, ProjectileImpact, Snapshot, Stats},
+    protocol::{BowDraw, CombatEvent, DebugState, ProjectileImpact, Snapshot, Stats},
 };
 use entity::{Entities, Entity, Npc};
 use monsters::Monster;
@@ -254,6 +254,8 @@ pub struct Instance {
     projectiles: Vec<combat::Projectile>,
     projectile_impacts: VecDeque<ProjectileImpact>,
     hits: VecDeque<crate::protocol::CombatHit>,
+    combat_events: VecDeque<CombatEvent>,
+    next_combat_event_id: u64,
     next_projectile_id: u64,
     contacts: weapons::ContactStats,
     outgoing: Vec<u32>,
@@ -287,6 +289,8 @@ impl Instance {
             projectiles: Vec::new(),
             projectile_impacts: VecDeque::new(),
             hits: VecDeque::new(),
+            combat_events: VecDeque::new(),
+            next_combat_event_id: 1,
             next_projectile_id: 1,
             contacts: weapons::ContactStats::default(),
             outgoing: Vec::new(),
@@ -725,6 +729,9 @@ impl Instance {
             }
         }
         self.tick += 1;
+        // Watch receivers can skip a frame. Keep the current and previous two ticks.
+        let oldest = self.tick.saturating_sub(2);
+        self.combat_events.retain(|event| event.tick >= oldest);
         for id in self.entities.keys().copied().collect::<Vec<_>>() {
             let zones = self.zones(id);
             let mut entity = self.entities.remove(&id).unwrap();
@@ -846,6 +853,7 @@ impl Instance {
                 .collect(),
             projectile_impacts: self.projectile_impacts.iter().cloned().collect(),
             hits: self.hits.iter().cloned().collect(),
+            combat_events: self.combat_events.iter().cloned().collect(),
             entities: self
                 .entities
                 .iter()

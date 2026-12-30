@@ -1,4 +1,4 @@
-export const VERSION = 9;
+export const VERSION = 10;
 export type Role = 'player' | 'observer' | 'superuser';
 export type Position = [number, number, number];
 export type Choice = 'information' | 'another' | 'again' | 'invite' | 'buy_sword' | 'buy_longbow' | 'buy_wand' | 'exit';
@@ -141,6 +141,26 @@ export interface PhysicsDebug {
         frame: PhysicsFrame | null;
     }[];
 }
+export interface CombatEvent {
+    id: number;
+    tick: number;
+    kind: Extract<CombatInput, { type: 'attack' }>['kind'];
+    source_id: number;
+    source_type: EntityState['type'];
+    origin: Position;
+    weapon: Gear | null;
+    strength: number | null;
+    projectile_id: number | null;
+    position: Position;
+    target_id: number | null;
+    target_type: EntityState['type'] | null;
+    armored: boolean;
+    result: 'swing' | 'launched' | 'hit' | 'miss' | 'protected' | 'healed' | 'blocked';
+    surface: 'ground' | 'obstacle' | 'edge' | 'expired' | 'entity' | null;
+    amount: number;
+    critical: boolean;
+    killed: boolean;
+}
 export interface Snapshot {
     type: 'snapshot';
     tick: number;
@@ -151,7 +171,10 @@ export interface Snapshot {
     map_id: string;
     map_revision: number;
     entities: EntityState[];
-    projectiles: { id: number; kind: string; position: Position; velocity: Position }[];
+    projectiles: {
+        id: number; source_id: number; kind: string; origin: Position; position: Position; velocity: Position;
+    }[];
+    combat_events: CombatEvent[];
     hits: {
         tick: number; source_id: number; target_id: number; amount: number; critical: boolean; parts: string[];
     }[];

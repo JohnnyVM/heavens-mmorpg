@@ -1,4 +1,4 @@
-# Heavens Protocol v9
+# Heavens Protocol v10
 
 [Architecture](architecture.md) · [Server](server.md) · [Client](client.md)
 
@@ -8,8 +8,8 @@ Each portal serves a single world. `GET /portal` returns the world alias, entry 
 
 Send one JSON object per WebSocket text message. The server limits messages to 4096 bytes and allows 10 seconds for each handshake step.
 
-1. Send `{"type":"hello","version":9,"role":"player"}`. The roles `observer` and `superuser` require a matching `token` configured on the server.
-2. Receive `{"type":"welcome","version":9,"role":"player","tick_hz":10}`.
+1. Send `{"type":"hello","version":10,"role":"player"}`. The roles `observer` and `superuser` require a matching `token` configured on the server.
+2. Receive `{"type":"welcome","version":10,"role":"player","tick_hz":10}`.
 3. Send `{"type":"join_instance"}` to enter the default instance. Superusers and observers may specify `instance_id` within this world.
 4. Receive `{"type":"joined","instance_id":"village","npc_id":9}`. Observers receive a null ID and have read-only access.
 5. The server sends the latest snapshot and streams updates from the selected instance. Walking through a passage or reviving in town after a sewer defeat sends another `joined` on the same socket with the same NPC ID. Reset the snapshot revision and load the map named by the next snapshot. Revisions and ticks belong to each instance.
@@ -61,6 +61,12 @@ Each hit lists the distinct part names in `parts`. A single stroke applies the r
 
 The physics `outgoing` list names the actors whose outward sweeps ran this tick, including actors defeated later in the tick. The `contacts` object gives per-tick counts of `sweeps`, possible actor `candidates`, evaluated skeleton poses (`evaluations`), early reversals and newly blocked returns (`revisions`) and opposing blade pairs (`clashes`). An actor can have a null weapon frame when a zero-HP response prevents attacks.
 
-Snapshots include active projectiles with IDs, positions and velocities. Each `projectile_impacts` entry supplies the position, velocity, result and damage. A false `contact` indicates flight expiration in open air. For a body impact, `attached` gives the contact point in the target's local coordinates. The server retains arrow contacts for 310 ticks and magic contacts for 50 ticks. See [combat rules](combat.md) for the timing.
+The snapshot's `combat_events` list covers the current tick and the previous two ticks. Each entry has an instance-local `id`, a `tick`, the attack `kind`, `source_id`, `source_type`, `origin`, `position`, nullable `weapon` and arrow `strength`. Accepted melee attacks and lunges produce a `swing` event at animation start. Their contacts produce separate results when resolved. Rejected attacks produce no events.
+
+The `result` is `swing`, `launched`, `healed`, `hit`, `protected`, `blocked` or `miss`. A launch and its impact share a `projectile_id`, even when they happen in the same tick. The nullable `surface` distinguishes `entity`, `ground`, `obstacle`, `edge` and `expired`. Contact and healing events capture `target_id`, `target_type`, `armored`, `amount`, `critical` and `killed` at resolution. A projectile that kills its target still produces a combat event.
+
+Use the first snapshot after joining as a baseline for sound. Play each subsequent event once. For a manual advance while paused, use only events from the final tick. The longer-lived projectile impact records support rendering.
+
+Snapshots include active projectiles with IDs, positions and velocities. Active projectiles also include the shooter's `source_id` and launch `origin`. Each `projectile_impacts` entry supplies the position, velocity, result and damage. A false `contact` indicates flight expiration in open air. For a body impact, `attached` gives the contact point in the target's local coordinates. The server retains arrow contacts for 310 ticks and magic contacts for 50 ticks. See [combat rules](combat.md) for the timing.
 
 Adventurers carry an `adventurer` block with stamina, mana, cooldown, the latest spell draw timing and the latest action result. `can_talk` tells the client when E can start a conversation with the selected NPC. The initiator's `dialogue` is null outside a conversation. During a conversation it contains `partner_id`, nullable `question` and `reply` strings, and an `options` list ending in `exit`. The client sends the selected option via `/choose`. The smith supplies a gold `price` and offers `buy_sword`, `buy_longbow` and `buy_wand`. Other conversations have a null price and offer `information`, `another`, `again` or `invite`. The recipient sees the inviter’s ID in `adventurer.invitation` and responds with `/party {"action":"accept","inviter":9}` or `decline`. Use `/party {"action":"leave"}` to leave. A failed `/talk` reports `out_of_reach` or `busy` in `last_action`. Guards, patrols and cockroaches carry a `mob` block with behavior and current target ID. Observers additionally receive `debug` with patrol routes and simulation step duration.

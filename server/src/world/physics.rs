@@ -3,6 +3,7 @@ use super::{
     shape::{Point, Shape},
     AreaKind, Map, Rect,
 };
+use crate::protocol::ImpactSurface;
 use heavens_physics::{
     clear_path, first_contact, first_entry, slide, Motion, Pose, Scalar, Time, Vector,
 };
@@ -675,11 +676,17 @@ pub(super) struct ProjectileContact {
     pub fraction: f32,
     pub target: Option<u32>,
     pub parts: Vec<usize>,
+    pub surface: ImpactSurface,
 }
 
 // Ground and map edges use the projectile center and win ties with box contacts.
-fn boundary_contact(map: &Map, from: [f32; 3], to: [f32; 3]) -> Option<f32> {
-    let mut first = (to[1] <= 0. && from[1] > 0.).then(|| from[1] / (from[1] - to[1]));
+fn boundary_contact(map: &Map, from: [f32; 3], to: [f32; 3]) -> Option<ProjectileContact> {
+    let mut first = (to[1] <= 0. && from[1] > 0.).then(|| ProjectileContact {
+        fraction: from[1] / (from[1] - to[1]),
+        target: None,
+        parts: Vec::new(),
+        surface: ImpactSurface::Ground,
+    });
     for axis in [0, 2] {
         let delta = to[axis] - from[axis];
         if delta == 0. {
@@ -691,8 +698,13 @@ fn boundary_contact(map: &Map, from: [f32; 3], to: [f32; 3]) -> Option<f32> {
             map.bounds.min[axis / 2]
         };
         let fraction = (edge - from[axis]) / delta;
-        if (0. ..=first.unwrap_or(1.)).contains(&fraction) {
-            first = Some(fraction);
+        if (0. ..=first.as_ref().map_or(1., |contact| contact.fraction)).contains(&fraction) {
+            first = Some(ProjectileContact {
+                fraction,
+                target: None,
+                parts: Vec::new(),
+                surface: ImpactSurface::Edge,
+            });
         }
     }
     first
@@ -710,19 +722,21 @@ pub(super) fn projectile_contact(
     let boundary = boundary_contact(map, from, to);
     if let Some((time, hit)) = attack_contact(map, entities, Some(source), &hitbox) {
         let fraction = time.exact_value().sample() as f32;
-        if boundary.is_none_or(|edge| fraction < edge) {
-            let (target, parts) =
-                hit.map_or((None, Vec::new()), |hit| (Some(hit.target), hit.parts));
+        if boundary
+            .as_ref()
+            .is_none_or(|edge| fraction < edge.fraction)
+        {
+            let (target, parts, surface) = hit
+                .map_or((None, Vec::new(), ImpactSurface::Obstacle), |hit| {
+                    (Some(hit.target), hit.parts, ImpactSurface::Entity)
+                });
             return Some(ProjectileContact {
                 fraction,
                 target,
                 parts,
+                surface,
             });
         }
     }
-    boundary.map(|fraction| ProjectileContact {
-        fraction,
-        target: None,
-        parts: Vec::new(),
-    })
+    boundary
 }

@@ -5,6 +5,7 @@ use super::{
     shape::{dot, forward, right, sub},
     Instance, Map, TICK_HZ,
 };
+use crate::protocol::ImpactSurface;
 use heavens_physics::{
     first_contact_from, skeleton, Arm, Motion, Pose, Scalar, Time, Vector, WeaponMotion, WeaponPose,
 };
@@ -1132,6 +1133,7 @@ impl Instance {
             }),
             ..Default::default()
         };
+        self.record_event(id, strike, self.tick + 1, "swing", None);
     }
 
     pub(super) fn advance_weapons(&mut self) {
@@ -1469,6 +1471,7 @@ impl Instance {
         state.solve_ms = Some(sweep.solve_ms);
         let returning = stroke.returning.is_some();
         let progress = frame.progress;
+        let contact_position = frame.blade.center.map(|value| value as f32);
         state.stroke = Some(stroke);
         state.frame = Some(frame);
         if !returning {
@@ -1498,13 +1501,36 @@ impl Instance {
             return;
         }
         // Terrain and blades take priority over simultaneous body hits.
-        if let Some(label) = contacts.iter().find_map(|contact| match contact {
-            Contact::Wall(index) => Some(format!("Wall {}", index + 1)),
-            Contact::Blade(other) => Some(format!("Blade {other}")),
-            Contact::Body(..) => None,
-        }) {
-            state.contact = Some(label);
+        let wall = contacts.iter().find_map(|contact| match contact {
+            Contact::Wall(index) => Some(*index),
+            _ => None,
+        });
+        let blade = contacts.iter().find_map(|contact| match contact {
+            Contact::Blade(id) => Some(*id),
+            _ => None,
+        });
+        if wall.is_some() || blade.is_some() {
+            state.contact = wall
+                .map(|index| format!("Wall {}", index + 1))
+                .or_else(|| blade.map(|other| format!("Blade {other}")));
             combat.report(self.tick, strike.name, "blocked", None, 0);
+            if let Some(index) = wall {
+                let surface = match index.checked_sub(self.map.obstacles.len()) {
+                    None => ImpactSurface::Obstacle,
+                    Some(0) => ImpactSurface::Ground,
+                    Some(_) => ImpactSurface::Edge,
+                };
+                let event = self.record_event(attacker, strike, self.tick, "blocked", None);
+                event.surface = Some(surface);
+                event.position = contact_position;
+            }
+            // Both blades reverse, but the pair produces one contact event.
+            for contact in &contacts {
+                if matches!(contact, Contact::Blade(id) if attacker < *id) {
+                    self.record_event(attacker, strike, self.tick, "blocked", None)
+                        .position = contact_position;
+                }
+            }
             return;
         }
         let mut touched = BTreeMap::<u32, Vec<usize>>::new();
@@ -1585,6 +1611,10 @@ impl Instance {
             let (attacker, target, strike) = (hit.attacker, hit.target, hit.strike);
             let amount =
                 self.resolve_part_hit(attacker, target, strike.damage, critical, 1, &hit.parts);
+            let event = self.record_event(attacker, strike, self.tick, "hit", Some(target));
+            event.amount = amount;
+            event.critical = critical;
+            event.killed &= amount > 0;
             if amount > 0 {
                 pushes.push((target, direction, strike.push));
             }
@@ -1623,6 +1653,7 @@ impl Instance {
         if let Some(reason) = blocked {
             let combat = &mut self.entities.get_mut(&attacker).unwrap().body_mut().combat;
             combat.report(self.tick, strike.name, reason, Some(target), 0);
+            self.record_event(attacker, strike, self.tick, reason, Some(target));
             return None;
         }
 
@@ -2059,6 +2090,15 @@ mod tests {
         ]);
         assert_eq!(world.hits.len(), 2);
         assert_eq!(world.hits[0].amount + world.hits[1].amount, 1);
+        assert_eq!(world.combat_events.len(), 2);
+        assert_eq!(
+            world
+                .combat_events
+                .iter()
+                .filter(|event| event.killed)
+                .count(),
+            1
+        );
         let parts = world.entities[&victim].body().parts.snapshot(100);
         assert!(parts[2].hp < 40 && parts[3].hp < 40);
     }
@@ -2143,6 +2183,14 @@ mod tests {
         }
         assert_eq!(world.contacts.clashes, 1);
         assert!(world.hits.is_empty());
+        assert_eq!(
+            world
+                .combat_events
+                .iter()
+                .filter(|event| event.result == "blocked")
+                .count(),
+            1
+        );
         for id in [first, second] {
             let weapon = &world.entities[&id].body().combat.weapon;
             assert!(weapon.stroke.as_ref().unwrap().returning.is_some());
