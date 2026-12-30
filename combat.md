@@ -40,6 +40,8 @@ An accepted attack spends stamina and starts the cooldown. The slash locks its h
 
 The client aims at the torso of the enemy closest to the view center and clamps the height to the equipped weapon's reach. For low targets the blade pitches downward while the grip stays within arm reach. A wall stops the weapon. Heavy Strike uses the same sweep and multiplies damage by 1.75.
 
+The return starts at contact and uses the rest of that tick. It follows the moving shoulder and checks only solid map geometry. A returning weapon deals no damage and cannot clash. If terrain blocks the return, the weapon holds its last clear pose until the path opens.
+
 ## Knockback
 
 A damaging physical hit pushes a surviving target **10 cm per point of effective Strength**. Melee pushes outward from the attacker. Arrows push along their horizontal travel direction at impact. A wall, another actor or a movement boundary stops displacement. Magic, zero damage and practice hits cause no push. An immobilized actor stays fixed.

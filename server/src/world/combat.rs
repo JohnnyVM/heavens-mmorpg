@@ -809,7 +809,10 @@ impl Instance {
         let delta = scale(direction, distance / length);
         let mut entity = self.entities.remove(&id).unwrap();
         let body = entity.body_mut();
-        body.move_to(body.sweep(&self.map, &self.entities, delta).0);
+        let position = body.sweep(&self.map, &self.entities, delta).0;
+        if body.combat.weapon.shift_return(position, &self.map) {
+            body.move_to(position);
+        }
         body.combat.pushed_until = self.tick + PUSH_DELAY;
         entity.on_pushed();
         self.entities.insert(id, entity);

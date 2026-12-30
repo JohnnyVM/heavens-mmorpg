@@ -53,6 +53,60 @@ pub(super) fn obstacle_motion(obstacle: &super::Obstacle) -> Motion {
     Motion::new(vector(half), vector([0.; 3]), pose.clone(), pose).expect("valid terrain box")
 }
 
+/// A returning weapon checks only solid map geometry. A face touch is
+/// allowed while sliding or retreating. The broad phase is conservative.
+pub(super) fn clear_terrain(moving: &Motion, map: &Map) -> bool {
+    let bounds = moving.bounds();
+    for wall in &map.obstacles {
+        if bounds[1].0 > f64::from(wall.height)
+            || (0..2).any(|axis| {
+                let (lo, hi) = bounds[2 * axis];
+                hi < f64::from(wall.rect.min[axis]) || lo > f64::from(wall.rect.max[axis])
+            })
+        {
+            continue;
+        }
+        if !matches!(first_entry(moving, &obstacle_motion(wall)), Ok(None)) {
+            return false;
+        }
+    }
+
+    if bounds[1].0 >= 0.
+        && (0..2).all(|axis| {
+            bounds[2 * axis].0 >= f64::from(map.bounds.min[axis])
+                && bounds[2 * axis].1 <= f64::from(map.bounds.max[axis])
+        })
+    {
+        return true;
+    }
+    weapon_limits(map)
+        .iter()
+        .all(|wall| !moving.may_overlap(wall) || matches!(first_entry(moving, wall), Ok(None)))
+}
+
+// The same floor and perimeter constrain both directions of the stroke.
+// Extend past the playable area by more than the maximum blade reach.
+pub(super) fn weapon_limits(map: &Map) -> [Motion; 5] {
+    let [x, z] = map.bounds.min.map(f64::from);
+    let [a, b] = map.bounds.max.map(f64::from);
+    let center = [(x + a) / 2., (z + b) / 2.];
+    let half = [(a - x) / 2. + 2., (b - z) / 2. + 2.];
+    let slab = |pivot: [f64; 3], extents: [f64; 3]| {
+        let pose = Pose {
+            pivot: vector(pivot),
+            rotation: [1.into(), 0.into(), 0.into(), 0.into()],
+        };
+        Motion::new(vector(extents), vector([0.; 3]), pose.clone(), pose).unwrap()
+    };
+    [
+        slab([center[0], -1., center[1]], [half[0], 1., half[1]]),
+        slab([x - 1., 2., center[1]], [1., 2., half[1]]),
+        slab([a + 1., 2., center[1]], [1., 2., half[1]]),
+        slab([center[0], 2., z - 1.], [half[0], 2., 1.]),
+        slab([center[0], 2., b + 1.], [half[0], 2., 1.]),
+    ]
+}
+
 pub(super) fn terrain_contact(
     obstacle: &super::Obstacle,
     from: Point,

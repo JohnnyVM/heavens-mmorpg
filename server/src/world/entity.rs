@@ -393,19 +393,11 @@ impl Body {
         if self.parts.movement_scale() == 0. {
             return (self.position, None);
         }
-        let (position, hit) = physics::sweep_body(self, map, others, delta);
-        if self.combat.weapon.allows_movement(map, position) {
-            (position, hit)
-        } else {
-            (self.position, None)
-        }
+        physics::sweep_body(self, map, others, delta)
     }
 
     fn walk(&self, map: &Map, others: &mut Entities, delta: [f32; 2]) -> [f32; 2] {
         let destination = super::shape::add(self.position, delta);
-        if !self.combat.weapon.allows_movement(map, destination) {
-            return self.position;
-        }
         if self.stats.strength == 0 || !self.can_occupy(map, destination) {
             return self.move_by(map, others, delta);
         }
@@ -431,6 +423,10 @@ impl Body {
         if group.is_empty() {
             return self.move_by(map, others, delta);
         }
+        let destination = super::shape::add(self.position, step);
+        if !self.combat.weapon.allows_movement(map, destination) {
+            return self.position;
+        }
         for id in &group {
             let target = others[id].body();
             let end = super::shape::add(target.position, step);
@@ -455,11 +451,16 @@ impl Body {
             target.move_to(super::shape::add(target.position, step));
             entity.on_pushed();
         }
-        super::shape::add(self.position, step)
+        destination
     }
 
     pub fn move_by(&self, map: &Map, others: &Entities, delta: [f32; 2]) -> [f32; 2] {
-        physics::move_body(self, map, others, delta)
+        let destination = physics::move_body(self, map, others, delta);
+        if self.combat.weapon.allows_movement(map, destination) {
+            destination
+        } else {
+            self.position
+        }
     }
 
     pub fn spawn_position(&self, map: &Map, others: &Entities) -> Option<[f32; 2]> {

@@ -119,7 +119,13 @@ struct Stroke {
     started: u64,
     origin: [f32; 2],
     piece: usize,
-    returning: Option<Pose>,
+    returning: Option<ReturnPath>,
+}
+
+struct ReturnPath {
+    pose: Pose,
+    // Position on the arc in ticks, including the fraction at contact.
+    phase: Scalar,
 }
 
 impl WeaponState {
@@ -140,7 +146,7 @@ impl WeaponState {
             return None;
         }
         if stroke.returning.is_some() {
-            self.advance_return(position, map, stats);
+            self.advance_return(position, map, stats, &Scalar::from(1));
             return None;
         }
         self.stroke.take()
@@ -148,16 +154,24 @@ impl WeaponState {
 
     pub(super) fn allows_movement(&self, map: &Map, position: [f32; 2]) -> bool {
         self.stroke.as_ref().is_none_or(|stroke| {
-            stroke.returning.is_none() || stroke.next_step(position).clear_of_walls(map)
+            stroke.returning.is_none()
+                || stroke.return_motion(position, &1.into(), map).is_some()
+                || stroke.return_motion(position, &0.into(), map).is_some()
         })
     }
 
-    fn advance_return(&mut self, position: [f32; 2], map: &Map, stats: &mut ContactStats) {
+    fn advance_return(
+        &mut self,
+        position: [f32; 2],
+        map: &Map,
+        stats: &mut ContactStats,
+        duration: &Scalar,
+    ) -> bool {
         let stroke = self.stroke.as_mut().unwrap();
-        let step = stroke.next_step(position);
-        if !step.clear_of_walls(map) {
+        let Some((path, frame)) = stroke.return_motion(position, duration, map) else {
             // Rotation alone can be blocked. Hold the last clear pose until
             // the actor moves away and the next part of the arc fits again.
+            let shifted = self.shift_return(position, map);
             if let Some(frame) = &mut self.frame {
                 if !self.held {
                     stats.revisions += 1;
@@ -165,24 +179,34 @@ impl WeaponState {
                 self.held = true;
                 frame.phase = "Return";
             }
-            return;
-        }
+            return shifted;
+        };
         self.held = false;
-        if stroke.piece == 0 {
+        if path.phase == Scalar::from(0) {
             self.stroke = None;
             self.frame = None;
-            return;
+            return true;
         }
-        let Ok(weapon) = step.compute_hitbox() else {
-            return;
-        };
-        let Ok(frame) = step.sample_frame(&weapon, &Time::at(1.into()), "Return", step.begin)
-        else {
-            return;
-        };
         self.frame = Some(frame);
-        stroke.returning = Some(step.to);
-        stroke.piece -= 1;
+        stroke.returning = Some(path);
+        true
+    }
+
+    // A push after the weapon phase changes only the shoulder. Keep the
+    // current angle and re-anchor the frame without spending another tick.
+    pub(super) fn shift_return(&mut self, position: [f32; 2], map: &Map) -> bool {
+        let Some(stroke) = self.stroke.as_mut() else {
+            return true;
+        };
+        if stroke.returning.is_none() {
+            return true;
+        }
+        let Some((path, frame)) = stroke.return_motion(position, &0.into(), map) else {
+            return false;
+        };
+        stroke.returning = Some(path);
+        self.frame = Some(frame);
+        true
     }
 }
 
@@ -594,43 +618,8 @@ impl SlashStep {
     }
 
     fn compute_hitbox(&self) -> Result<WeaponMotion, &'static str> {
-        // The shoulder is the pivot. The blade extends from the grip along local
-        // -Z, placing its center half a blade length beyond the grip.
-        let grip = self.profile.grip_offset(self.aim);
-        let center = [0., grip[1], grip[2] - self.profile.half[2]];
-        let blade = Motion::new(
-            vector(self.profile.half),
-            vector(center),
-            self.from.clone(),
-            self.to.clone(),
-        )?;
-        Ok(WeaponMotion::new(blade, vector(grip)))
-    }
-
-    fn clear_of_walls(&self, map: &Map) -> bool {
-        let (min, max) = self.swept_bounds();
-        let mut walls = map
-            .obstacles
-            .iter()
-            .filter(|wall| {
-                (0..2).all(|i| {
-                    min[i] <= f64::from(wall.rect.max[i]) && max[i] >= f64::from(wall.rect.min[i])
-                })
-            })
-            .peekable();
-        if walls.peek().is_none() {
-            return true;
-        }
-        let Ok(weapon) = self.compute_hitbox() else {
-            return false;
-        };
-        walls.all(|wall| {
-            let obstacle = super::physics::obstacle_motion(wall);
-            matches!(
-                heavens_physics::first_entry(weapon.body(), &obstacle),
-                Ok(None)
-            )
-        })
+        self.profile
+            .motion(self.aim, self.from.clone(), self.to.clone())
     }
 
     fn sample_frame(
@@ -660,11 +649,22 @@ impl Sweep {
             .max(-MAX_DOWNWARD_PITCH)
     }
 
+    fn motion(&self, aim: Slash, from: Pose, to: Pose) -> Result<WeaponMotion, &'static str> {
+        // The shoulder is the pivot. The blade extends from the grip along local -Z.
+        let grip = self.grip_offset(aim);
+        let center = [0., grip[1], grip[2] - self.half[2]];
+        let blade = Motion::new(vector(self.half), vector(center), from, to)?;
+        Ok(WeaponMotion::new(blade, vector(grip)))
+    }
+
     fn pose(&self, aim: Slash, position: [f32; 2], t: f64) -> Pose {
+        self.pose_at(aim, position, &Scalar::from_sample(t).unwrap())
+    }
+
+    fn pose_at(&self, aim: Slash, position: [f32; 2], t: &Scalar) -> Pose {
         let start = slash_rotation(aim.yaw, -1);
         let end = slash_rotation(aim.yaw, 1);
-        let t = Scalar::from_sample(t).unwrap();
-        let mut rotation = std::array::from_fn(|i| &start[i] + &(&(&end[i] - &start[i]) * &t));
+        let mut rotation = std::array::from_fn(|i| &start[i] + &(&(&end[i] - &start[i]) * t));
         // A low target requires a downward blade. The grip follows the
         // same rotation so the wrist stays within the arm's reach.
         let mut pivot = shoulder(position, aim.yaw);
@@ -780,6 +780,50 @@ fn solve_sweeps(jobs: Vec<SweepJob>, walls: &[Motion]) -> Vec<SolvedSweep> {
 }
 
 impl Stroke {
+    // Returns use the same timed arc as the outward stroke. Their only
+    // constraints are solid map geometry and the current shoulder position.
+    fn return_motion(
+        &self,
+        position: [f32; 2],
+        duration: &Scalar,
+        map: &Map,
+    ) -> Option<(ReturnPath, Frame)> {
+        let current = self.returning.as_ref()?;
+        let profile = sweep(self.strike.weapon);
+        let phase = (&current.phase - duration).max(0.into());
+        let index = (phase.sample() as usize).min(profile.pieces.len() - 1);
+        let begin = if index == 0 {
+            0.
+        } else {
+            profile.pieces[index - 1].end
+        };
+        let end = profile.pieces[index].end;
+        let fraction = &phase - &Scalar::from(index as i64);
+        let start = Scalar::from_sample(begin).unwrap();
+        let span = &Scalar::from_sample(end).unwrap() - &start;
+        let progress = &start + &(&span * &fraction);
+        let mut pose = profile.pose_at(self.aim, position, &progress);
+        if duration == &Scalar::from(0) {
+            pose.rotation = current.pose.rotation.clone();
+        }
+        let weapon = profile
+            .motion(self.aim, current.pose.clone(), pose.clone())
+            .ok()?;
+        if !super::physics::clear_terrain(weapon.body(), map) {
+            return None;
+        }
+        let (pivot, blade) = weapon.sample_world(&Time::at(1.into())).ok()?;
+        let frame = profile
+            .frame(
+                "Return",
+                progress.sample(),
+                pivot.map(|p| p.sample()),
+                blade,
+            )
+            .ok()?;
+        Some((ReturnPath { pose, phase }, frame))
+    }
+
     fn next_step(&self, position: [f32; 2]) -> SlashStep {
         let profile = sweep(self.strike.weapon);
         let index = self.piece;
@@ -789,14 +833,8 @@ impl Stroke {
         } else {
             profile.pieces[index - 1].end
         };
-        let (from, to) = if let Some(turnaround) = &self.returning {
-            (turnaround.clone(), profile.pose(self.aim, position, begin))
-        } else {
-            (
-                profile.pose(self.aim, self.origin, begin),
-                profile.pose(self.aim, position, piece.end),
-            )
-        };
+        let from = profile.pose(self.aim, self.origin, begin);
+        let to = profile.pose(self.aim, position, piece.end);
         SlashStep {
             profile,
             piece,
@@ -823,7 +861,11 @@ impl Stroke {
         let frame = step.sample_frame(weapon, time, phase, progress)?;
         self.origin = position;
         if returning {
-            self.returning = Some(weapon.body().pose(&time.exact_value()));
+            let fraction = time.exact_value();
+            self.returning = Some(ReturnPath {
+                pose: weapon.body().pose(&fraction),
+                phase: &Scalar::from(self.piece as i64) + &fraction,
+            });
         } else {
             self.piece += 1;
         }
@@ -922,7 +964,12 @@ impl Instance {
         if jobs.is_empty() {
             return;
         }
-        let walls: Vec<_> = self.walls().iter().map(Hitbox::motion).collect();
+        let walls: Vec<_> = self
+            .walls()
+            .iter()
+            .map(Hitbox::motion)
+            .chain(super::physics::weapon_limits(&self.map))
+            .collect();
         let mut active = BTreeMap::new();
         let mut timeline = Vec::new();
         let mut evaluated = std::collections::BTreeSet::new();
@@ -1036,6 +1083,21 @@ impl Instance {
                 body.combat.weapon = Default::default();
                 continue;
             };
+            // A slash whose initial pose already penetrates terrain cannot
+            // start a legal return. Reject it before publishing an active blade.
+            if stroke.piece == 0 {
+                let start = step
+                    .profile
+                    .motion(step.aim, step.from.clone(), step.from.clone());
+                if !start
+                    .is_ok_and(|weapon| super::physics::clear_terrain(weapon.body(), &self.map))
+                {
+                    body.combat
+                        .report(self.tick, stroke.strike.name, "blocked", None, 0);
+                    body.combat.weapon = Default::default();
+                    continue;
+                }
+            }
             blades.insert(attacker, Arc::clone(&weapon));
             jobs.push(SweepJob {
                 attacker,
@@ -1104,6 +1166,7 @@ impl Instance {
         }
         let combat = &mut self.entities.get_mut(&attacker).unwrap().body_mut().combat;
         let strike = stroke.strike;
+        let origin = stroke.origin;
         let Ok(frame) = stroke.advance(position, &step, &weapon, time) else {
             combat.report(self.tick, strike.name, "blocked", None, 0);
             combat.weapon = Default::default();
@@ -1119,6 +1182,23 @@ impl Instance {
             return;
         }
         state.fraction = Some(progress);
+        if let Some(time) = time {
+            let remaining = &Scalar::from(1) - &time.exact_value();
+            if remaining > Scalar::from(0)
+                && !state.advance_return(position, &self.map, &mut self.contacts, &remaining)
+            {
+                // Neither the returning nor the held blade fits at the
+                // requested shoulder. Stop the remaining movement at impact.
+                let fraction = time.exact_value().sample();
+                let impact = std::array::from_fn(|axis| {
+                    let start = f64::from(origin[axis]);
+                    (start + (f64::from(position[axis]) - start) * fraction) as f32
+                });
+                self.clip_shoulder(attacker, impact);
+            }
+        }
+        let combat = &mut self.entities.get_mut(&attacker).unwrap().body_mut().combat;
+        let state = &mut combat.weapon;
         if contacts.is_empty() {
             state.contact = Some("Clear".into());
             combat.report(self.tick, strike.name, "miss", None, 0);
@@ -1145,6 +1225,36 @@ impl Instance {
                 });
             }
         }
+    }
+
+    fn clip_shoulder(&mut self, id: u32, impact: [f32; 2]) {
+        let body = self.entities[&id].body();
+        let position = body.position;
+        // Other actors may already have moved into the space behind us.
+        // Only the movement collider checks those actors. The blade itself
+        // never tests them on the return.
+        let clear = body.can_occupy(&self.map, impact)
+            && super::physics::clear_step(
+                body.shape,
+                body.yaw,
+                position,
+                impact,
+                &self.map,
+                &self.entities,
+                Some(id),
+            );
+        let body = self.entities.get_mut(&id).unwrap().body_mut();
+        if !clear {
+            // A blocked shoulder cannot move back through a following actor.
+            // Finish the stroke without leaving a detached blade in the world.
+            body.combat.weapon.stroke = None;
+            body.combat.weapon.frame = None;
+            return;
+        }
+        body.position = impact;
+        let correction = f64::from(super::entity::distance(position, impact));
+        body.travel = (body.travel - correction).max(0.);
+        body.travel_speed = (body.travel_speed - correction * f64::from(TICK_HZ)).max(0.);
     }
 
     fn resolve_melee_group(&mut self, hits: &[MeleeHit]) {
@@ -1421,21 +1531,16 @@ mod tests {
             let mut hits = Vec::new();
             world.apply_sweep(
                 sweep,
-                Some(&Time::at(0.into())),
+                Some(&Time::at(Scalar::ratio(3, 4))),
                 vec![Contact::Body(second, vec![2]), obstruction],
                 &mut hits,
             );
             assert!(hits.is_empty());
             assert_eq!(world.entities[&second].body().combat.health.hp, 100);
-            assert!(world.entities[&first]
-                .body()
-                .combat
-                .weapon
-                .stroke
-                .as_ref()
-                .unwrap()
-                .returning
-                .is_some());
+            let state = &world.entities[&first].body().combat.weapon;
+            let path = state.stroke.as_ref().unwrap().returning.as_ref().unwrap();
+            assert_eq!(path.phase, Scalar::ratio(1, 2));
+            assert!(state.frame.as_ref().unwrap().progress < state.fraction.unwrap());
         }
     }
 
@@ -1466,6 +1571,53 @@ mod tests {
             let weapon = &world.entities[&id].body().combat.weapon;
             assert!(weapon.stroke.as_ref().unwrap().returning.is_some());
             assert!(weapon.contact.as_ref().unwrap().starts_with("Blade "));
+        }
+        // The returning blades can pass through each other without another
+        // clash or a second attack, even if a shoulder moves after contact.
+        let frame = world.entities[&first]
+            .body()
+            .combat
+            .weapon
+            .frame
+            .clone()
+            .unwrap();
+        world.knockback(first, [1., 0.], 0.25);
+        let body = world.entities[&first].body();
+        let shifted = body.combat.weapon.frame.as_ref().unwrap();
+        assert_eq!(shifted.progress, frame.progress);
+        assert_eq!(shifted.shoulder, shoulder(body.position, 0.));
+        assert_ne!(shifted.shoulder, frame.shoulder);
+        for _ in 0..6 {
+            world.step();
+            assert!(world.outgoing.is_empty());
+            assert_eq!(world.contacts.clashes, 0);
+            assert!(world.hits.is_empty());
+        }
+        assert!([first, second]
+            .iter()
+            .all(|id| !world.entities[id].body().combat.weapon.active()));
+    }
+
+    #[test]
+    fn a_blade_starting_inside_the_floor_or_map_edge_cannot_get_stuck() {
+        for (position, height) in [([-4., 1.], 0.), ([7.5, 1.], 1.2)] {
+            let (mut world, attacker, _) = duel();
+            let body = world.entities.get_mut(&attacker).unwrap().body_mut();
+            body.position = position;
+            body.character.as_mut().unwrap().equipment.right = Some(Gear::Sword);
+            world.act(
+                attacker,
+                Input::Attack(crate::world::orders::Attack::Melee(Some(Slash {
+                    yaw: 0.,
+                    height,
+                }))),
+            );
+            world.step();
+            world.step();
+            let combat = &world.entities[&attacker].body().combat;
+            assert!(!combat.weapon.active());
+            assert_eq!(combat.last_action.as_ref().unwrap().result, "blocked");
+            assert!(world.hits.is_empty());
         }
     }
 
