@@ -6,17 +6,24 @@ from browser_multiplayer import entity, wait_for
 
 def run(page, url):
     messages, actor = start(page, url)
+    canvas = page.locator("#viewport canvas")
+    canvas.focus()
+    page.wait_for_function("document.querySelector('#metrics').textContent.includes('Position')")
     page.mouse.move(500, 300)
     page.mouse.down()
     page.mouse.move(500, 550, steps=20)
     page.mouse.up()
+    canvas.focus()
 
     def position():
         return entity(messages, actor)["position"]
 
+    assert position() == [-20, 0, 16], position()
     page.keyboard.down("w")
     try:
-        wait_for(page, lambda: position()[2] <= 12)
+        wait_for(page, lambda: position()[2] <= 12, timeout_ms=15000)
+    except AssertionError as error:
+        raise AssertionError(f"Failed to reach the wall approach from spawn. Player at {position()}") from error
     finally:
         page.keyboard.up("w")
     wait_for(page, lambda: entity(messages, actor)["motion"]["speed"] == 0)
