@@ -34,7 +34,7 @@ impl Motion {
         (0..3).all(|axis| a[axis].0 <= b[axis].1 && b[axis].0 <= a[axis].1)
     }
 
-    fn bounds(&self) -> [(f64, f64); 3] {
+    pub fn bounds(&self) -> [(f64, f64); 3] {
         let normalize = |q: [f64; 4]| {
             let norm = q.into_iter().fold(0_f64, f64::hypot);
             q.map(|v| v / norm)

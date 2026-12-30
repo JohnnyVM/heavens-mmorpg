@@ -30,9 +30,7 @@ window.WebSocket = class extends Socket {
             if (message.type !== 'snapshot') return;
             const physics = message.debug.physics;
             if (message.paused) {
-                if (physics.comparison.pending === 0) {
-                    window.finalSample = {tick: message.tick, comparison: physics.comparison};
-                }
+                window.finalSample = {tick: message.tick};
                 return;
             }
             if (message.tick <= lastTick) return;
@@ -43,7 +41,7 @@ window.WebSocket = class extends Socket {
                 window.samples.push({
                     tick: message.tick, applied: tick, elapsed,
                     server: message.debug.tick_ms, actors: physics.actors,
-                    outgoing: physics.outgoing, comparison: physics.comparison,
+                    outgoing: physics.outgoing, contacts: physics.contacts,
                     hits: message.hits, entities: message.entities,
                 });
             });
@@ -113,15 +111,17 @@ def issue_orders(command, sample, fighters, fallen):
             # Remove defeated soldiers before their normal respawn timer expires.
             command("remove", alias=e["alias"])
             fallen.add(e["id"])
-    teams = {e["alias"].split("-")[0] for e in living}
+    # A surviving actor can lose the ability to fight before losing all HP.
+    teams = {e["alias"].split("-")[0] for e in living if bodies[e["id"]]["frame"]}
     if len(teams) <= 1:
-        assert teams, "Both teams were wiped out"
-        return teams.pop()
+        return teams.pop() if teams else "neither team"
 
     for soldier in living:
         npc = soldier["id"]
         alias, weapon = fighters[npc]
         actor = bodies[npc]
+        if not actor["frame"]:
+            continue
         if actor["solving"]:
             # Keep the sidestep through the first outgoing segment.
             continue
@@ -152,11 +152,21 @@ def check_battle(samples, fighters, final):
     solves = []
     outgoing = set()
     batches = set()
+    totals = Counter()
+    wounded = set()
     errors = []
     for index, sample in enumerate(samples):
         tick = sample["tick"]
         if tick != samples[0]["tick"] + index or sample.get("applied", tick) != tick:
             errors.append(f"Missed or skipped snapshot at tick {tick}")
+        totals.update(sample["contacts"])
+        if sample["contacts"]["sweeps"] != len(sample["outgoing"]):
+            errors.append(f"Missing live sweep at tick {tick}")
+        for entity in sample["entities"]:
+            for part in entity["parts"]:
+                assert 0 <= part["hp"] <= part["max_hp"]
+                if part["hp"] < part["max_hp"]:
+                    wounded.add((entity["id"], part["name"]))
         if sample["outgoing"]:
             batches.add(tick)
             for npc in sample["outgoing"]:
@@ -165,9 +175,9 @@ def check_battle(samples, fighters, final):
         for actor in sample["actors"]:
             npc = actor["id"]
             alias, weapon = fighters[npc]
-            assert actor["frame"]["blade"]["label"].lower() == weapon, alias
-            if (tick, npc) in outgoing:
-                assert actor["solve_ms"] is not None
+            if actor["frame"]:
+                assert actor["frame"]["blade"]["label"].lower() == weapon, alias
+            if (tick, npc) in outgoing and actor["solve_ms"] is not None:
                 solves.append(actor["solve_ms"])
             if actor["solving"]:
                 starts.setdefault(npc, (tick, actor["body"]["center"]))
@@ -182,31 +192,16 @@ def check_battle(samples, fighters, final):
         for hit in sample["hits"]:
             source, target = hit["source_id"], hit["target_id"]
             assert fighters[source][0].split("-")[0] != fighters[target][0].split("-")[0], hit
+            assert hit["parts"] and len(hit["parts"]) == len(set(hit["parts"])), hit
             hits.add((source, hit["tick"]))
     assert attacks == fighters.keys(), f"Missing attackers: {fighters.keys() - attacks}"
     assert moving == fighters.keys(), f"Stationary attacks: {fighters.keys() - moving}"
     assert hits and solves
-    counts = final["comparison"].copy()
-    differences = counts.pop("differences")
-    counts["revisions"] = sum(s["comparison"]["revisions"] for s in samples)
-    counts["peak_pending"] = max(s["comparison"]["pending"] for s in samples)
-    assert counts["candidates"] and counts["evaluations"]
-    print("Skeleton comparison", counts, flush=True)
+    assert totals["candidates"] and totals["evaluations"] and wounded
+    assert totals["sweeps"] == len(outgoing)
+    print("Live contacts", dict(totals), "batches", len(batches), "wounded parts", len(wounded), flush=True)
     if final["tick"] != samples[-1]["tick"]:
         errors.append(f"Missing live ticks before pause at tick {final['tick']}")
-    if counts["submitted"] != len(batches) or counts["completed"] != len(batches):
-        errors.append(f"Expected {len(batches)} comparison batches")
-    if counts["pending"] or counts["skipped"] or counts["failed"]:
-        errors.append("Incomplete comparison batches")
-    if counts["sweeps"] != len(outgoing) or counts["tick"] != max(batches):
-        errors.append(f"Expected {len(outgoing)} comparisons through tick {max(batches)}")
-    if len(differences) != counts["disagreements"] or Counter(d["cause"] for d in differences) != counts["causes"]:
-        errors.append("Missing disagreement details")
-    for difference in differences:
-        key = (difference["tick"], difference["attacker"])
-        if key not in outgoing:
-            errors.append(f"Disagreement without live sweep at {key}")
-        print("Difference", json.dumps(difference), flush=True)
     peaks = {"solver": max(solves), "server step": max(s["server"] for s in samples)}
     if "elapsed" in samples[0]:
         peaks["client frame"] = max(s["elapsed"] for s in samples)
@@ -245,11 +240,11 @@ def live_fight(command, fighters, portal, token):
         let last = -1;
         while (true) {
             const s = await client.waitFor(m => m.type === 'snapshot' &&
-                (m.paused ? last >= 0 && m.tick >= last && m.debug.physics.comparison.pending === 0
+                (m.paused ? last >= 0 && m.tick >= last
                           : m.tick > last), 180000);
             last = s.tick;
             console.log(JSON.stringify({tick: s.tick, paused: s.paused, server: s.debug.tick_ms,
-                actors: s.debug.physics.actors, comparison: s.debug.physics.comparison,
+                actors: s.debug.physics.actors, contacts: s.debug.physics.contacts,
                 outgoing: s.debug.physics.outgoing, entities: s.entities, hits: s.hits}));
         }
     """

@@ -61,7 +61,7 @@
 /time {"world":"test","instance":"lunge","args":"advance","ticks":1}
 /verify {"world":"test","instance":"lunge","alias":"roach","position":[-20,-2.67]}
 /time {"world":"test","instance":"lunge","args":"advance","ticks":2}
-/verify {"world":"test","instance":"lunge","alias":"roach","position":[-20,-3.17]}
+/verify {"world":"test","instance":"lunge","alias":"roach","position":[-20,-3.02]}
 /verify {"world":"test","instance":"lunge","alias":"hero","hp":91}
 
 # A rear dagger hit pushes the slime beyond lunge reach before it can attack.
@@ -116,23 +116,20 @@
 /move {"world":"test","instance":"archer_vs_soldier","alias":"soldier","forward":1,"strafe":0}
 /time {"world":"test","instance":"archer_vs_soldier","args":"advance","ticks":2}
 
-# The soldier reaches melee range and knocks the archer back with a sword strike.
+# An explicit sword height reaches the archer's arm rather than the gap
+# between the legs. The injury leaves the archer alive but unable to shoot.
 /move {"world":"test","instance":"archer_vs_soldier","alias":"soldier","forward":0,"strafe":0}
-/attack {"world":"test","instance":"archer_vs_soldier","alias":"soldier","kind":"melee"}
+/attack {"world":"test","instance":"archer_vs_soldier","alias":"soldier","kind":"melee","slash":{"yaw":3.14159265,"height":1.2}}
 /time {"world":"test","instance":"archer_vs_soldier","args":"advance","ticks":7}
 /verify {"world":"test","instance":"archer_vs_soldier","alias":"archer","hp":55,"position":[-20,2.1]}
 /verify {"world":"test","instance":"archer_vs_soldier","alias":"soldier","action":"melee","result":"hit"}
 
-# Two more shots, separated by the archer's cooldown, finish the duel.
+# Even after cooldown, a disabled arm prevents a bow attack.
 /draw {"world":"test","instance":"archer_vs_soldier","alias":"archer","angle":0,"strength":1}
 /attack {"world":"test","instance":"archer_vs_soldier","alias":"archer","kind":"double_shot","data":{"strength":1,"pitch":0}}
 /time {"world":"test","instance":"archer_vs_soldier","args":"advance","ticks":6}
-/verify {"world":"test","instance":"archer_vs_soldier","alias":"soldier","hp":20}
-/draw {"world":"test","instance":"archer_vs_soldier","alias":"archer","angle":0,"strength":1}
-/attack {"world":"test","instance":"archer_vs_soldier","alias":"archer","kind":"double_shot","data":{"strength":1,"pitch":0}}
-/time {"world":"test","instance":"archer_vs_soldier","args":"advance","ticks":1}
-/verify {"world":"test","instance":"archer_vs_soldier","alias":"soldier","hp":0}
-/verify {"world":"test","instance":"archer_vs_soldier","alias":"archer","hp":55,"action":"double_shot","result":"hit"}
+/verify {"world":"test","instance":"archer_vs_soldier","alias":"soldier","hp":60}
+/verify {"world":"test","instance":"archer_vs_soldier","alias":"archer","hp":55,"action":"double_shot","result":"blocked"}
 
 # Independent clocks and equivalent placement from commands
 /create {"world":"test","instance":"arena","item":"patrol","alias":"patrol","position":[8,-15],"route":[[8,-15],[18,-15],[18,5],[8,5]]}
@@ -164,7 +161,7 @@
 /control {"world":"test","instance":"arena","alias":"east","args":"release"}
 /time {"world":"test","instance":"arena","args":"advance","ticks":1}
 /verify {"world":"test","instance":"arena","alias":"hero","hp":91}
-/verify {"world":"test","instance":"arena","alias":"east","state":"attack","target":"hero"}
+/verify {"world":"test","instance":"arena","alias":"east","state":"chase","target":"hero"}
 
 # Facing another NPC from beyond conversation range
 /create {"world":"test","instance":"distant","item":"adventurer","alias":"visitor","position":[-20,16]}

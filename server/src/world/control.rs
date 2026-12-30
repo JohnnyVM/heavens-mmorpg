@@ -49,7 +49,11 @@ impl Instance {
     pub fn control_radius(&self, id: u32) -> f32 {
         let entity = &self.entities[&id];
         let body = entity.body();
-        if body.combat.health.hp == 0 || self.map.safe(body.position) || entity.kind().practice() {
+        if body.combat.health.hp == 0
+            || !body.parts.can_attack()
+            || self.map.safe(body.position)
+            || entity.kind().practice()
+        {
             return 0.;
         }
         if let Some(character) = &body.character {
@@ -112,6 +116,7 @@ impl Instance {
 
 impl Body {
     pub fn slowed_speed(&self, map: &Map, direction: Point, speed: f32) -> f32 {
+        let speed = speed * self.parts.movement_scale();
         let length = direction[0].hypot(direction[1]);
         if length == 0. {
             return speed;

@@ -373,7 +373,11 @@ pub(super) fn within_lunge(body: &Body, target: &Body) -> bool {
     let delta = super::shape::sub(target.position, start);
     let distance = delta[0].hypot(delta[1]);
     let reach = super::combat::LUNGE + 0.00001;
-    if distance > reach + body.shape.turn_radius() + target.shape.turn_radius() {
+    let radius = target.parts.kind().map_or_else(
+        || f64::from(target.shape.turn_radius()),
+        heavens_physics::skeleton::radius,
+    );
+    if f64::from(distance) > f64::from(reach + body.shape.turn_radius()) + radius {
         return false;
     }
     let yaw = (-delta[0]).atan2(-delta[1]);
@@ -381,17 +385,7 @@ pub(super) fn within_lunge(body: &Body, target: &Body) -> bool {
         start,
         super::shape::scale(super::shape::forward(yaw), reach),
     );
-    first_contact(
-        &motion(body.shape, start, yaw, end, yaw),
-        &motion(
-            target.shape,
-            target.position,
-            target.yaw,
-            target.position,
-            target.yaw,
-        ),
-    )
-    .is_some()
+    super::weapons::attack_contact(&motion(body.shape, start, yaw, end, yaw), target).is_some()
 }
 
 // Intersect the segment with both slabs, including a graze at a corner.
@@ -457,14 +451,26 @@ pub(super) fn sweep_body(
 ) -> (Point, Option<u32>) {
     let destination = forced_destination(body, map, super::shape::add(body.position, delta));
     let moving = motion(body.shape, body.position, body.yaw, destination, body.yaw);
+    let (time, id) = body_limit(body, map, entities, destination, &moving);
+    let pivot = moving.pose(&time.exact_value()).pivot;
+    (contact_position(body.position, &pivot), id)
+}
+
+fn body_limit(
+    body: &Body,
+    map: &Map,
+    entities: &Entities,
+    destination: Point,
+    moving: &Motion,
+) -> (Time, Option<u32>) {
     let mut first: Option<(Time, Option<u32>)> = None;
     let start = body.position;
     let reach = body.shape.turn_radius();
     for (id, other) in nearby_objects(map, entities, body.owner, start, destination, reach) {
-        let time = match first_entry(&moving, &other) {
+        let time = match first_entry(moving, &other) {
             Ok(Some(time)) => time,
             Ok(None) => {
-                let Some(t) = first_contact(&moving, &other) else {
+                let Some(t) = first_contact(moving, &other) else {
                     continue;
                 };
                 if t == Time::at(0.into()) {
@@ -472,16 +478,13 @@ pub(super) fn sweep_body(
                 }
                 t
             }
-            Err(_) => return (body.position, None),
+            Err(_) => return (Time::at(0.into()), None),
         };
         if first.as_ref().is_none_or(|(current, _)| time < *current) {
             first = Some((time, id));
         }
     }
-    first.map_or((destination, None), |(time, id)| {
-        let pivot = moving.pose(&time.exact_value()).pivot;
-        (contact_position(body.position, &pivot), id)
-    })
+    first.unwrap_or_else(|| (Time::at(1.into()), None))
 }
 
 // Search in XZ first. Walls precede actors so they win ties at the same time.
@@ -499,15 +502,71 @@ fn nearby_objects<'a>(
         .chain(nearby(entities, ignore, start, end, reach).map(|(id, actor)| (Some(id), actor)))
 }
 
-// Compare exact times across the whole tick. min_by keeps the first object on a tie.
-pub(super) fn first_box_contact<T>(
+pub(super) struct LungeHit {
+    pub target: u32,
+    pub parts: Vec<usize>,
+}
+
+// The collision hull limits displacement. Only a hit on an attached part
+// can deal damage, including a limb protruding beyond that hull.
+pub(super) fn lunge(
+    body: &Body,
+    map: &Map,
+    entities: &Entities,
+    delta: Point,
+) -> (Point, Option<LungeHit>) {
+    let destination = forced_destination(body, map, super::shape::add(body.position, delta));
+    let moving = motion(body.shape, body.position, body.yaw, destination, body.yaw);
+    let (limit, blocker) = body_limit(body, map, entities, destination, &moving);
+    let position = contact_position(body.position, &moving.pose(&limit.exact_value()).pivot);
+    let Some((time, Some(hit))) = attack_contact(map, entities, body.owner, &moving) else {
+        return (position, None);
+    };
+    if time <= limit {
+        return (
+            contact_position(body.position, &moving.pose(&time.exact_value()).pivot),
+            Some(hit),
+        );
+    }
+    // The first blocking actor can have a gap between its movement hull
+    // and its nearest part. The strike can reach that part without moving
+    // the attacker through the hull or striking a second actor behind it.
+    (position, (blocker == Some(hit.target)).then_some(hit))
+}
+
+// A wall wins an exact tie. Actor order only resolves ties between separate
+// targets of a single projectile or lunge. Tied parts of one actor all count.
+fn attack_contact(
+    map: &Map,
+    entities: &Entities,
+    ignore: Option<u32>,
     moving: &Motion,
-    objects: impl Iterator<Item = (T, Motion)>,
-) -> Option<(Time, T)> {
-    objects
-        .filter(|(_, hitbox)| moving.may_overlap(hitbox))
-        .filter_map(|(object, hitbox)| first_contact(moving, &hitbox).map(|time| (time, object)))
-        .min_by(|a, b| a.0.cmp(&b.0))
+) -> Option<(Time, Option<LungeHit>)> {
+    let mut first = map
+        .obstacles
+        .iter()
+        .filter_map(|wall| {
+            let wall = obstacle_motion(wall);
+            moving
+                .may_overlap(&wall)
+                .then(|| first_contact(moving, &wall))
+                .flatten()
+        })
+        .min()
+        .map(|time| (time, None));
+    for (&target, entity) in entities {
+        let body = entity.body();
+        if Some(target) == ignore || body.combat.health.hp == 0 {
+            continue;
+        }
+        let Some((time, parts)) = super::weapons::attack_contact(moving, body) else {
+            continue;
+        };
+        if first.as_ref().is_none_or(|(earliest, _)| time < *earliest) {
+            first = Some((time, Some(LungeHit { target, parts })));
+        }
+    }
+    first
 }
 
 const PROJECTILE_HALF_SIZE: f64 = 0.01;
@@ -530,6 +589,7 @@ fn projectile_hitbox(from: [f32; 3], to: [f32; 3]) -> Motion {
 pub(super) struct ProjectileContact {
     pub fraction: f32,
     pub target: Option<u32>,
+    pub parts: Vec<usize>,
 }
 
 // Ground and map edges use the projectile center and win ties with box contacts.
@@ -561,24 +621,23 @@ pub(super) fn projectile_contact(
     from: [f32; 3],
     to: [f32; 3],
 ) -> Option<ProjectileContact> {
-    let objects = nearby_objects(
-        map,
-        entities,
-        Some(source),
-        [from[0], from[2]],
-        [to[0], to[2]],
-        PROJECTILE_HALF_SIZE as f32,
-    );
     let hitbox = projectile_hitbox(from, to);
     let boundary = boundary_contact(map, from, to);
-    if let Some((time, target)) = first_box_contact(&hitbox, objects) {
+    if let Some((time, hit)) = attack_contact(map, entities, Some(source), &hitbox) {
         let fraction = time.exact_value().sample() as f32;
         if boundary.is_none_or(|edge| fraction < edge) {
-            return Some(ProjectileContact { fraction, target });
+            let (target, parts) =
+                hit.map_or((None, Vec::new()), |hit| (Some(hit.target), hit.parts));
+            return Some(ProjectileContact {
+                fraction,
+                target,
+                parts,
+            });
         }
     }
     boundary.map(|fraction| ProjectileContact {
         fraction,
         target: None,
+        parts: Vec::new(),
     })
 }

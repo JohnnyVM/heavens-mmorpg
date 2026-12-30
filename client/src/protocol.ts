@@ -1,4 +1,4 @@
-export const VERSION = 8;
+export const VERSION = 9;
 export type Role = 'player' | 'observer' | 'superuser';
 export type Position = [number, number, number];
 export type Choice = 'information' | 'another' | 'again' | 'invite' | 'buy_sword' | 'buy_longbow' | 'buy_wand' | 'exit';
@@ -38,6 +38,12 @@ export interface Motion {
     draw: BowDraw | null;
     gear: number;
 }
+export interface PartState {
+    name: string;
+    hp: number;
+    max_hp: number;
+    on_zero: 'disable' | 'stop' | 'block_attacks' | 'halve_speed' | 'remove';
+}
 export interface EntityState {
     id: number;
     level: number;
@@ -61,6 +67,9 @@ export interface EntityState {
     position: Position;
     yaw: number;
     motion: Motion;
+    movement_scale: number;
+    can_attack: boolean;
+    parts: PartState[];
     zone: string;
     safe_zone: boolean;
     hp: number;
@@ -115,21 +124,12 @@ export interface PhysicsFrame {
 export interface PhysicsDebug {
     walls: Hitbox[];
     outgoing: number[];
-    comparison: {
-        tick: number; submitted: number; completed: number; pending: number; failed: number; skipped: number;
+    contacts: {
         sweeps: number;
-        candidates: number; evaluations: number; disagreements: number; revisions: number;
-        causes: Record<string, number>;
-        differences: {
-            tick: number;
-            attacker: number;
-            live: string | null;
-            shadow: string[];
-            live_time: number | null;
-            shadow_time: number | null;
-            relation: 'earlier' | 'later' | 'equal' | 'live_only' | 'shadow_only';
-            cause: string;
-        }[];
+        candidates: number;
+        evaluations: number;
+        revisions: number;
+        clashes: number;
     };
     actors: {
         id: number;
@@ -152,7 +152,9 @@ export interface Snapshot {
     map_revision: number;
     entities: EntityState[];
     projectiles: { id: number; kind: string; position: Position; velocity: Position }[];
-    hits: { tick: number; source_id: number; target_id: number; amount: number; critical: boolean }[];
+    hits: {
+        tick: number; source_id: number; target_id: number; amount: number; critical: boolean; parts: string[];
+    }[];
     projectile_impacts: {
         id: number; source_id: number; kind: string; position: Position; velocity: Position; attached: Position | null; contact: boolean;
         tick: number; target_id: number | null; result: string; amount: number; critical: boolean;

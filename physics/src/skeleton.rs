@@ -1,7 +1,7 @@
 //! The browser and the server evaluate the same joint transforms.
 //! Collision queries use continuous box motions between the two poses.
 use crate::{Arm, Motion, Pose, Scalar, WeaponPose};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use std::f64::consts::FRAC_PI_2;
 use std::sync::LazyLock;
@@ -46,7 +46,7 @@ pub struct Part {
     boxes: Vec<Hitbox>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Response {
     Stop,
@@ -128,10 +128,10 @@ pub fn parts(kind: Kind) -> &'static [Part] {
 }
 
 /// Match a swept box to the part that owns it and its index within that part.
-pub fn hitbox_name(kind: Kind, mut index: usize) -> (&'static str, usize) {
-    for part in parts(kind) {
+pub fn hitbox_part(kind: Kind, mut index: usize) -> (usize, usize) {
+    for (part_index, part) in parts(kind).iter().enumerate() {
         if index < part.boxes.len() {
-            return (&part.name, index);
+            return (part_index, index);
         }
         index -= part.boxes.len();
     }

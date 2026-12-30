@@ -8,6 +8,7 @@ const shadow = new THREE.MeshBasicMaterial({
 });
 const circle = new THREE.CircleGeometry(1, 32);
 const sides = [-1, 1];
+const cockroachLegs = ['left_front', 'left_middle', 'left_back', 'right_front', 'right_middle', 'right_back'];
 
 export interface Prediction {
     forward: number;
@@ -137,6 +138,12 @@ export class Actor {
         if (this.joints.length) {
             this.root.position.copy(this.target);
             this.root.rotation.y = this.yaw;
+            if (state.type === 'cockroach') {
+                for (const [i, name] of cockroachLegs.entries()) {
+                    const leg = state.parts.find(part => part.name === name);
+                    this.joints[i].visible = leg?.on_zero !== 'remove' || leg.hp > 0;
+                }
+            }
             const equipment = state.motion.gear > 0 ? state.character?.change?.target : state.character?.equipment;
             this.bow = undefined;
             if (equipment) {
@@ -243,7 +250,7 @@ export class Actor {
     private predict(input: Prediction, seconds: number) {
         const { forward, strafe, yaw } = input;
         const magnitude = Math.hypot(forward, strafe);
-        const speed = 4.5 * Math.min(1, magnitude) * (this.state.slowed ? .5 : 1);
+        const speed = 4.5 * this.state.movement_scale * Math.min(1, magnitude) * (this.state.slowed ? .5 : 1);
         const travel = speed * seconds;
         const scale = magnitude ? travel / magnitude : 0;
         this.root.position.copy(this.target);
@@ -252,7 +259,7 @@ export class Actor {
         // A locked slash follows the shoulder's translation, not a new aim.
         this.root.rotation.y = this.frame && this.frame.phase !== 'Ready' ? this.yaw : yaw;
         const motion = this.state.motion;
-        const draw = this.bow ? input.draw : null;
+        const draw = this.bow && this.state.can_attack ? input.draw : null;
         this.setTransforms(this.transforms({ ...motion, distance: motion.distance + travel, speed, draw }));
         if (this.bow) this.drawBow(this.bow, draw?.strength ?? 0);
     }

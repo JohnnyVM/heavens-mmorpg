@@ -254,7 +254,9 @@ impl Time {
             return sign;
         }
         let mut time = self.clone();
-        for _ in 0..3 {
+        // Adjacent joints often produce distinct contacts closer than a
+        // display sample. Refine the exact bracket before computing a GCD.
+        for _ in 0..32 {
             time.refine();
             if let Some(sign) = poly.bounded_sign(&time.lo, &time.hi) {
                 return sign;
@@ -308,7 +310,7 @@ impl Ord for Time {
                 return Ordering::Greater;
             }
             match (&a.root, &b.root) {
-                (Some(p), Some(q)) if !checked_common && refinements >= 3 => {
+                (Some(p), Some(q)) if !checked_common && refinements >= 32 => {
                     let common = p.gcd(q);
                     let lo = std::cmp::max(&a.lo, &b.lo);
                     let hi = std::cmp::min(&a.hi, &b.hi);
