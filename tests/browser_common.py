@@ -18,7 +18,7 @@ def browser_options(description):
     return args
 
 
-def launch(playwright, options):
+def launch(playwright, options, *, capture_frames=False):
     flags = []
     if options.headless and sys.platform == "linux":
         # GitHub-hosted Linux runners use SwiftShader for WebGPU.
@@ -28,6 +28,10 @@ def launch(playwright, options):
             "--use-angle=swiftshader",
             "--use-webgpu-adapter=swiftshader",
         ]
+        if capture_frames:
+            # Compiling the WebGPU pipelines in software can exceed the GPU
+            # watchdog. The capture itself has a bounded presentation timeout.
+            flags.extend(["--disable-gpu-watchdog", "--enable-logging=stderr"])
     return playwright.chromium.launch(
         channel=options.channel, headless=options.headless, args=flags,
         executable_path=os.environ.get("CHROME_BIN"),
