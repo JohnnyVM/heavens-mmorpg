@@ -99,15 +99,18 @@ export class WorldRenderer {
         return WorldRenderer.load(renderer, display, map, report);
     }
 
-    private readonly maps = new Map<string, WorldRenderer>();
+    private readonly maps = new Map<string, Promise<WorldRenderer>>();
 
-    async loadMap(id: string) {
-        if (id === this.definition.id) return this;
+    loadMap(id: string): Promise<WorldRenderer> {
+        if (id === this.definition.id) return Promise.resolve(this);
         const cached = this.maps.get(id);
         if (cached) return cached;
-        const world = await WorldRenderer.load(this.renderer, this.display, id, () => {});
-        this.maps.set(id, world);
-        return world;
+        const loading = WorldRenderer.load(this.renderer, this.display, id, () => {}).catch(error => {
+            this.maps.delete(id);
+            throw error;
+        });
+        this.maps.set(id, loading);
+        return loading;
     }
 
     private static async load(renderer: THREE.WebGPURenderer, display: WorldDisplay, map: string, report: (message: string) => void) {
@@ -137,9 +140,6 @@ export class WorldRenderer {
     }
 
     apply(snapshot: Snapshot): void {
-        if (snapshot.map_id !== this.definition.id || snapshot.map_revision !== this.definition.revision) {
-            throw new Error('Server map revision does not match the loaded map.');
-        }
         this.updateRoutes(snapshot.debug?.routes ?? []);
         const previous = this.previous;
         this.previous = { tick: snapshot.tick, actor: snapshot.controlled_id, paused: snapshot.paused };

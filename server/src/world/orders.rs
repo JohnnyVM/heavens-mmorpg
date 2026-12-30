@@ -1,6 +1,9 @@
-use super::rpg::{Attribute, Class, Gear};
+use super::{
+    rpg::{Attribute, Class, Gear},
+    weapons::Slash,
+};
 use crate::{
-    command::PartyAction,
+    command::{PartyAction, Result},
     protocol::{AttackData, AttackKind, BowDraw, Choice},
 };
 
@@ -9,7 +12,6 @@ pub(super) enum Input {
     Move(f32, f32),
     Aim(f32),
     Draw(f32, Option<BowDraw>),
-    UseAttack(AttackKind, Option<AttackData>),
     Attack(Attack),
     Equip(Gear, bool),
     Spend(Attribute),
@@ -19,62 +21,116 @@ pub(super) enum Input {
     Choose(Choice),
 }
 
-#[derive(Debug)]
+#[derive(Clone, Copy, Debug)]
 pub(super) enum Attack {
-    Melee(Option<super::weapons::Slash>),
-    HeavyStrike(Option<super::weapons::Slash>),
-    Arrow {
+    Melee(Option<Slash>),
+    HeavyStrike(Option<Slash>),
+    Ranged {
         strength: f32,
         offset: f32,
         pitch: f32,
-        double: bool,
     },
-    Spell {
-        kind: AttackKind,
+    DoubleShot {
+        strength: f32,
         pitch: f32,
+    },
+    Bolt {
+        pitch: f32,
+        started_at_ms: u64,
+        duration_ms: u32,
+    },
+    FireBolt {
+        pitch: f32,
+        started_at_ms: u64,
+        duration_ms: u32,
+    },
+    Mend {
+        started_at_ms: u64,
+        duration_ms: u32,
+    },
+    GreaterMend {
         started_at_ms: u64,
         duration_ms: u32,
     },
 }
 
 impl Attack {
-    fn new(kind: AttackKind, data: Option<AttackData>) -> Option<Self> {
+    pub fn from_command(
+        kind: AttackKind,
+        data: Option<AttackData>,
+        slash: Option<Slash>,
+    ) -> Result<Self> {
+        if slash.is_some_and(|s| !super::valid_angle(s.yaw) || data.is_some()) {
+            return Err("invalid slash".into());
+        }
         match (kind, data) {
-            (AttackKind::Melee, None) => Some(Self::Melee(None)),
-            (AttackKind::HeavyStrike, None) => Some(Self::HeavyStrike(None)),
-            (kind, Some(data)) if data.valid_for(kind) => match kind {
-                AttackKind::Ranged => Some(Self::Arrow {
-                    strength: data.strength?,
-                    offset: data.offset?,
-                    pitch: data.pitch?,
-                    double: false,
-                }),
-                AttackKind::DoubleShot => Some(Self::Arrow {
-                    strength: data.strength?,
-                    offset: 0.,
-                    pitch: data.pitch?,
-                    double: true,
-                }),
-                kind => Some(Self::Spell {
-                    kind,
-                    pitch: data.pitch.unwrap_or(0.),
-                    started_at_ms: data.draw_started_at_ms?,
-                    duration_ms: data.draw_ms?,
-                }),
-            },
-            _ => None,
+            (AttackKind::Melee, None) => return Ok(Self::Melee(slash)),
+            (AttackKind::HeavyStrike, None) => return Ok(Self::HeavyStrike(slash)),
+            _ if slash.is_some() => return Err("invalid slash".into()),
+            _ => {}
+        }
+        let AttackData {
+            strength,
+            offset,
+            pitch,
+            draw_started_at_ms,
+            draw_ms,
+        } = data.ok_or("invalid attack data")?;
+        if strength.is_some_and(|v| !(0.1..=1.).contains(&v))
+            || offset.is_some_and(|v| !(-std::f32::consts::PI..=std::f32::consts::PI).contains(&v))
+            || pitch.is_some_and(|v| !(-1.5..=1.5).contains(&v))
+            || draw_ms.is_some_and(|ms| ms > 3000)
+        {
+            return Err("invalid attack data".into());
+        }
+        match (kind, strength, offset, pitch, draw_started_at_ms, draw_ms) {
+            (AttackKind::Ranged, Some(strength), Some(offset), Some(pitch), None, None) => {
+                Ok(Self::Ranged {
+                    strength,
+                    offset,
+                    pitch,
+                })
+            }
+            (AttackKind::DoubleShot, Some(strength), None, Some(pitch), None, None) => {
+                Ok(Self::DoubleShot { strength, pitch })
+            }
+            (AttackKind::Bolt, None, None, Some(pitch), Some(started_at_ms), Some(duration_ms)) => {
+                Ok(Self::Bolt {
+                    pitch,
+                    started_at_ms,
+                    duration_ms,
+                })
+            }
+            (
+                AttackKind::FireBolt,
+                None,
+                None,
+                Some(pitch),
+                Some(started_at_ms),
+                Some(duration_ms),
+            ) => Ok(Self::FireBolt {
+                pitch,
+                started_at_ms,
+                duration_ms,
+            }),
+            (AttackKind::Mend, None, None, None, Some(started_at_ms), Some(duration_ms)) => {
+                Ok(Self::Mend {
+                    started_at_ms,
+                    duration_ms,
+                })
+            }
+            (AttackKind::GreaterMend, None, None, None, Some(started_at_ms), Some(duration_ms)) => {
+                Ok(Self::GreaterMend {
+                    started_at_ms,
+                    duration_ms,
+                })
+            }
+            _ => Err("invalid attack data".into()),
         }
     }
 }
 
 impl Input {
-    pub fn validated(self) -> Option<Self> {
-        match self {
-            Input::UseAttack(kind, data) => Attack::new(kind, data).map(Input::Attack),
-            input => Some(input),
-        }
-    }
-
     fn replaces(&self, earlier: &Self) -> bool {
         use Input::*;
         match self {
@@ -88,15 +144,14 @@ impl Input {
             {
                 false
             }
-            Aim(_) => matches!(earlier, Aim(_) | UseAttack(..) | Attack(..)),
-            Draw(..) => matches!(earlier, Aim(_) | Draw(..) | UseAttack(..) | Attack(..)),
+            Aim(_) => matches!(earlier, Aim(_) | Attack(..)),
+            Draw(..) => matches!(earlier, Aim(_) | Draw(..) | Attack(..)),
             // A release can arrive in the same tick as the draw that authorizes it.
-            Attack(self::Attack::Arrow { .. }) => {
-                matches!(earlier, UseAttack(..) | Attack(..) | Equip(..) | Talk)
+            Attack(self::Attack::Ranged { .. } | self::Attack::DoubleShot { .. }) => {
+                matches!(earlier, Attack(..) | Equip(..) | Talk)
             }
-            Attack(..) | Equip(..) | Talk if matches!(earlier, Draw(..)) => true,
-            UseAttack(..) | Attack(..) | Equip(..) | Talk => {
-                matches!(earlier, UseAttack(..) | Attack(..) | Equip(..) | Talk)
+            Attack(..) | Equip(..) | Talk => {
+                matches!(earlier, Draw(..) | Attack(..) | Equip(..) | Talk)
             }
             Choose(_) => matches!(earlier, Choose(_)),
             Party(..) => matches!(earlier, Party(..)),

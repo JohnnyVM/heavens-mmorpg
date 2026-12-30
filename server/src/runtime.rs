@@ -1,7 +1,7 @@
 use crate::{
     command::{ClockAction, Command, Result, TimeArgs},
     protocol::{DebugState, Snapshot},
-    world::{Controller, Instance, Traveler, TICK_HZ},
+    world::{Controller, Crossing, CrossingResult, Instance, TICK_HZ},
 };
 use serde_json::{json, Value};
 use std::{
@@ -9,22 +9,24 @@ use std::{
     time::{Duration, Instant},
 };
 use tokio::{
-    sync::{broadcast, mpsc, oneshot, watch},
+    sync::{broadcast, mpsc, oneshot, watch, Mutex},
     time::{interval, MissedTickBehavior},
 };
 
 pub struct Frame {
     pub snapshot: Snapshot,
     pub debug: DebugState,
-    pub destinations: std::collections::BTreeMap<u32, String>,
+    pub destinations: std::collections::BTreeMap<u32, Crossing>,
     pub controlled: std::collections::BTreeMap<u32, u32>,
 }
 
 #[derive(Clone)]
 pub struct Runtime {
+    alias: Arc<str>,
+    state: Arc<Mutex<State>>,
     tx: mpsc::Sender<Request>,
+    publisher: std::sync::Weak<Publisher>,
     pub frames: watch::Receiver<Arc<Frame>>,
-    observers: broadcast::WeakSender<Arc<Frame>>,
 }
 
 struct Publisher {
@@ -32,18 +34,24 @@ struct Publisher {
     observers: broadcast::Sender<Arc<Frame>>,
 }
 
+pub(crate) enum Transfer {
+    Moved,
+    Stale,
+    Blocked {
+        source_tick: u64,
+        destination_revision: Option<u64>,
+    },
+}
+
 enum Request {
     Execute(Box<Command>, Controller, oneshot::Sender<Result<Value>>),
     Login(oneshot::Sender<Result<u32>>),
     Logout(u32),
-    Depart(u32, oneshot::Sender<Option<Traveler>>),
-    Arrive(Traveler, oneshot::Sender<Option<Traveler>>),
-    Restore(Traveler),
 }
 
 struct State {
     instance: Instance,
-    alias: String,
+    alias: Arc<str>,
     paused: bool,
     revision: u64,
     tick_ms: f64,
@@ -93,9 +101,10 @@ impl State {
 
 impl Runtime {
     pub fn start(alias: String, instance: Instance) -> Self {
-        let mut state = State {
+        let alias: Arc<str> = alias.into();
+        let state = State {
             instance,
-            alias,
+            alias: alias.clone(),
             paused: true,
             revision: 0,
             tick_ms: 0.,
@@ -103,25 +112,31 @@ impl Runtime {
         let (tx, mut rx) = mpsc::channel(256);
         let (latest, frames) = watch::channel(state.frame());
         let (observers, _) = broadcast::channel(32);
+        let publisher = Arc::new(Publisher { latest, observers });
+        let state = Arc::new(Mutex::new(state));
         let runtime = Self {
+            alias,
+            state: state.clone(),
             tx,
+            publisher: Arc::downgrade(&publisher),
             frames,
-            observers: observers.downgrade(),
         };
-        let publisher = Publisher { latest, observers };
         tokio::spawn(async move {
             let mut clock = interval(Duration::from_millis(1000 / TICK_HZ as u64));
             clock.set_missed_tick_behavior(MissedTickBehavior::Delay);
             loop {
+                let paused = state.lock().await.paused;
                 let request = tokio::select! {
                     biased;
-                    _ = clock.tick(), if !state.paused => {
+                    _ = clock.tick(), if !paused => {
+                        let mut state = state.lock().await;
                         state.step();
                         state.publish(&publisher);
                         continue;
                     }
                     request = rx.recv() => request,
                 };
+                let mut state = state.lock().await;
                 match request {
                     None => break,
                     Some(Request::Login(sender)) => {
@@ -137,27 +152,6 @@ impl Runtime {
                             state.publish(&publisher);
                         }
                     }
-                    Some(Request::Depart(id, sender)) => {
-                        let traveler = state.instance.depart(id);
-                        if traveler.is_some() {
-                            state.publish(&publisher);
-                        }
-                        if let Err(Some(traveler)) = sender.send(traveler) {
-                            state.instance.restore(traveler);
-                            state.publish(&publisher);
-                        }
-                    }
-                    Some(Request::Arrive(traveler, sender)) => {
-                        let rejected = state.instance.arrive(traveler, state.paused).err();
-                        if rejected.is_none() {
-                            state.publish(&publisher);
-                        }
-                        let _ = sender.send(rejected);
-                    }
-                    Some(Request::Restore(traveler)) => {
-                        state.instance.restore(traveler);
-                        state.publish(&publisher);
-                    }
                     Some(Request::Logout(id)) => {
                         state.instance.logout(id);
                         state.publish(&publisher);
@@ -172,7 +166,7 @@ impl Runtime {
                                 }
                                 result.map(|value| (value, true))
                             }
-                            command => state.instance.execute(command, controller, state.paused),
+                            command => state.instance.execute(command, controller, paused),
                         };
                         let _ = sender.send(result.map(|(value, changed)| {
                             if changed {
@@ -186,9 +180,8 @@ impl Runtime {
         });
         runtime
     }
-
     pub fn subscribe(&self) -> Option<broadcast::Receiver<Arc<Frame>>> {
-        Some(self.observers.upgrade()?.subscribe())
+        Some(self.publisher.upgrade()?.observers.subscribe())
     }
 
     pub async fn execute(&self, command: Command, controller: Controller) -> Result<Value> {
@@ -207,25 +200,68 @@ impl Runtime {
             .map_err(|_| "instance closed")?;
         rx.await.map_err(|_| "instance closed")?
     }
-    pub async fn transfer(&self, user: u32, destination: &Runtime) -> bool {
-        let (tx, rx) = oneshot::channel();
-        if self.tx.send(Request::Depart(user, tx)).await.is_err() {
-            return false;
-        }
-        let Ok(Some(traveler)) = rx.await else {
-            return false;
+    pub(crate) async fn transfer(
+        &self,
+        user: u32,
+        crossing: &Crossing,
+        destination: Option<&Runtime>,
+        first_attempt: bool,
+    ) -> Transfer {
+        let Some(publisher) = self.publisher.upgrade() else {
+            return Transfer::Stale;
         };
-        let (tx, rx) = oneshot::channel();
-        let rejected = match destination.tx.send(Request::Arrive(traveler, tx)).await {
-            Ok(()) => rx.await.ok().flatten(),
-            Err(mpsc::error::SendError(Request::Arrive(traveler, _))) => Some(traveler),
-            Err(_) => unreachable!(),
+        let Some(destination) = destination
+            .filter(|next| next.alias != self.alias && next.alias.as_ref() == crossing.destination)
+        else {
+            let mut source = self.state.lock().await;
+            return match source.instance.block_crossing(user, crossing) {
+                CrossingResult::Blocked => {
+                    if first_attempt {
+                        source.publish(&publisher);
+                    }
+                    Transfer::Blocked {
+                        source_tick: source.instance.tick(),
+                        destination_revision: None,
+                    }
+                }
+                CrossingResult::Stale => Transfer::Stale,
+                CrossingResult::Moved => {
+                    unreachable!("a missing destination cannot accept a crossing")
+                }
+            };
         };
-        if let Some(traveler) = rejected {
-            let _ = self.tx.send(Request::Restore(traveler)).await;
-            return false;
+
+        let Some(target_publisher) = destination.publisher.upgrade() else {
+            return Transfer::Stale;
+        };
+        // Opposing crossings take the same locks in the same order.
+        let (mut source, mut target) = if self.alias < destination.alias {
+            (self.state.lock().await, destination.state.lock().await)
+        } else {
+            let target = destination.state.lock().await;
+            (self.state.lock().await, target)
+        };
+        let paused = target.paused;
+        match source
+            .instance
+            .cross(user, crossing, &mut target.instance, paused)
+        {
+            CrossingResult::Moved => {
+                source.publish(&publisher);
+                target.publish(&target_publisher);
+                Transfer::Moved
+            }
+            CrossingResult::Stale => Transfer::Stale,
+            CrossingResult::Blocked => {
+                if first_attempt {
+                    source.publish(&publisher);
+                }
+                Transfer::Blocked {
+                    source_tick: source.instance.tick(),
+                    destination_revision: Some(target.revision),
+                }
+            }
         }
-        true
     }
 
     pub async fn logout(&self, id: u32) {
