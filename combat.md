@@ -54,7 +54,7 @@ A damaging physical hit pushes a surviving target **10 cm per point of effective
 | Longbow | 10 × draw fraction | 1 m at full draw |
 | Monster | Monster Strength minus target Strength, minimum 0 | 20 cm at a difference of 2 |
 
-Double Shot pushes once. A pushed monster delays ordinary pursuit for 300 ms. A strike during an attack moves the monster from its current position. It completes the remaining attack motion from there. Player hits resolve before monster lunges on the same tick.
+Double Shot pushes once. A pushed monster delays ordinary pursuit for 300 ms. After simultaneous melee hits resolve, the server recalculates the remaining outward contacts for each displaced actor. The actual displacement moves the actor's hitboxes and any active blade. A blocked push leaves the path unchanged. Player hits resolve before monster lunges on the same tick.
 
 ## Monster attack cycle
 

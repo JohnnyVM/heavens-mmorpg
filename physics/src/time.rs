@@ -247,6 +247,9 @@ impl Time {
     }
 
     pub(crate) fn sign(&self, poly: &Poly) -> Ordering {
+        if self.root.is_none() {
+            return poly.value(&self.lo).sign();
+        }
         if self.root.as_deref() == Some(poly) {
             return Ordering::Equal;
         }

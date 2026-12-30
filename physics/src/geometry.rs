@@ -557,14 +557,22 @@ fn candidates(axes: &[Projection]) -> Vec<Time> {
 /// Find the first intersection without solving the entire overlap interval.
 pub fn first_contact(a: &Motion, b: &Motion) -> Option<Time> {
     let axes = projections(a, b, false)?;
-    first_touch(&axes)
+    first_touch(&axes, Time::at(0.into()))
 }
 
-fn first_touch(axes: &[Projection]) -> Option<Time> {
-    let mut time = Time::at(0.into());
-    // A separating axis excludes all earlier contacts up to its next
-    // zero. Check the other axes there, isolating their roots only if
-    // they still separate the boxes.
+/// Find the first intersection in the closed interval [start, 1] on the
+/// original motion timeline. Existing overlap counts as contact at start.
+pub fn first_contact_from(a: &Motion, b: &Motion, start: &Time) -> Option<Time> {
+    if start < &Time::at(0.into()) || start > &Time::at(1.into()) {
+        return None;
+    }
+    let axes = projections(a, b, false)?;
+    first_touch(&axes, start.clone())
+}
+
+fn first_touch(axes: &[Projection], mut time: Time) -> Option<Time> {
+    // A separating axis excludes contact from the current time until its
+    // next zero. Only isolate roots for axes that still separate the boxes.
     let mut cuts = vec![None; axes.len()];
     while let Some(i) = axes.iter().position(|axis| axis.gap_sign(&time).is_gt()) {
         let times = cuts[i].get_or_insert_with(|| {
@@ -615,6 +623,19 @@ pub(crate) struct WallHit {
     pub normals: Vec<Vector>,
 }
 
+/// Test a return or translation without computing the impact time or normal
+/// when the final pose already proves that the path enters the obstacle.
+pub fn clear_path(body: &Motion, wall: &Motion) -> bool {
+    let Some(axes) = projections(body, wall, true) else {
+        return true;
+    };
+    let end = Time::at(1.into());
+    if axes.iter().all(|axis| axis.penetration(&end)) {
+        return false;
+    }
+    matches!(wall_entry(&axes, false), Ok(None))
+}
+
 /// A slash stops at first touch, including a graze. During return only
 /// entry into the interior blocks movement. Persistent face contact and
 /// separation are legal, even if a segment starts on the wall.
@@ -626,7 +647,11 @@ pub(crate) fn wall_hit(
     let Some(axes) = projections(body, wall, !outward) else {
         return Ok(None);
     };
-    let Some(first) = first_touch(&axes) else {
+    Ok(wall_entry(&axes, outward)?.map(|time| impact(&axes, time)))
+}
+
+fn wall_entry(axes: &[Projection], outward: bool) -> Result<Option<Time>, &'static str> {
+    let Some(first) = first_touch(axes, Time::at(0.into())) else {
         return Ok(None);
     };
     let inside = |t: &Time| axes.iter().all(|axis| axis.penetration(t));
@@ -638,13 +663,13 @@ pub(crate) fn wall_hit(
         // Inspect the signs immediately to the right of zero before
         // isolating every possible contact for the rest of the segment.
         if axes.iter().all(|axis| axis.enters_at_start(&first)) {
-            return Ok(Some(impact(&axes, first)));
+            return Ok(Some(first));
         }
     } else if outward {
         // A fresh hit ends the slash even on a graze.
-        return Ok(Some(impact(&axes, first)));
+        return Ok(Some(first));
     }
-    let times = candidates(&axes);
+    let times = candidates(axes);
     let touches = |t: &Time| axes.iter().all(|axis| !axis.gap_sign(t).is_gt());
     for (i, time) in times.iter().enumerate() {
         if !touches(time) {
@@ -657,7 +682,7 @@ pub(crate) fn wall_hit(
         if !(entering || fresh) {
             continue;
         }
-        return Ok(Some(impact(&axes, time.clone())));
+        return Ok(Some(time.clone()));
     }
     Ok(None)
 }

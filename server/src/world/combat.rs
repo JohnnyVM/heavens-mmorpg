@@ -794,6 +794,16 @@ impl Instance {
     }
 
     pub(super) fn knockback(&mut self, id: u32, direction: Point, distance: f32) {
+        self.knockback_with(id, direction, distance, |_, _| true);
+    }
+
+    pub(super) fn knockback_with(
+        &mut self,
+        id: u32,
+        direction: Point,
+        distance: f32,
+        allows_push: impl FnOnce(&Map, Point) -> bool,
+    ) {
         let length = direction[0].hypot(direction[1]);
         let target = &self.entities[&id];
         let body = target.body();
@@ -810,7 +820,10 @@ impl Instance {
         let mut entity = self.entities.remove(&id).unwrap();
         let body = entity.body_mut();
         let position = body.sweep(&self.map, &self.entities, delta).0;
-        if body.combat.weapon.shift_return(position, &self.map) {
+        if position != body.position
+            && allows_push(&self.map, position)
+            && body.combat.weapon.shift_after_push(position, &self.map)
+        {
             body.move_to(position);
         }
         body.combat.pushed_until = self.tick + PUSH_DELAY;

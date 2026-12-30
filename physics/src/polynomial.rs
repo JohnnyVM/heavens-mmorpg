@@ -64,7 +64,12 @@ impl Poly {
     }
 
     pub fn sub(&self, other: &Self) -> Self {
-        self.add(&other.scale(&(-1).into()))
+        let mut terms = self.0.clone();
+        terms.resize(terms.len().max(other.0.len()), 0.into());
+        for (term, subtrahend) in terms.iter_mut().zip(&other.0) {
+            *term = &*term - subtrahend;
+        }
+        Self::new(terms)
     }
 
     pub fn scale(&self, factor: &Scalar) -> Self {

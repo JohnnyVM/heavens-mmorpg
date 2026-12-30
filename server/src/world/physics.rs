@@ -3,7 +3,9 @@ use super::{
     shape::{Point, Shape},
     AreaKind, Map, Rect,
 };
-use heavens_physics::{first_contact, first_entry, slide, Motion, Pose, Scalar, Time, Vector};
+use heavens_physics::{
+    clear_path, first_contact, first_entry, slide, Motion, Pose, Scalar, Time, Vector,
+};
 
 fn vector(values: [f64; 3]) -> Vector {
     values.map(|value| Scalar::from_sample(value).expect("finite world coordinate"))
@@ -66,7 +68,7 @@ pub(super) fn clear_terrain(moving: &Motion, map: &Map) -> bool {
         {
             continue;
         }
-        if !matches!(first_entry(moving, &obstacle_motion(wall)), Ok(None)) {
+        if !clear_path(moving, &obstacle_motion(wall)) {
             return false;
         }
     }
@@ -81,7 +83,7 @@ pub(super) fn clear_terrain(moving: &Motion, map: &Map) -> bool {
     }
     weapon_limits(map)
         .iter()
-        .all(|wall| !moving.may_overlap(wall) || matches!(first_entry(moving, wall), Ok(None)))
+        .all(|wall| !moving.may_overlap(wall) || clear_path(moving, wall))
 }
 
 // The same floor and perimeter constrain both directions of the stroke.

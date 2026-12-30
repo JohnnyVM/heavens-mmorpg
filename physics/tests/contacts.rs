@@ -1,6 +1,6 @@
 use heavens_physics::{
-    contacts, first_contacts, first_entry, Arm, Motion, Pose, Scalar, Time, Vector, WeaponMotion,
-    WeaponPose,
+    clear_path, contacts, first_contact_from, first_contacts, first_entry, Arm, Motion, Pose,
+    Scalar, Time, Vector, WeaponMotion, WeaponPose,
 };
 
 fn vector(x: i64, y: i64, z: i64) -> Vector {
@@ -77,6 +77,41 @@ fn arc() {
     assert_eq!(hits[0].start, Time::at(&midpoint - &offset));
     assert_eq!(hits[1].start, Time::at(&midpoint + &offset));
     assert!(hits.iter().all(|hit| hit.start == hit.end));
+    // Starting between the two grazes must find the second one at its
+    // original time, even when the first contact was an isolated root.
+    assert_eq!(
+        first_contact_from(&blade, &wall, &at(1, 2)),
+        Some(hits[1].start.clone())
+    );
+    assert_eq!(
+        first_contact_from(&blade, &wall, &hits[1].start),
+        Some(hits[1].start.clone())
+    );
+}
+
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+fn contact_from_keeps_tick_time_and_includes_existing_overlap() {
+    let path = Motion::segment(vector(0, 0, 0), vector(8, 0, 0));
+    let target = stationary(vector(4, 0, 0), vector(1, 1, 1));
+    // The point is inside the box from 3/8 through 5/8.
+    assert_eq!(
+        first_contact_from(&path, &target, &at(1, 4)),
+        Some(at(3, 8))
+    );
+    assert_eq!(
+        first_contact_from(&path, &target, &at(1, 2)),
+        Some(at(1, 2))
+    );
+    assert_eq!(
+        first_contact_from(&path, &target, &at(5, 8)),
+        Some(at(5, 8))
+    );
+    assert_eq!(first_contact_from(&path, &target, &at(3, 4)), None);
+    let endpoint = stationary(vector(9, 0, 0), vector(1, 1, 1));
+    assert_eq!(
+        first_contact_from(&path, &endpoint, &at(1, 1)),
+        Some(at(1, 1))
+    );
 }
 
 #[cfg_attr(not(target_arch = "wasm32"), test)]
@@ -473,6 +508,10 @@ fn initial_wall_contact_distinguishes_entry_from_retreat() {
     let start = pose(vector(0, 0, 0), 0, 0, 0);
     let moving =
         |end: Pose| Motion::new(vector(1, 1, 1), vector(0, 0, 0), start.clone(), end).unwrap();
+    assert!(!clear_path(&moving(pose(vector(0, 0, 0), 0, 1, 0)), &wall));
+    assert!(clear_path(&moving(pose(vector(-2, 0, 0), 0, 1, 0)), &wall));
+    assert!(clear_path(&moving(pose(vector(0, 1, 0), 0, 0, 0)), &wall));
+    assert!(!clear_path(&moving(pose(vector(4, 0, 0), 0, 0, 0)), &wall));
     assert_eq!(
         first_entry(&moving(pose(vector(0, 0, 0), 0, 1, 0)), &wall),
         Ok(Some(at(0, 1)))
@@ -508,6 +547,7 @@ fn persistent_and_invalid() {
 #[no_mangle]
 pub fn check_contacts() {
     arc();
+    contact_from_keeps_tick_time_and_includes_existing_overlap();
     grazing();
     order_and_ties();
     reverse_at_contact();
