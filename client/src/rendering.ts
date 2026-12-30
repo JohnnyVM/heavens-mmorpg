@@ -3,7 +3,6 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import type { MapDefinition, PhysicsFrame, Rect, Snapshot } from './protocol';
 import { Actor } from './actor';
 import { PhysicsOverlay } from './physics';
-import { hands } from './models';
 import { decorate } from './terrain';
 import { loadWorldDisplay, type WorldDisplay } from './world-display';
 
@@ -111,8 +110,6 @@ export class WorldRenderer {
             this.daylight.position.set(Math.round(x / 8) * 8, 0, Math.round(z / 8) * 8);
             this.daylight.updateMatrixWorld();
         };
-        camera.add(...hands);
-        for (const hand of hands) hand.visible = false;
     }
 
     apply(snapshot: Snapshot): void {
@@ -293,8 +290,6 @@ export class WorldRenderer {
             }
         }
         const blend = this.display.display_blend(dt);
-        let showHands = false;
-        let showRightHand = false;
         for (const [id, visual] of this.entities) {
             const position = visual.root.position;
             const distance = position.distanceTo(visual.target);
@@ -308,14 +303,8 @@ export class WorldRenderer {
             }
             const local = firstPerson && id === playerId;
             visual.animate(dt, distance * blend / Math.max(dt, 0.001), local, local && drawing);
-            if (local && visual.root.visible && visual.isAdventurer) {
-                showHands = true;
-                showRightHand = !visual.pose;
-            }
             this.markers.get(id)!.visible = this.showMarkers;
         }
-        hands[0].visible = showHands;
-        hands[1].visible = showRightHand;
     }
 
     position(id: number | null): THREE.Vector3 | undefined {
@@ -371,7 +360,6 @@ export class WorldRenderer {
         this.zones.clear();
         for (const visual of this.entities.values()) visual.dispose();
         this.markers.clear();
-        for (const hand of hands) hand.visible = false;
         this.entities.clear();
         this.updateRoutes([]);
         this.debug(false, false);
