@@ -256,6 +256,8 @@ fn grazing() {
     assert_eq!(hits.len(), 1);
     assert_eq!(hits[0].start, at(1, 2));
     assert_eq!(hits[0].end, at(1, 2));
+    assert_eq!(first_contact_from(&blade, &wall, &at(1, 3)), Some(at(1, 2)));
+    assert_eq!(first_contact_from(&blade, &wall, &at(2, 3)), None);
     let miss = stationary(
         [
             &Scalar::from(6) + &Scalar::ratio(1, 1_000_000_000),

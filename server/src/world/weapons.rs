@@ -8,6 +8,7 @@ use super::{
 use heavens_physics::{
     first_contact_from, skeleton, Arm, Motion, Pose, Scalar, Time, Vector, WeaponMotion, WeaponPose,
 };
+use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::sync::{Arc, LazyLock, OnceLock};
@@ -602,11 +603,15 @@ impl SweepTarget {
 
     fn evaluate_boxes(&self) -> Vec<Motion> {
         if let Some((previous, time, delta)) = &self.previous {
-            let mut boxes = previous
-                .boxes()
-                .iter()
-                .map(|shape| shape.translated(delta))
-                .collect::<Vec<_>>();
+            let mut boxes = if delta == &vector([0.; 3]) {
+                previous.boxes().to_vec()
+            } else {
+                previous
+                    .boxes()
+                    .iter()
+                    .map(|shape| shape.translated(delta))
+                    .collect()
+            };
             if let Some(kind) = self.kind {
                 if previous.blade.is_some() && self.blade.is_none() || previous.ready != self.ready
                 {
@@ -653,15 +658,24 @@ impl SweepTarget {
 impl SweepTarget {
     // A removable part can disappear before a later stroke reaches it.
     // Keep later contacts with other parts of the same actor available.
-    fn contacts(&self, moving: &Motion, start: &Time) -> Vec<(Time, Option<usize>)> {
+    fn contacts(&self, moving: &Motion, start: &Time, changed_only: bool) -> Vec<(Time, usize)> {
         let mut contacts = Vec::new();
+        let bounds = moving.bounds();
         for (index, shape) in self.boxes().iter().enumerate() {
+            if changed_only && !shape.revised_at(start) {
+                continue;
+            }
             let part = self.kind.map(|kind| skeleton::hitbox_part(kind, index).0);
-            if part.is_some_and(|i| !self.attached[i]) || !moving.may_overlap(shape) {
+            if part.is_some_and(|i| !self.attached[i])
+                || bounds
+                    .iter()
+                    .zip(shape.bounds())
+                    .any(|(&(lo, hi), (a, b))| hi < a || b < lo)
+            {
                 continue;
             }
             if let Some(time) = first_contact_from(moving, shape, start) {
-                contacts.push((time, part));
+                contacts.push((time, index));
             }
         }
         contacts.sort_by(|a, b| a.0.cmp(&b.0));
@@ -669,13 +683,14 @@ impl SweepTarget {
     }
 
     fn contact(&self, moving: &Motion) -> Option<(Time, Vec<usize>)> {
-        let contacts = self.contacts(moving, &Time::at(0.into()));
+        let contacts = self.contacts(moving, &Time::at(0.into()), false);
         let first = &contacts.first()?.0;
         let mut parts = Vec::new();
-        for (_, part) in contacts.iter().take_while(|(time, _)| time == first) {
-            if let Some(index) = part {
-                if !parts.contains(index) {
-                    parts.push(*index);
+        for (_, index) in contacts.iter().take_while(|(time, _)| time == first) {
+            if let Some(kind) = self.kind {
+                let part = skeleton::hitbox_part(kind, *index).0;
+                if !parts.contains(&part) {
+                    parts.push(part);
                 }
             }
         }
@@ -823,7 +838,8 @@ struct SweepJob {
 enum Contact {
     Wall(usize),
     Blade(u32),
-    Body(u32, Vec<usize>),
+    // Keep the box index until impact. Only some joints may change path.
+    Body(u32, usize),
 }
 
 // Each pair is evaluated once. Keep later candidates until we know which
@@ -920,9 +936,10 @@ impl SolvedSweep {
             }
             if target.overlaps(min, max) {
                 self.candidates += 1;
-                for (time, part) in target.contacts(blade, start) {
-                    self.events
-                        .push((time, Contact::Body(target.id, part.into_iter().collect())));
+                let changed_only =
+                    !moved_attacker && moved.is_some_and(|ids| ids[&target.id] == [0.; 2]);
+                for (time, index) in target.contacts(blade, start, changed_only) {
+                    self.events.push((time, Contact::Body(target.id, index)));
                 }
             }
         }
@@ -934,16 +951,9 @@ fn solve_sweeps(jobs: Vec<SweepJob>, walls: &[Motion]) -> Vec<SolvedSweep> {
     if jobs.len() <= 1 {
         return jobs.into_iter().map(|job| job.solve(walls)).collect();
     }
-    std::thread::scope(|scope| {
-        let workers: Vec<_> = jobs
-            .into_iter()
-            .map(|job| scope.spawn(|| job.solve(walls)))
-            .collect();
-        workers
-            .into_iter()
-            .map(|worker| worker.join().unwrap())
-            .collect()
-    })
+    // Reuse the pool across ticks and contact groups. Indexed collection
+    // keeps the original actor order regardless of worker completion order.
+    jobs.into_par_iter().map(|job| job.solve(walls)).collect()
 }
 
 impl Stroke {
@@ -1185,26 +1195,21 @@ impl Instance {
                         self.contacts.clashes += 1;
                     }
                     Contact::Blade(_) => {}
-                    Contact::Body(target, parts) => {
+                    Contact::Body(target, index) => {
                         let body = self.entities[target].body();
+                        let part = body
+                            .parts
+                            .kind()
+                            .map(|kind| skeleton::hitbox_part(kind, *index).0);
                         if body.combat.health.hp == 0
-                            || parts.iter().any(|&part| !body.parts.attached(part))
+                            || part.is_some_and(|part| !body.parts.attached(part))
                         {
                             continue;
                         }
-                        let group = contacts.entry(*attacker).or_default();
-                        if let Some(Contact::Body(_, existing)) = group
-                            .iter_mut()
-                            .find(|c| matches!(c, Contact::Body(id, _) if id == target))
-                        {
-                            for &part in parts {
-                                if !existing.contains(&part) {
-                                    existing.push(part);
-                                }
-                            }
-                        } else {
-                            group.push(Contact::Body(*target, parts.clone()));
-                        }
+                        contacts
+                            .entry(*attacker)
+                            .or_default()
+                            .push(Contact::Body(*target, *index));
                     }
                     Contact::Wall(index) => contacts
                         .entry(*attacker)
@@ -1271,14 +1276,6 @@ impl Instance {
         time: &Time,
         revised: &BTreeMap<u32, [f64; 2]>,
     ) {
-        timeline.retain(|(_, attacker, event)| {
-            active.contains_key(attacker)
-                && !revised.contains_key(attacker)
-                && match event {
-                    Contact::Wall(_) => true,
-                    Contact::Body(id, _) | Contact::Blade(id) => !revised.contains_key(id),
-                }
-        });
         let mut targets = BTreeMap::new();
         for sweep in active.values() {
             for target in &sweep.job.targets {
@@ -1295,36 +1292,48 @@ impl Instance {
                 }
             }
         }
+        // A stationary reversal leaves other joints on their original
+        // trajectories. Preserve those events, including later body hits.
+        timeline.retain(|(_, attacker, event)| {
+            active.contains_key(attacker)
+                && !revised.contains_key(attacker)
+                && match event {
+                    Contact::Wall(_) => true,
+                    Contact::Blade(id) => !revised.contains_key(id),
+                    Contact::Body(id, index) => revised.get(id).is_none_or(|delta| {
+                        *delta == [0.; 2] && !targets[id].boxes()[*index].revised_at(time)
+                    }),
+                }
+        });
         // Reuse shared target poses and commit results in actor order, as
         // for the original batch. No worker changes the live world.
-        let refresh = |sweep: &mut SolvedSweep| {
+        let mut jobs = Vec::new();
+        for sweep in active.values_mut() {
             let mut changed = revised.contains_key(&sweep.job.attacker);
+            let (min, max) = sweep.job.step.swept_bounds();
             for target in &mut sweep.job.targets {
                 if let Some(updated) = targets.get(&target.id) {
                     *target = Arc::clone(updated);
-                    changed = true;
+                    changed |= target.overlaps(min, max)
+                        || (sweep.job.attacker < target.id
+                            && target.blade.as_ref().is_some_and(|blade| {
+                                sweep.job.weapon.body().may_overlap(blade.body())
+                            }));
                 }
             }
-            if !changed {
-                return 0;
+            if changed {
+                jobs.push(sweep);
             }
+        }
+        let refresh = |sweep: &mut SolvedSweep| {
             let before = sweep.candidates;
             sweep.find_contacts(walls, time, Some(revised));
             sweep.candidates - before
         };
-        if active.len() == 1 {
-            self.contacts.candidates += refresh(active.values_mut().next().unwrap());
+        if jobs.len() <= 1 {
+            self.contacts.candidates += jobs.into_iter().map(refresh).sum::<usize>();
         } else {
-            self.contacts.candidates += std::thread::scope(|scope| {
-                let workers: Vec<_> = active
-                    .values_mut()
-                    .map(|sweep| scope.spawn(|| refresh(sweep)))
-                    .collect();
-                workers
-                    .into_iter()
-                    .map(|worker| worker.join().unwrap())
-                    .sum::<usize>()
-            });
+            self.contacts.candidates += jobs.into_par_iter().map(refresh).sum::<usize>();
         }
         for sweep in active.values_mut() {
             timeline.extend(
@@ -1498,16 +1507,33 @@ impl Instance {
             combat.report(self.tick, strike.name, "blocked", None, 0);
             return;
         }
+        let mut touched = BTreeMap::<u32, Vec<usize>>::new();
         for contact in contacts {
-            if let Contact::Body(target, parts) = contact {
-                state.contact = Some(format!("Actor {target}"));
-                hits.push(MeleeHit {
-                    attacker,
-                    target,
-                    strike,
-                    parts,
-                });
+            if let Contact::Body(target, index) = contact {
+                let parts = touched.entry(target).or_default();
+                if let Some(kind) = self.entities[&target].body().parts.kind() {
+                    let part = skeleton::hitbox_part(kind, index).0;
+                    if !parts.contains(&part) {
+                        parts.push(part);
+                    }
+                }
             }
+        }
+        let state = &mut self
+            .entities
+            .get_mut(&attacker)
+            .unwrap()
+            .body_mut()
+            .combat
+            .weapon;
+        for (target, parts) in touched {
+            state.contact = Some(format!("Actor {target}"));
+            hits.push(MeleeHit {
+                attacker,
+                target,
+                strike,
+                parts,
+            });
         }
     }
 
@@ -2052,11 +2078,11 @@ mod tests {
             end: Default::default(),
         };
         let path = Motion::segment(vector([-1., 0.1, -0.15]), vector([0., 0.1, -0.15]));
-        let contacts = target.contacts(&path, &Time::at(0.into()));
-        assert_eq!(contacts[0].1, Some(1));
+        let contacts = target.contacts(&path, &Time::at(0.into()), false);
+        assert_eq!(contacts[0].1, 1);
         assert!(contacts
             .iter()
-            .any(|(time, part)| *part == Some(0) && *time > contacts[0].0));
+            .any(|(time, index)| *index == 0 && *time > contacts[0].0));
         target.attached[1] = false;
         let (_, parts) = target.contact(&path).unwrap();
         assert_eq!(parts, [0]);
@@ -2082,7 +2108,7 @@ mod tests {
             world.apply_sweep(
                 sweep,
                 Some(&Time::at(Scalar::ratio(3, 4))),
-                vec![Contact::Body(second, vec![2]), obstruction],
+                vec![Contact::Body(second, 2), obstruction],
                 &mut hits,
             );
             assert!(hits.is_empty());

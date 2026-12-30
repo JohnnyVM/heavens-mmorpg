@@ -295,7 +295,9 @@ impl GroundBox {
     }
 }
 
-pub(super) fn clear_step(
+// The outer interval proves separation for the entire translation. Near
+// contact, the caller still needs the exact motion and any slide normals.
+fn ground_clear(
     shape: Shape,
     yaw: f32,
     from: Point,
@@ -303,7 +305,7 @@ pub(super) fn clear_step(
     map: &Map,
     entities: &Entities,
     ignore: Option<u32>,
-) -> bool {
+) -> Option<bool> {
     let body = GroundBox::actor(shape, from, yaw);
     let walls = map.obstacles.iter().map(|wall| GroundBox::wall(&wall.rect));
     let actors = entities.iter().filter_map(|(&id, entity)| {
@@ -314,13 +316,25 @@ pub(super) fn clear_step(
     let mut uncertain = false;
     for other in walls.chain(actors) {
         match body.clear_path(to, &other) {
-            Some(false) => return false,
+            Some(false) => return Some(false),
             Some(true) => {}
             None => uncertain = true,
         }
     }
-    if !uncertain {
-        return true;
+    (!uncertain).then_some(true)
+}
+
+pub(super) fn clear_step(
+    shape: Shape,
+    yaw: f32,
+    from: Point,
+    to: Point,
+    map: &Map,
+    entities: &Entities,
+    ignore: Option<u32>,
+) -> bool {
+    if let Some(clear) = ground_clear(shape, yaw, from, to, map, entities, ignore) {
+        return clear;
     }
     let reach = shape.turn_radius() + 0.001;
     let obstacles = local_obstacles(map, from, to, reach)
@@ -350,6 +364,9 @@ pub(super) fn move_body(body: &Body, map: &Map, entities: &Entities, delta: Poin
         || !body.in_pasture(map, end)
     {
         return start;
+    }
+    if ground_clear(body.shape, body.yaw, start, end, map, entities, None) == Some(true) {
+        return end;
     }
     let reach = body.shape.turn_radius() + 0.001;
     let mut obstacles = local_obstacles(map, start, end, reach);
@@ -506,6 +523,18 @@ pub(super) fn sweep_body(
     delta: Point,
 ) -> (Point, Option<u32>) {
     let destination = forced_destination(body, map, super::shape::add(body.position, delta));
+    if ground_clear(
+        body.shape,
+        body.yaw,
+        body.position,
+        destination,
+        map,
+        entities,
+        body.owner,
+    ) == Some(true)
+    {
+        return (destination, None);
+    }
     let moving = motion(body.shape, body.position, body.yaw, destination, body.yaw);
     let (time, id) = body_limit(body, map, entities, destination, &moving);
     let pivot = moving.pose(&time.exact_value()).pivot;

@@ -169,6 +169,11 @@ impl Motion {
         self.revision.as_ref().map(|revision| &revision.at)
     }
 
+    /// Whether the current trajectory starts with a revision at this instant.
+    pub fn revised_at(&self, time: &Time) -> bool {
+        self.origin() == Some(time)
+    }
+
     fn before(&self, at: &Time) -> &Self {
         match &self.revision {
             Some(revision) if revision.at == *at => &revision.previous,
@@ -462,6 +467,13 @@ impl Projection {
             });
             return self.distance.constant_term().abs().cmp(&support);
         }
+        if let Some(t) = time.explicit() {
+            let support = self
+                .support
+                .iter()
+                .fold(Scalar::from(0), |sum, term| &sum + &term.value(t).abs());
+            return self.distance.value(t).abs().cmp(&support);
+        }
         let gap = self.gap(|p| time.sign(p));
         time.sign(&gap)
     }
@@ -514,19 +526,24 @@ impl Projection {
             .fold(absolute(&self.distance), |d, p| d.sub(&absolute(p)))
     }
 
-    fn candidates(&self, times: &mut Vec<Time>) {
-        // Between consecutive zeros of the projected terms their signs
-        // are fixed. Solve the resulting polynomial, including tangencies.
-        let mut cuts = vec![Time::at(0.into()), Time::at(1.into())];
+    fn term_cuts(&self, start: Time) -> Vec<Time> {
+        let mut cuts = vec![start.clone(), Time::at(1.into())];
         for term in std::iter::once(&self.distance).chain(&self.support) {
             // A weak sign on the whole interval excludes interior roots
             // unless the term vanishes identically.
             if term.unit_sign().is_none() {
-                cuts.extend(Time::roots(term));
+                cuts.extend(Time::roots(term).into_iter().filter(|t| t > &start));
             }
         }
         cuts.sort();
         cuts.dedup();
+        cuts
+    }
+
+    fn candidates(&self, times: &mut Vec<Time>) {
+        // Between consecutive zeros of the projected terms their signs
+        // are fixed. Solve the resulting polynomial, including tangencies.
+        let cuts = self.term_cuts(Time::at(0.into()));
         for pair in cuts.windows(2) {
             let sample = pair[0].between(&pair[1]);
             let gap = self.gap(|p| p.value(&sample).sign());
@@ -538,9 +555,36 @@ impl Projection {
         }
         times.extend(cuts);
     }
+
+    fn next_touch(&self, after: &Time) -> Option<Time> {
+        // Between consecutive term zeros the signed gap is a polynomial.
+        // Its first zero is contact, including a tangency or a zero at
+        // the interval endpoint. No other roots need to be tested there.
+        let cuts = self.term_cuts(after.clone());
+        for pair in cuts.windows(2) {
+            let sample = pair[0].between(&pair[1]);
+            let gap = self.gap(|p| p.value(&sample).sign());
+            if let Some(hit) = Time::roots(&gap)
+                .into_iter()
+                .find(|t| pair[0] < *t && *t <= pair[1])
+            {
+                return Some(hit);
+            }
+        }
+        None
+    }
 }
 
 fn projections(a: &Motion, b: &Motion, returning: bool) -> Option<Vec<Projection>> {
+    project(a, b, returning, |_| true)
+}
+
+fn project(
+    a: &Motion,
+    b: &Motion,
+    returning: bool,
+    mut accept: impl FnMut(&Projection) -> bool,
+) -> Option<Vec<Projection>> {
     let first = Shape::at_offset(a, &a.offset);
     let second = Shape::at_offset(b, &b.offset);
     let upright = a.upright() && b.upright();
@@ -552,7 +596,12 @@ fn projections(a: &Motion, b: &Motion, returning: bool) -> Option<Vec<Projection
         match projection.bound() {
             std::cmp::Ordering::Greater => return false,
             std::cmp::Ordering::Less => (),
-            std::cmp::Ordering::Equal => result.push(projection),
+            std::cmp::Ordering::Equal => {
+                if !accept(&projection) {
+                    return false;
+                }
+                result.push(projection);
+            }
         }
         true
     };
@@ -690,22 +739,19 @@ pub fn first_contact_from(a: &Motion, b: &Motion, start: &Time) -> Option<Time> 
         }
         let a = a.suffix(origin);
         let b = b.suffix(origin);
-        let axes = projections(&a, &b, false)?;
         let local = start.within_suffix(origin);
-        let contact = first_touch(&axes, local.clone())?;
+        let contact = first_touch(&a, &b, local.clone())?;
         if contact == local {
             return Some(start.max(origin).clone());
         }
         return Some(contact.on_suffix(origin));
     }
-    let axes = projections(a, b, false)?;
-    first_touch(&axes, start.clone())
+    first_touch(a, b, start.clone())
 }
 
 fn touches_at_change(a: &Motion, b: &Motion, at: &Time) -> bool {
     let touches = |a: &Motion, b: &Motion, time: &Time| {
-        projections(a, b, false)
-            .is_some_and(|axes| axes.iter().all(|axis| !axis.gap_sign(time).is_gt()))
+        project(a, b, false, |axis| !axis.gap_sign(time).is_gt()).is_some()
     };
     // A previous suffix hit was solved on a common physical segment.
     // Reuse exactly those coefficients and the isolated local root.
@@ -736,22 +782,37 @@ fn touches_at_change(a: &Motion, b: &Motion, at: &Time) -> bool {
     }
 }
 
-fn first_touch(axes: &[Projection], mut time: Time) -> Option<Time> {
+fn first_touch(a: &Motion, b: &Motion, mut time: Time) -> Option<Time> {
     // A separating axis excludes contact from the current time until its
     // next zero. Only isolate roots for axes that still separate the boxes.
-    let mut cuts = vec![None; axes.len()];
-    while let Some(i) = axes.iter().position(|axis| axis.gap_sign(&time).is_gt()) {
-        let times = cuts[i].get_or_insert_with(|| {
-            let mut times = Vec::new();
-            axes[i].candidates(&mut times);
-            times.sort();
-            times.dedup();
-            times
-        });
-        time = times
-            .iter()
-            .find(|t| **t > time && !axes[i].gap_sign(t).is_gt())?
-            .clone();
+    let mut last = None;
+    let mut count = 0;
+    let axes = project(a, b, false, |axis| {
+        if axis.gap_sign(&time).is_gt() {
+            let Some(hit) = axis.next_touch(&time) else {
+                return false;
+            };
+            time = hit;
+            last = Some(count);
+        }
+        count += 1;
+        true
+    })?;
+    // Axes after the last advance were already checked at this time.
+    let Some(touching) = last else {
+        return Some(time);
+    };
+    finish_touch(&axes, time, Some(touching))
+}
+
+fn finish_touch(axes: &[Projection], mut time: Time, mut touching: Option<usize>) -> Option<Time> {
+    let mut limit = touching.unwrap_or(axes.len());
+    while let Some(i) =
+        (0..limit).find(|i| Some(*i) != touching && axes[*i].gap_sign(&time).is_gt())
+    {
+        time = axes[i].next_touch(&time)?;
+        touching = Some(i);
+        limit = axes.len();
     }
     Some(time)
 }
@@ -817,7 +878,7 @@ pub(crate) fn wall_hit(
 }
 
 fn wall_entry(axes: &[Projection], outward: bool) -> Result<Option<Time>, &'static str> {
-    let Some(first) = first_touch(axes, Time::at(0.into())) else {
+    let Some(first) = finish_touch(axes, Time::at(0.into()), None) else {
         return Ok(None);
     };
     let inside = |t: &Time| axes.iter().all(|axis| axis.penetration(t));

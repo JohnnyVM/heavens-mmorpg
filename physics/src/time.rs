@@ -51,6 +51,10 @@ impl Time {
         (&self.lo, &self.hi)
     }
 
+    pub(crate) fn explicit(&self) -> Option<&Scalar> {
+        (self.root.is_none() && self.suffix.is_none()).then_some(&self.lo)
+    }
+
     pub fn exact_value(&self) -> Scalar {
         match &self.root {
             Some(_) => Scalar::at_root(Arc::new(self.clone()), Poly::linear(&0.into(), &1.into())),
