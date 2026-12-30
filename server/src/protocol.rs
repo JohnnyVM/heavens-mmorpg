@@ -4,7 +4,7 @@ use crate::world::{
 };
 use serde::{Deserialize, Serialize};
 
-pub const VERSION: u32 = 7;
+pub const VERSION: u32 = 8;
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -206,6 +206,21 @@ impl Default for Stats {
 }
 
 #[derive(Clone, Debug, Serialize)]
+pub struct MotionState {
+    pub distance: f64,
+    pub speed: f64,
+    pub draw: Option<BowDraw>,
+    pub gear: f64,
+}
+
+#[derive(Clone, Copy, Debug, Serialize)]
+pub struct BowDraw {
+    pub strength: f64,
+    pub offset: f64,
+    pub pitch: f64,
+}
+
+#[derive(Clone, Debug, Serialize)]
 pub struct EntityState {
     pub id: u32,
     pub alias: String,
@@ -220,6 +235,7 @@ pub struct EntityState {
     pub kind: EntityKind,
     pub position: [f32; 3],
     pub yaw: f32,
+    pub motion: MotionState,
     pub zone: String,
     pub safe_zone: bool,
     pub hp: u32,

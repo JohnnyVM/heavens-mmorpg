@@ -159,7 +159,7 @@ pub(super) fn clear_pose(
     local_obstacles(map, position, position, reach)
         .into_iter()
         .chain(local_actors(entities, ignore, position, position, reach))
-        .all(|other| first_contact(&moving, &other).is_none())
+        .all(|other| !moving.may_overlap(&other) || first_contact(&moving, &other).is_none())
 }
 
 pub(super) fn clear_map_pose(shape: Shape, position: Point, yaw: f32, map: &Map) -> bool {
@@ -267,7 +267,9 @@ pub(super) fn blocking_actors(body: &Body, entities: &Entities, delta: Point) ->
     let reach = body.shape.turn_radius();
     let moving = motion(body.shape, start, body.yaw, end, body.yaw);
     nearby(entities, body.owner, start, end, reach)
-        .filter(|(_, other)| !matches!(first_entry(&moving, other), Ok(None)))
+        .filter(|(_, other)| {
+            moving.may_overlap(other) && !matches!(first_entry(&moving, other), Ok(None))
+        })
         .map(|(id, _)| id)
         .collect()
 }
@@ -409,6 +411,7 @@ pub(super) fn first_box_contact<T>(
     objects: impl Iterator<Item = (T, Motion)>,
 ) -> Option<(Time, T)> {
     objects
+        .filter(|(_, hitbox)| moving.may_overlap(hitbox))
         .filter_map(|(object, hitbox)| first_contact(moving, &hitbox).map(|time| (time, object)))
         .min_by(|a, b| a.0.cmp(&b.0))
 }

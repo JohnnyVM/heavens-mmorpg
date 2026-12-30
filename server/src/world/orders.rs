@@ -1,14 +1,14 @@
 use super::rpg::{Attribute, Class, Gear};
 use crate::{
     command::PartyAction,
-    protocol::{AttackData, AttackKind, Choice},
+    protocol::{AttackData, AttackKind, BowDraw, Choice},
 };
 
 #[derive(Debug)]
 pub(super) enum Input {
     Move(f32, f32),
     Aim(f32),
-    Draw(f32),
+    Draw(f32, Option<BowDraw>),
     UseAttack(AttackKind, Option<AttackData>),
     Attack(Attack),
     Equip(Gear, bool),
@@ -88,7 +88,13 @@ impl Input {
             {
                 false
             }
-            Aim(_) | Draw(_) => matches!(earlier, Aim(_) | Draw(_) | UseAttack(..) | Attack(..)),
+            Aim(_) => matches!(earlier, Aim(_) | UseAttack(..) | Attack(..)),
+            Draw(..) => matches!(earlier, Aim(_) | Draw(..) | UseAttack(..) | Attack(..)),
+            // A release can arrive in the same tick as the draw that authorizes it.
+            Attack(self::Attack::Arrow { .. }) => {
+                matches!(earlier, UseAttack(..) | Attack(..) | Equip(..) | Talk)
+            }
+            Attack(..) | Equip(..) | Talk if matches!(earlier, Draw(..)) => true,
             UseAttack(..) | Attack(..) | Equip(..) | Talk => {
                 matches!(earlier, UseAttack(..) | Attack(..) | Equip(..) | Talk)
             }

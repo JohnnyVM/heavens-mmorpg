@@ -91,7 +91,7 @@ impl Monster {
         let next = self.body.move_by(map, others, delta);
         // Keep a clear route back to the point where pursuit started.
         if map.clear_path(next, self.home, RADIUS) {
-            self.body.position = next;
+            self.body.move_to(next);
         }
     }
 

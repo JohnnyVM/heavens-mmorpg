@@ -70,7 +70,7 @@ impl Route {
         let speed = body.slowed_speed(map, delta, speed);
         // Avoid spending another tick on rounding error at the end of a leg.
         if length <= speed * DT + 0.00001 {
-            body.position = next;
+            body.move_to(next);
             if next == goal {
                 self.next_waypoint();
                 return Progress::Waypoint;
@@ -78,7 +78,7 @@ impl Route {
             self.detour.pop();
         } else {
             let scale = speed * DT / length;
-            body.position = [from[0] + delta[0] * scale, from[1] + delta[1] * scale];
+            body.move_to([from[0] + delta[0] * scale, from[1] + delta[1] * scale]);
         }
         Progress::Moving
     }

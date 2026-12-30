@@ -247,7 +247,7 @@ function sleeve(parent: THREE.Bone, length: number) {
     }
 }
 
-export const armLength = 0.34;
+const armLength = 0.34;
 
 function arm(side: number) {
     const shoulder = new THREE.Bone();

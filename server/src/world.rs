@@ -15,7 +15,7 @@ pub(crate) mod weapons;
 
 use crate::{
     command::{validate_name, Command, ControlAction, Item, Patch, Placement, Result},
-    protocol::{DebugState, ProjectileImpact, Snapshot, Stats},
+    protocol::{BowDraw, DebugState, ProjectileImpact, Snapshot, Stats},
 };
 use entity::{Entities, Entity, Npc};
 use monsters::Monster;
@@ -254,6 +254,7 @@ pub struct Instance {
     projectile_impacts: VecDeque<ProjectileImpact>,
     hits: VecDeque<crate::protocol::CombatHit>,
     next_projectile_id: u64,
+    comparison: weapons::Comparisons,
 }
 
 impl Instance {
@@ -285,6 +286,7 @@ impl Instance {
             projectile_impacts: VecDeque::new(),
             hits: VecDeque::new(),
             next_projectile_id: 1,
+            comparison: weapons::Comparisons::default(),
         };
         for placement in definition.elements {
             instance.create(placement, false)?;
@@ -636,7 +638,19 @@ impl Instance {
                 (a.alias, Input::Move(a.forward, a.strafe))
             }
             Command::Aim(a) if valid_angle(a.angle) => (a.alias, Input::Aim(a.angle)),
-            Command::Draw(a) if valid_angle(a.angle) => (a.alias, Input::Draw(a.angle)),
+            Command::Draw(a)
+                if valid_angle(a.angle)
+                    && (0.0..=1.0).contains(&a.strength)
+                    && (-1.5..=1.5).contains(&a.pitch)
+                    && a.offset.abs() <= std::f64::consts::PI =>
+            {
+                let draw = (!a.cancel).then_some(BowDraw {
+                    strength: a.strength,
+                    offset: a.offset,
+                    pitch: a.pitch,
+                });
+                (a.alias, Input::Draw(a.angle, draw))
+            }
             Command::Talk(a) => (a.alias, Input::Talk),
             Command::Choose(a) => (a.alias, Input::Choose(a.choice)),
             Command::Attack(a) if a.slash.is_some() => {
@@ -693,6 +707,15 @@ impl Instance {
     }
 
     pub fn step(&mut self) {
+        let sweeping = self
+            .entities
+            .values()
+            .any(|e| e.body().combat.weapon.active());
+        for entity in self.entities.values_mut() {
+            let body = entity.body_mut();
+            body.motion_start = sweeping.then(|| body.skeleton_input());
+            body.travel_speed = 0.;
+        }
         for (id, input) in self.pending.take() {
             match input {
                 Input::Party(action, inviter) => self.party_action(id, action, inviter),
@@ -787,6 +810,9 @@ impl Instance {
             return Err(traveler);
         };
         body.position = position;
+        body.motion_start = None;
+        body.travel_speed = 0.;
+        body.draw = None;
         body.yaw = if defeated { 0. } else { passage.angle };
         body.movement = None;
         if defeated {
@@ -902,6 +928,15 @@ mod tests {
         }
     }
 
+    fn draw(world: &mut Instance, id: u32) {
+        let command = Command::parse(
+            r#"/draw {"angle":0,"strength":1}"#,
+            crate::command::Privilege::Guest,
+        )
+        .unwrap();
+        world.execute(command, Controller::User(id), true).unwrap();
+    }
+
     #[test]
     fn obstacle_intersection_reports_first_contact_along_segment() {
         let wall = Obstacle {
@@ -921,6 +956,92 @@ mod tests {
     }
 
     #[test]
+    fn bow_draw_updates_expire_and_cancel_without_authorizing_a_shot() {
+        let (mut world, id) = encounter([-20., 4.]);
+        world.entities.retain(|&other, _| other == id);
+        let character = world
+            .entities
+            .get_mut(&id)
+            .unwrap()
+            .body_mut()
+            .character
+            .as_mut()
+            .unwrap();
+        character.equipment.left = Some(rpg::Gear::Bow);
+        character.equipment.right = Some(rpg::Gear::Bow);
+        let send = |world: &mut Instance, line: &str| {
+            let command = Command::parse(line, crate::command::Privilege::Guest).unwrap();
+            world.execute(command, Controller::User(id), true)
+        };
+        let fire = r#"/attack {"kind":"ranged","data":{"strength":1,"offset":0,"pitch":0}}"#;
+        for invalid in [
+            r#"/draw {"angle":0,"strength":1.1}"#,
+            r#"/draw {"angle":0,"pitch":-1.6}"#,
+            r#"/draw {"angle":0,"offset":3.2}"#,
+        ] {
+            assert!(send(&mut world, invalid).is_err());
+        }
+        send(&mut world, fire).unwrap();
+        world.step();
+        assert!(world.projectiles.is_empty());
+        send(&mut world, r#"/draw {"angle":0,"strength":0.5}"#).unwrap();
+        send(&mut world, fire).unwrap();
+        world.step();
+        assert!(world.projectiles.is_empty());
+        draw(&mut world, id);
+        advance(&mut world, 28);
+        send(
+            &mut world,
+            r#"/draw {"angle":0,"strength":0.5,"pitch":0.2,"offset":-0.1}"#,
+        )
+        .unwrap();
+        world.step();
+        let draw_state = world.snapshot("test", true, 1).entities[0]
+            .motion
+            .draw
+            .unwrap();
+        assert_eq!(
+            (draw_state.strength, draw_state.pitch, draw_state.offset),
+            (0.5, 0.2, -0.1)
+        );
+        world.step();
+        assert!(world.snapshot("test", true, 2).entities[0]
+            .motion
+            .draw
+            .is_none());
+        draw(&mut world, id);
+        world.step();
+        send(&mut world, r#"/draw {"angle":0,"cancel":true}"#).unwrap();
+        send(&mut world, fire).unwrap();
+        world.step();
+        assert!(world.projectiles.is_empty());
+        draw(&mut world, id);
+        world.step();
+        world.assign(id, Some(Controller::Script));
+        assert!(world.snapshot("test", true, 3).entities[0]
+            .motion
+            .draw
+            .is_none());
+    }
+
+    #[test]
+    fn motion_tracks_travel_without_counting_teleports() {
+        let (mut world, id) = encounter([-20., 4.]);
+        world.entities.retain(|&other, _| other == id);
+        world.act(id, Input::Move(1., 0.));
+        world.step();
+        let motion = &world.snapshot("test", true, 1).entities[0].motion;
+        assert!((motion.distance - 0.45).abs() < 0.00001);
+        assert!((motion.speed - 4.5).abs() < 0.00001);
+        let patch = serde_json::from_value(json!({"position": [-20., 1.]})).unwrap();
+        world.patch(id, patch).unwrap();
+        world.step();
+        let stationary = &world.snapshot("test", true, 2).entities[0].motion;
+        assert_eq!(stationary.distance, motion.distance);
+        assert_eq!(stationary.speed, 0.);
+    }
+
+    #[test]
     fn arrow_travels_before_hitting_an_adventurer() {
         let (mut world, attacker) = encounter([-20., 4.]);
         world.entities.retain(|&id, _| id == attacker);
@@ -935,6 +1056,7 @@ mod tests {
             .execute(equip, Controller::User(attacker), true)
             .unwrap();
         advance(&mut world, 40);
+        draw(&mut world, attacker);
         let fire = Command::parse(
             r#"/attack {"kind":"ranged","data":{"strength":1,"offset":0,"pitch":0}}"#,
             crate::command::Privilege::Guest,
@@ -978,6 +1100,7 @@ mod tests {
         character.class = rpg::Class::Archer;
         character.equipment.left = Some(rpg::Gear::Bow);
         character.equipment.right = Some(rpg::Gear::Bow);
+        draw(&mut world, attacker);
         let command = Command::parse(
             r#"/attack {"kind":"double_shot","data":{"strength":1,"pitch":0}}"#,
             crate::command::Privilege::Guest,
@@ -1044,6 +1167,7 @@ mod tests {
                 equipment.right = Some(rpg::Gear::Bow);
             }
             let line = if bow {
+                draw(&mut world, attacker);
                 r#"/attack {"kind":"ranged","data":{"strength":1,"offset":0,"pitch":0}}"#
             } else {
                 r#"/attack {"kind":"bolt","data":{"pitch":0,"draw_started_at_ms":1,"draw_ms":100}}"#
@@ -1109,6 +1233,7 @@ mod tests {
         character.class = rpg::Class::Archer;
         character.equipment.left = Some(rpg::Gear::Bow);
         character.equipment.right = Some(rpg::Gear::Bow);
+        draw(&mut world, attacker);
         let command = Command::parse(
             r#"/attack {"kind":"double_shot","data":{"strength":1,"pitch":0}}"#,
             crate::command::Privilege::Guest,

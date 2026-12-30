@@ -25,7 +25,7 @@ function straight(points: Point[]): boolean {
     });
 }
 
-export function recognizeBow(points: Point[]): RecognizedGesture | null {
+export function bowPull(points: Point[]) {
     const start = points[0];
     let turn = 0;
     for (let i = 1; i < points.length; i++) {
@@ -33,10 +33,18 @@ export function recognizeBow(points: Point[]): RecognizedGesture | null {
     }
     const [dx, dy] = delta(start, points[turn]);
     const strength = Math.min(1, Math.hypot(dx, dy));
+    const offset = strength ? -Math.atan2(dx, -dy) : 0;
+    return { turn, strength, offset };
+}
+
+export function recognizeBow(points: Point[]): RecognizedGesture | null {
+    const start = points[0];
+    const { turn, strength, offset } = bowPull(points);
+    const [dx, dy] = delta(start, points[turn]);
     if (strength < 0.1 || !straight(points.slice(0, turn + 1))) return null;
     const end = points[points.length - 1];
     if (turn === points.length - 1 || length(delta(points[turn], end)) < 0.1) {
-        return { kind: 'ranged', strength, offset: -Math.atan2(dx, -dy) };
+        return { kind: 'ranged', strength, offset };
     }
     if (dx >= 0.18 && Math.abs(dy) <= 0.1 && length(delta(start, end)) <= 0.12 &&
         straight(points.slice(turn))) return { kind: 'double_shot', strength };

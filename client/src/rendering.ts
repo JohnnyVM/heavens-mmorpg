@@ -1,12 +1,27 @@
 import * as THREE from 'three/webgpu';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import type { MapDefinition, PhysicsFrame, Rect, Snapshot } from './protocol';
-import { Actor } from './actor';
+import { Actor, type Landmarks, type Prediction } from './actor';
 import { PhysicsOverlay } from './physics';
 import { decorate } from './terrain';
 import { loadWorldDisplay, type WorldDisplay } from './world-display';
 
+interface Correction {
+    tick: number;
+    actor: number;
+    body: number | null;
+    grip: number | null;
+    tip: number | null;
+}
 
+function screenDistance(camera: THREE.PerspectiveCamera, before?: THREE.Vector3, after?: THREE.Vector3) {
+    if (!before || !after) return null;
+    const a = before.project(camera);
+    const b = after.project(camera);
+    const visible = (p: THREE.Vector3) => Math.abs(p.x) <= 1 && Math.abs(p.y) <= 1 && Math.abs(p.z) <= 1;
+    if (!visible(a) && !visible(b)) return null;
+    return Math.hypot((a.x - b.x) * window.innerWidth, (a.y - b.y) * window.innerHeight) / 2;
+}
 
 export class WorldRenderer {
     readonly scene = new THREE.Scene();
@@ -42,6 +57,9 @@ export class WorldRenderer {
     private readonly routeMaterial = new THREE.LineBasicMaterial({ color: 0xffd36b, depthTest: false });
     private routeKey = '';
     private readonly daylight: THREE.Group;
+    private previous?: { tick: number; actor: number | null; paused: boolean };
+    private pendingCorrection?: { before: Landmarks; after: Landmarks; tick: number; actor: number };
+    readonly corrections: (Correction & { time: number })[] = [];
 
     private constructor(readonly renderer: THREE.WebGPURenderer, readonly map: THREE.Object3D,
         readonly definition: MapDefinition, private readonly display: WorldDisplay) {
@@ -117,6 +135,11 @@ export class WorldRenderer {
             throw new Error('Server map revision does not match the loaded map.');
         }
         this.updateRoutes(snapshot.debug?.routes ?? []);
+        const previous = this.previous;
+        this.previous = { tick: snapshot.tick, actor: snapshot.controlled_id, paused: snapshot.paused };
+        this.pendingCorrection = undefined;
+        const compare = previous && !previous.paused && !snapshot.paused &&
+            previous.actor === snapshot.controlled_id && previous.tick + 1 === snapshot.tick;
         this.physics.apply(snapshot.debug?.physics, snapshot.controlled_id);
         const poses = new Map<number, PhysicsFrame | null>((snapshot.physics ?? snapshot.debug?.physics)?.actors.map(a => [a.id, a.frame]));
         const live = new Set<number>();
@@ -125,7 +148,7 @@ export class WorldRenderer {
             live.add(state.id);
             let visual = this.entities.get(state.id);
             if (!visual) {
-                visual = new Actor(state);
+                visual = new Actor(state, this.display);
                 this.scene.add(visual.root);
                 this.entities.set(state.id, visual);
                 const marker = new THREE.Mesh(this.markerGeometry, this.markerMaterial);
@@ -140,7 +163,12 @@ export class WorldRenderer {
                 visual.root.add(zone);
                 this.zones.set(state.id, zone);
             }
+            const before = compare && state.id === snapshot.controlled_id ? visual.predictedLandmarks(state) : undefined;
             visual.apply(state, snapshot.tick, poses.get(state.id) ?? null);
+            if (before) {
+                const after = visual.landmarks();
+                if (after) this.pendingCorrection = { before, after, tick: snapshot.tick, actor: state.id };
+            }
             const zone = this.zones.get(state.id)!;
             zone.scale.setScalar(state.control_radius);
             zone.children[0].visible = this.hostile.has(state.id) || this.overlay.visible;
@@ -258,6 +286,27 @@ export class WorldRenderer {
 
     renderDamage(camera: THREE.PerspectiveCamera) {
         camera.updateMatrixWorld();
+        const pending = this.pendingCorrection;
+        this.pendingCorrection = undefined;
+        if (pending) {
+            const { before, after, tick, actor } = pending;
+            const body = this.entities.get(actor)?.body.getObjectByName('body')?.visible
+                ? screenDistance(camera, before.body, after.body) : null;
+            const grip = screenDistance(camera, before.grip, after.grip);
+            const tip = screenDistance(camera, before.tip, after.tip);
+            if (Math.max(body ?? 0, grip ?? 0, tip ?? 0) >= 1) {
+                const correction = { tick, actor, body, grip, tip, time: performance.now() };
+                if (this.corrections.length === 120) {
+                    this.corrections.splice(0, 60);
+                    performance.clearMarks('heavens:pose-correction');
+                    for (const detail of this.corrections) {
+                        performance.mark('heavens:pose-correction', { detail, startTime: detail.time });
+                    }
+                }
+                this.corrections.push(correction);
+                performance.mark('heavens:pose-correction', { detail: correction, startTime: correction.time });
+            }
+        }
         for (const { target, label, age } of this.damage.values()) {
             const point = target.root.position.clone();
             point.y += target.height + .15 + age * .45;
@@ -269,7 +318,7 @@ export class WorldRenderer {
         }
     }
 
-    update(dt: number, playerId: number | null, firstPerson: boolean, drawing: boolean): void {
+    update(dt: number, playerId: number | null, firstPerson: boolean, prediction: Prediction): void {
         for (const [key, damage] of this.damage) {
             damage.age += dt;
             if (damage.age >= .8) {
@@ -289,20 +338,9 @@ export class WorldRenderer {
                 }
             }
         }
-        const blend = this.display.display_blend(dt);
         for (const [id, visual] of this.entities) {
-            const position = visual.root.position;
-            const distance = position.distanceTo(visual.target);
-            if (!visual.pose) {
-                position.set(
-                    this.display.display_position(position.x, visual.target.x, blend),
-                    this.display.display_position(position.y, visual.target.y, blend),
-                    this.display.display_position(position.z, visual.target.z, blend),
-                );
-                visual.root.rotation.y = this.display.display_yaw(visual.root.rotation.y, visual.yaw, blend);
-            }
-            const local = firstPerson && id === playerId;
-            visual.animate(dt, distance * blend / Math.max(dt, 0.001), local, local && drawing);
+            const controlled = !this.previous?.paused && id === this.previous?.actor;
+            visual.animate(dt, firstPerson && id === playerId, controlled ? prediction : undefined);
             this.markers.get(id)!.visible = this.showMarkers;
         }
     }
@@ -350,6 +388,9 @@ export class WorldRenderer {
     }
 
     clear(): void {
+        this.previous = this.pendingCorrection = undefined;
+        this.corrections.length = 0;
+        performance.clearMarks('heavens:pose-correction');
         this.physics.apply(undefined, null);
         this.physics.group.visible = false;
         for (const visual of this.projectiles.values()) visual.removeFromParent();

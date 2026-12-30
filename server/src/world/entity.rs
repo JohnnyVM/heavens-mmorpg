@@ -9,7 +9,7 @@ use super::{
 };
 use crate::{
     command::{DialogueKind, Item, Patch, Placement, Result},
-    protocol::{EntityKind, EntityState, Stats},
+    protocol::{BowDraw, EntityKind, EntityState, MotionState, Stats},
 };
 use std::{collections::BTreeMap, num::NonZeroU32};
 
@@ -98,7 +98,18 @@ pub(super) trait Entity: Send {
             return None;
         }
         match input {
-            Input::Draw(angle) => body.yaw = angle,
+            Input::Draw(_, draw) => {
+                if let Some(draw) = draw {
+                    if body.character.as_ref().is_some_and(|character| {
+                        character.change.is_none() && character.equipment.bow().is_some()
+                    }) {
+                        let started = body.draw.map_or(tick, |(started, _)| started);
+                        body.draw = Some((started, draw));
+                    }
+                } else {
+                    body.draw = None;
+                }
+            }
             Input::Move(forward, strafe) => {
                 if !body.immobilized {
                     body.movement = Some((forward, strafe, tick));
@@ -113,6 +124,7 @@ pub(super) trait Entity: Send {
         let body = self.body_mut();
         body.controller = controller;
         body.movement = None;
+        body.draw = None;
         self.on_control_change();
     }
 
@@ -133,13 +145,19 @@ pub(super) trait Entity: Send {
         if let Some(character) = &mut body.character {
             character.advance();
         }
+        if body
+            .draw
+            .is_some_and(|(started, _)| tick - started >= 3 * u64::from(super::TICK_HZ))
+        {
+            body.draw = None;
+        }
         let derived = body.derived();
         body.combat.recover(tick, derived);
         let delta = body.requested_step(tick);
         if delta == [0.; 2] {
             return;
         }
-        body.position = body.walk(map, others, body.slowed_step(map, delta));
+        body.move_to(body.walk(map, others, body.slowed_step(map, delta)));
     }
 
     fn damage(&mut self, attacker: u32, amount: u32, tick: u64) -> u32 {
@@ -153,6 +171,7 @@ pub(super) trait Entity: Send {
                 character.change = None;
             }
             body.movement = None;
+            body.draw = None;
             body.combat.cancel_attack();
         }
         self.on_damage(attacker, dealt);
@@ -176,6 +195,10 @@ pub(super) struct Body {
     pub combat: Combat,
     pub immobilized: bool,
     pub movement: Option<(f32, f32, u64)>,
+    pub(super) draw: Option<(u64, BowDraw)>,
+    pub(super) travel: f64,
+    pub(super) travel_speed: f64,
+    pub(super) motion_start: Option<heavens_physics::skeleton::Input>,
     pub controller: Option<Controller>,
     pub owner: Option<u32>,
     max_hp: u32,
@@ -185,6 +208,15 @@ pub(super) struct Body {
 }
 
 impl Body {
+    // Count each actual displacement, including pushes and route segments.
+    // Spawn, revival and portal placement set position directly.
+    pub(super) fn move_to(&mut self, next: [f32; 2]) {
+        let traveled = f64::from(distance(self.position, next));
+        self.travel += traveled;
+        self.travel_speed += traveled * f64::from(super::TICK_HZ);
+        self.position = next;
+    }
+
     pub(super) fn requested_step(&self, tick: u64) -> [f32; 2] {
         let Some((forward, strafe, received)) = self.movement else {
             return [0.; 2];
@@ -234,6 +266,10 @@ impl Body {
             combat,
             immobilized: false,
             movement: None,
+            draw: None,
+            travel: 0.,
+            travel_speed: 0.,
+            motion_start: None,
             controller: None,
             owner: None,
             max_hp: hp,
@@ -244,6 +280,9 @@ impl Body {
     }
 
     pub fn revive(&mut self) {
+        self.motion_start = None;
+        self.travel_speed = 0.;
+        self.draw = None;
         self.combat = Combat::new(self.max_hp());
         if let Some(stats) = self.derived() {
             self.combat.stamina = stats.max_stamina;
@@ -277,6 +316,9 @@ impl Body {
     }
 
     pub fn turn(&mut self, map: &Map, others: &Entities, yaw: f32) {
+        if self.yaw == yaw {
+            return;
+        }
         let previous = self.yaw;
         self.yaw = yaw;
         if !self.can_occupy(map, self.position)
@@ -400,7 +442,7 @@ impl Body {
         for id in group {
             let entity = others.get_mut(&id).unwrap();
             let target = entity.body_mut();
-            target.position = super::shape::add(target.position, step);
+            target.move_to(super::shape::add(target.position, step));
             entity.on_pushed();
         }
         super::shape::add(self.position, step)
@@ -519,12 +561,30 @@ impl Body {
         }
         self.clamp_resources();
         self.position = patch.position.unwrap_or(self.position);
+        if patch.position.is_some() {
+            self.travel_speed = 0.;
+            self.motion_start = None;
+        }
         self.yaw = patch.angle.unwrap_or(self.yaw);
         self.immobilized = patch.immobilized.unwrap_or(self.immobilized);
         self.combat.health.hp = patch.hp.unwrap_or(self.combat.health.hp);
         self.combat.mana = patch.mana.unwrap_or(self.combat.mana);
         self.combat.stamina = patch.stamina.unwrap_or(self.combat.stamina);
         Ok(reset_movement)
+    }
+
+    pub(super) fn motion(&self) -> MotionState {
+        let gear = self
+            .character
+            .as_ref()
+            .and_then(|c| c.change.as_ref())
+            .map_or(0., super::rpg::Change::motion);
+        MotionState {
+            distance: self.travel,
+            speed: self.travel_speed,
+            draw: self.draw.map(|(_, draw)| draw),
+            gear,
+        }
     }
 
     pub fn snapshot(&self, kind: EntityKind, id: u32, map: &Map, tick: u64) -> EntityState {
@@ -536,6 +596,7 @@ impl Body {
             stats: self.stats,
             kind,
             yaw: self.yaw,
+            motion: self.motion(),
             position: [self.position[0], 0., self.position[1]],
             zone: map.zone_at(self.position).into(),
             safe_zone: map.safe(self.position),

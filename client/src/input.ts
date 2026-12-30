@@ -1,5 +1,5 @@
-import type { CombatInput } from './protocol';
-import { recognizeBow, recognizeSpell } from './gestures';
+import type { BowDraw, CombatInput } from './protocol';
+import { bowPull, recognizeBow, recognizeSpell } from './gestures';
 
 const keys = new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ShiftLeft', 'KeyQ', 'KeyE', 'KeyC', 'KeyF']);
 const TOUCH_LOOK_SPEED = 2.5; // Radians per second at full deflection.
@@ -232,7 +232,6 @@ export class Input {
     }
 
     private startDrawing(event: PointerEvent): void {
-        this.act({ type: 'draw', yaw: this.yaw });
         this.drawBow = this.bow;
         this.drawStarted = performance.now();
         this.drawStartedAt = Date.now();
@@ -241,6 +240,7 @@ export class Input {
         this.drawTimer = window.setTimeout(() => this.clearDrawing(), 3000);
         this.pointer = [event.clientX, event.clientY];
         this.points = [[0, 0]];
+        this.act({ type: 'draw', yaw: this.yaw, draw: this.bowDraw ?? undefined });
         this.ink.clearRect(0, 0, 360, 360);
         this.ink.beginPath();
         this.ink.moveTo(180, 180);
@@ -252,9 +252,16 @@ export class Input {
         const gesture = this.combatEnabled && this.bow === this.drawBow && this.points.length >= 2 && duration <= 3000
             ? this.drawBow ? recognizeBow(this.points) : recognizeSpell(this.points)
             : null;
-        this.clearDrawing();
-        if (!gesture || (this.movedDuringDraw && !this.bow && gesture.kind !== 'heavy_strike')) return;
+        if (!gesture || (this.movedDuringDraw && !this.bow && gesture.kind !== 'heavy_strike')) {
+            this.clearDrawing();
+            return;
+        }
+        this.clearDrawing(false);
         const { yaw, pitch } = this;
+        if (gesture.kind === 'ranged' || gesture.kind === 'double_shot') {
+            const offset = gesture.kind === 'ranged' ? gesture.offset : 0;
+            this.act({ type: 'draw', yaw, draw: { strength: gesture.strength, offset, pitch } });
+        }
         if (gesture.kind === 'ranged') {
             this.act({ type: 'attack', kind: gesture.kind, yaw,
                 data: { strength: gesture.strength, offset: gesture.offset, pitch } });
@@ -273,7 +280,14 @@ export class Input {
     }
 
     get drawing(): boolean { return this.points.length > 0; }
-    private clearDrawing(): void {
+    get bowDraw(): BowDraw | null {
+        if (!this.drawing || !this.drawBow) return null;
+        const { strength, offset } = bowPull(this.points);
+        return { strength, offset, pitch: this.pitch };
+    }
+
+    private clearDrawing(cancel = true): void {
+        if (cancel && this.drawing) this.act({ type: 'draw', yaw: this.yaw, cancel: true });
         window.clearTimeout(this.drawTimer);
         this.drawTimer = undefined;
         this.gesture.hidden = true;

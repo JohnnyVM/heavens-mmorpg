@@ -241,13 +241,19 @@ fn limb(shoulder: Point, elbow: Point, grip: Point, hand: Rotation) -> [Joint; 3
 fn bow_arm(shoulder: Point, side: f64, draw: Point) -> [Joint; 3] {
     let [strength, offset, pitch] = draw;
     let rotation = multiply(axis(1, offset), axis(0, pitch));
-    let pull = if side < 0. {
-        0.
-    } else {
-        0.24 + 0.35 * strength
+    let forward = rotate(rotation, [0., 0., -1.]);
+    let origin = [-0.06, 0.39, 0.];
+    let pull = 0.24 + 0.35 * strength;
+    // Intersect the aim ray with each arm's reach sphere. Both hands
+    // must use the same bow position, even at extreme yaw and pitch.
+    let reach = |x| {
+        let delta = sub(origin, [x, 0.44, 0.]);
+        let along = delta.iter().zip(forward).map(|(a, b)| a * b).sum::<f64>();
+        ((2. * ARM_LENGTH).powi(2) - length(delta).powi(2) + along.powi(2)).sqrt() - along
     };
-    let mut grip = rotate(rotation, [-0.06, -0.05, -0.60 + pull]);
-    grip[1] += 0.44;
+    let depth = 0.6_f64.min(reach(-0.2)).min(reach(0.2) + pull);
+    let distance = if side < 0. { depth } else { depth - pull };
+    let grip = std::array::from_fn(|i| origin[i] + distance * forward[i]);
     let arm = Arm {
         upper_length: ARM_LENGTH,
         forearm_length: ARM_LENGTH,
@@ -429,4 +435,98 @@ pub fn boxes(kind: Kind, start: Input, end: Input) -> Vec<Motion> {
             .expect("valid hitbox motion")
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::first_contact;
+
+    #[test]
+    fn both_hands_follow_the_same_bow_at_every_aim_extreme() {
+        for offset in [-std::f64::consts::PI, -1.5, 0., 1.5, std::f64::consts::PI] {
+            for pitch in [-1.5, 0., 1.5] {
+                for strength in [0., 0.5, 1.] {
+                    let input = Input {
+                        bow: true,
+                        draw: [strength, offset, pitch],
+                        speed: 4.5,
+                        distance: 0.6,
+                        ..Input::default()
+                    };
+                    let joints = world(Kind::Adventurer, input);
+                    let nock = joints[3].child(Joint {
+                        position: [0., 0., 0.24 + 0.35 * strength],
+                        rotation: IDENTITY,
+                    });
+                    assert!(length(sub(nock.position, joints[6].position)) < 1e-10);
+                    for (shoulder, elbow, hand) in [(1, 2, 3), (4, 5, 6)] {
+                        for (a, b) in [(shoulder, elbow), (elbow, hand)] {
+                            let distance = length(sub(joints[a].position, joints[b].position));
+                            assert!((distance - ARM_LENGTH).abs() < 1e-10);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_walking_swordsman_keeps_the_grip_and_moves_both_legs() {
+        let input = Input {
+            root: [4., 0., -3.],
+            yaw: 0.7,
+            distance: 0.6,
+            speed: 4.5,
+            weapon: Some((
+                [4.2, 1.36, -3.],
+                [4.2, 1.1, -3.2],
+                [4.2, 1.2, -3.48],
+                [1., 0., 0., 0.],
+            )),
+            ..Input::default()
+        };
+        let joints = world(Kind::Adventurer, input);
+        assert!(length(sub(joints[6].position, input.weapon.unwrap().2)) < 1e-10);
+        let local = pose(Kind::Adventurer, input);
+        assert!(local[7].rotation[0] < 0. && local[9].rotation[0] > 0.);
+    }
+
+    #[test]
+    fn hitbox_contacts_are_continuous_between_clear_endpoints() {
+        let start = Input {
+            root: [-1., 0., 0.],
+            ..Input::default()
+        };
+        let end = Input {
+            root: [1., 0., 0.],
+            ..start
+        };
+        let point = Motion::segment(exact([0., 1.13, 0.]), exact([0., 1.13, 0.]));
+        let torso = &boxes(Kind::Adventurer, start, end)[0];
+        let hit = first_contact(torso, &point).unwrap();
+        assert!(hit > crate::Time::at(0.into()) && hit < crate::Time::at(1.into()));
+        for input in [start, end] {
+            assert!(first_contact(&boxes(Kind::Adventurer, input, input)[0], &point).is_none());
+        }
+    }
+
+    #[test]
+    fn configuration_validates_part_health_responses_and_joint_references() {
+        let source = include_str!("../../resources/skeletons/cockroach.json");
+        let parts = parts(Kind::Cockroach);
+        assert_eq!(parts.len(), 7);
+        assert_eq!(parts[1].max_hp(60), 15);
+        assert_eq!(parts[1].response(0), Some(Response::Remove));
+        assert_eq!(parts[1].response(1), None);
+        assert_eq!(parts[0].response(0), Some(Response::Stop));
+        for invalid in [
+            source.replace("\"joint\": 6", "\"joint\": 7"),
+            source.replace("\"max_hp_percent\": 25", "\"max_hp_percent\": 0"),
+            source.replace("\"remove\"", "\"unknown\""),
+            source.replace("left_front", "left_back"),
+        ] {
+            assert!(parse(&invalid, Kind::Cockroach).is_err());
+        }
+    }
 }

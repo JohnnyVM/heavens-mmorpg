@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 
-export const protocolVersion = 7;
+export const protocolVersion = 8;
 export const entity = (snapshot, id) => snapshot.entities.find(e => e.id === id);
 
 export function sessions(baseUrl) {

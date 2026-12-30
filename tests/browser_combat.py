@@ -24,13 +24,16 @@ def run(page, witness, url):
     def current():
         return entity(messages, player)
 
-    def draw(*path):
+    def draw(*path, check_pull=False):
         page.mouse.move(500, 350)
         page.mouse.down(button="right")
         page.locator("#gesture").wait_for()
         page.locator("#aim-guide").wait_for()
         for x, y in path:
             page.mouse.move(x, y, steps=6)
+        if check_pull:
+            wait_for(page, lambda: (current()["motion"]["draw"] or {}).get("strength", 0) > 0)
+            wait_for(witness, lambda: (entity(remote, player)["motion"]["draw"] or {}).get("strength", 0) > 0)
         page.mouse.up(button="right")
         page.locator("#gesture").wait_for(state="hidden")
         page.locator("#aim-guide").wait_for(state="hidden")
@@ -81,7 +84,8 @@ def run(page, witness, url):
     page.keyboard.press("Escape")
     canvas.focus()
     page.wait_for_timeout(300)
-    draw((500, 260))
+    draw((500, 260), check_pull=True)
+    wait_for(page, lambda: current()["motion"]["draw"] is None)
     wait_for(page, lambda: any(
         message.get("type") == "command" and '"kind":"ranged"' in message.get("line", "")
         for message in sent

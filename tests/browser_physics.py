@@ -33,6 +33,7 @@ window.WebSocket = class extends Socket {
                 window.samples.push({
                     tick: message.tick, applied: tick, elapsed,
                     server: message.debug.tick_ms, actors: message.debug.physics.actors,
+                    comparison: message.debug.physics.comparison,
                     hits: message.hits, entities: message.entities,
                 });
             });
@@ -168,6 +169,10 @@ def check_battle(samples, fighters):
     assert attacks == fighters.keys(), f"Missing attackers: {fighters.keys() - attacks}"
     assert moving == fighters.keys(), f"Stationary attacks: {fighters.keys() - moving}"
     assert hits and solves
+    counts = samples[-1]["comparison"].copy()
+    counts["revisions"] = sum(s["comparison"]["revisions"] for s in samples)
+    assert counts["candidates"] and counts["evaluations"]
+    print("Skeleton comparison", counts, flush=True)
     peaks = {"solver": max(solves), "server step": max(s["server"] for s in samples)}
     if "elapsed" in samples[0]:
         peaks["client frame"] = max(s["elapsed"] for s in samples)
@@ -204,7 +209,8 @@ def live_fight(command, fighters, portal, token):
             const s = await client.waitFor(m => m.type === 'snapshot' && !m.paused && m.tick > last, 3600000);
             last = s.tick;
             console.log(JSON.stringify({tick: s.tick, server: s.debug.tick_ms,
-                actors: s.debug.physics.actors, entities: s.entities, hits: s.hits}));
+                actors: s.debug.physics.actors, comparison: s.debug.physics.comparison,
+                entities: s.entities, hits: s.hits}));
         }
     """
     stream = subprocess.Popen(["node", "--input-type=module", "-e", listener, portal],

@@ -24,6 +24,66 @@ pub struct Motion {
 }
 
 impl Motion {
+    /// Bound a rotating box over a whole segment. Normalized interpolation
+    /// stays on the short arc between the endpoint rotations. A corner's
+    /// displacement from the arc midpoint is bounded by the quaternion
+    /// chord length times the corner's distance from the pivot.
+    pub fn may_overlap(&self, other: &Self) -> bool {
+        let a = self.bounds();
+        let b = other.bounds();
+        (0..3).all(|axis| a[axis].0 <= b[axis].1 && b[axis].0 <= a[axis].1)
+    }
+
+    fn bounds(&self) -> [(f64, f64); 3] {
+        let normalize = |q: [f64; 4]| {
+            let norm = q.into_iter().fold(0_f64, f64::hypot);
+            q.map(|v| v / norm)
+        };
+        let a = normalize(self.start.rotation.each_ref().map(Scalar::sample));
+        let b = normalize(self.end.rotation.each_ref().map(Scalar::sample));
+        let [w, x, y, z] = normalize(array::from_fn(|i| a[i] + b[i]));
+        let axes = [
+            [
+                1. - 2. * (y * y + z * z),
+                2. * (x * y - w * z),
+                2. * (x * z + w * y),
+            ],
+            [
+                2. * (x * y + w * z),
+                1. - 2. * (x * x + z * z),
+                2. * (y * z - w * x),
+            ],
+            [
+                2. * (x * z - w * y),
+                2. * (y * z + w * x),
+                1. - 2. * (x * x + y * y),
+            ],
+        ];
+        let half = self.half.each_ref().map(Scalar::sample);
+        let offset = self.offset.each_ref().map(Scalar::sample);
+        let radius = (0..3).fold(0_f64, |r, i| r.hypot(half[i] + offset[i].abs()));
+        let chord = (0..4).fold(0_f64, |n, i| n.hypot(a[i] - b[i]));
+        array::from_fn(|i| {
+            let start = self.start.pivot[i].sample();
+            let end = self.end.pivot[i].sample();
+            let center = (0..3).map(|k| axes[i][k] * offset[k]).sum::<f64>();
+            let extent = (0..3).map(|k| axes[i][k].abs() * half[k]).sum::<f64>();
+            let arc = if i == 1 && self.upright() {
+                0.
+            } else {
+                radius * chord
+            };
+            let margin = 64. * f64::EPSILON * (1. + start.abs() + end.abs() + radius);
+            let low = start.min(end) + center - extent - arc - margin;
+            let high = start.max(end) + center + extent + arc + margin;
+            if low.is_finite() && high.is_finite() {
+                (low, high)
+            } else {
+                (f64::NEG_INFINITY, f64::INFINITY)
+            }
+        })
+    }
+
     /// A point moving along a segment, for visibility and path queries.
     pub fn segment(from: Vector, to: Vector) -> Self {
         let pose = |pivot| Pose {
@@ -384,31 +444,40 @@ fn projections(a: &Motion, b: &Motion, returning: bool) -> Option<Vec<Projection
     // is parallel to an existing face normal, including at a graze.
     if !upright {
         let delta = array::from_fn(|i| {
-            second.center[i]
-                .mul(&first.denominator)
-                .sub(&first.center[i].mul(&second.denominator))
+            Poly::linear(&b.start.pivot[i], &b.end.pivot[i])
+                .sub(&Poly::linear(&a.start.pivot[i], &a.end.pivot[i]))
         });
-        for x in &first.axes {
-            for y in &second.axes {
+        for (i, x) in first.axes.iter().enumerate() {
+            for (j, y) in second.axes.iter().enumerate() {
                 let axis = cross(x, y);
                 if axis.iter().all(Poly::is_zero) {
                     continue;
                 }
-                let mut support = Vec::with_capacity(6);
-                for (shape, half, other) in [
-                    (&first, &a.half, &second.denominator),
-                    (&second, &b.half, &first.denominator),
-                ] {
-                    for (column, extent) in shape.axes.iter().zip(half) {
-                        let term = dot(&axis, column).mul(other).scale(extent);
+                let mut distance = dot(&delta, &axis);
+                let mut support = Vec::with_capacity(4);
+                // A rotation's columns have a common scale d. Crossing two
+                // consecutive columns gives d times the third. Cancel d in
+                // the offset and support projections before isolating roots.
+                for (shape, motion, index, other) in [(&first, a, i, y), (&second, b, j, x)] {
+                    let next = (index + 1) % 3;
+                    let last = (index + 2) % 3;
+                    let positive = dot(&shape.axes[last], other);
+                    let negative = dot(&shape.axes[next], other);
+                    distance = distance
+                        .add(&positive.scale(&motion.offset[next]))
+                        .sub(&negative.scale(&motion.offset[last]));
+                    for (term, extent) in [
+                        (positive, &motion.half[next]),
+                        (negative, &motion.half[last]),
+                    ] {
                         if !term.is_zero() {
-                            support.push(term);
+                            support.push(term.scale(extent));
                         }
                     }
                 }
                 if !consider(
                     Projection {
-                        distance: dot(&delta, &axis),
+                        distance,
                         axis,
                         support,
                     },

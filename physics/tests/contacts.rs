@@ -67,6 +67,8 @@ fn arc() {
     // Both corners touch x=5, once on either side of the midpoint.
     // They separate between contacts. The times are (2 ± √3) / 4.
     let wall = stationary(vector(6, 0, 0), vector(1, 4, 6));
+    assert!(blade.may_overlap(&wall));
+    assert!(!blade.may_overlap(&stationary(vector(0, 9, 0), vector(1, 1, 1))));
     let hits = contacts(&blade, &wall);
     assert_eq!(hits.len(), 2);
     let offset = &Scalar::sqrt3() / &Scalar::from(4);
