@@ -310,6 +310,7 @@ pub struct CombatEvent {
     pub surface: Option<ImpactSurface>,
     pub amount: u32,
     pub critical: bool,
+    pub from_behind: bool,
     pub killed: bool,
 }
 

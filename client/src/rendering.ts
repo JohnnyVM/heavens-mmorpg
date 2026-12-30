@@ -173,7 +173,7 @@ export class WorldRenderer {
             zone.scale.setScalar(state.control_radius);
             zone.children[0].visible = this.hostile.has(state.id) || this.overlay.visible;
             zone.children[1].visible = this.overlay.visible;
-            zone.visible = state.control_radius > 0;
+            zone.visible = visual.alive && state.control_radius > 0;
         }
         for (const [id, visual] of this.entities) {
             if (!live.has(id)) {
@@ -339,9 +339,9 @@ export class WorldRenderer {
             }
         }
         for (const [id, visual] of this.entities) {
-            const controlled = !this.previous?.paused && id === this.previous?.actor;
+            const controlled = visual.alive && !this.previous?.paused && id === this.previous?.actor;
             visual.animate(dt, firstPerson && id === playerId, controlled ? prediction : undefined);
-            this.markers.get(id)!.visible = this.showMarkers;
+            this.markers.get(id)!.visible = this.showMarkers && visual.alive;
         }
     }
 

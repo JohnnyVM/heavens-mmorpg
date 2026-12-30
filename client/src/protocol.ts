@@ -159,6 +159,7 @@ export interface CombatEvent {
     surface: 'ground' | 'obstacle' | 'edge' | 'expired' | 'entity' | null;
     amount: number;
     critical: boolean;
+    from_behind: boolean;
     killed: boolean;
 }
 export interface Snapshot {

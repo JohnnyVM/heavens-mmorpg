@@ -8,6 +8,7 @@ export class CameraManager {
     readonly camera = new PerspectiveCamera(70, 1, 0.05, 180);
     mode: CameraMode = 'first_person';
     private readonly ray = new Raycaster();
+    private shakeStarted = -Infinity;
 
     constructor(private readonly input: Input, public map: Object3D) {
         this.camera.rotation.order = 'YXZ';
@@ -33,6 +34,10 @@ export class CameraManager {
     toggle(): void {
         this.mode = this.mode === 'first_person' ? 'third_person' : 'first_person';
     }
+    shake(active: boolean): void {
+        this.shakeStarted = active && !window.matchMedia('(prefers-reduced-motion: reduce)').matches
+            ? performance.now() : -Infinity;
+    }
     update(dt: number, position?: Vector3): void {
         const camera = this.camera;
         camera.rotation.set(this.input.pitch, this.input.yaw, 0, 'YXZ');
@@ -55,6 +60,13 @@ export class CameraManager {
             this.ray.far = 4.5;
             const hit = this.ray.intersectObject(this.map, true)[0];
             camera.position.copy(eye).addScaledVector(backward, hit ? Math.max(0.1, hit.distance - 0.15) : 4.5);
+        }
+        // Apply the tremor after framing so it never changes aim or the camera collision ray.
+        const age = (performance.now() - this.shakeStarted) / 1000;
+        if (age < .22) {
+            const strength = .009 * (1 - age / .22);
+            camera.rotation.x += strength * Math.cos(age * 75);
+            camera.rotation.z = strength * Math.sin(age * 90);
         }
     }
 }
