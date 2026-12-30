@@ -12,7 +12,10 @@ export function sessions(baseUrl) {
         const socket = new WebSocket(url);
         connections.push(socket);
         const messages = [];
-        socket.addEventListener('message', event => messages.push(JSON.parse(event.data)));
+        socket.addEventListener('message', event => {
+            const received = performance.now();
+            messages.push({ ...JSON.parse(event.data), received });
+        });
         async function waitFor(predicate, timeoutMs = 6000) {
             const deadline = Date.now() + timeoutMs;
             while (Date.now() < deadline) {

@@ -34,6 +34,8 @@ jobs:
           node ../tests/gestures.mjs
       - name: Script and instance integration tests
         run: node tests/instances.mjs
+      - name: Single-player map crossing
+        run: node tests/map_crossing.mjs
       - name: Protocol integration test
         env:
           HEAVENS_OBSERVER_TOKEN: ci-observer-token

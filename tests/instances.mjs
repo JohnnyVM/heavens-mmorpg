@@ -15,7 +15,7 @@ console.log('PASS: scripted combat, placement, independent clocks and NPC contro
 
 const server = spawn(binary, [], { env, stdio: ['pipe', 'pipe', 'inherit'] });
 const lines = createInterface({ input: server.stdout })[Symbol.asyncIterator]();
-const stop = setTimeout(() => server.kill(), 30000);
+const stop = setTimeout(() => server.kill(), 90000);
 let close;
 async function terminal(line) {
     server.stdin.write(line + '\n');
@@ -41,37 +41,55 @@ async function command(client, line, failure) {
 }
 const snapshot = (client, condition) => client.waitFor(m => m.type === 'snapshot' && condition(m));
 
-async function checkPartyXp(portal) {
+async function withPlayers(portal, positions, check) {
     const { join, close } = sessions(new URL(portal));
     const scope = { world: 'empty', instance: 'arena' };
     const setup = (name, args) => run('/' + name + ' ' + JSON.stringify({ ...scope, ...args }));
     try {
-        const killer = await join('player');
-        const partner = await join('player');
-        const players = [killer, partner];
-        const initial = await snapshot(killer, s => entity(s, partner.id));
-        await setup('set', { alias: entity(initial, killer.id).alias, position: [-20, -1] });
-        await setup('set', { alias: entity(initial, partner.id).alias, position: [-18.5, -1] });
+        const players = [];
+        for (const position of positions) {
+            const player = await join('player');
+            players.push(player);
+            const initial = await snapshot(player, s => s.controlled_id === player.id);
+            await setup('set', { alias: entity(initial, player.id).alias, position });
+        }
 
         async function advance(ticks = 1) {
             const { tick } = await setup('time', { args: 'advance', ticks });
             return Promise.all(players.map(player => snapshot(player, s => s.tick === tick)));
         }
 
-        await command(killer, '/aim ' + JSON.stringify({ angle: -Math.PI / 2 }));
-        await command(killer, '/talk');
-        const [conversation] = await advance();
-        assert.equal(entity(conversation, killer.id).adventurer.dialogue?.partner_id, partner.id);
-        await command(killer, '/choose {"choice":"invite"}');
-        const [, invitation] = await advance();
-        assert.equal(entity(invitation, partner.id).adventurer.invitation, killer.id);
-        await command(partner, '/party ' + JSON.stringify({ action: 'accept', inviter: killer.id }));
-        for (const frame of await advance()) {
-            for (const player of players) {
-                assert.deepEqual(entity(frame, player.id).character.party, [killer.id, partner.id]);
-                assert.equal(entity(frame, player.id).character.xp, 0);
-            }
+        async function invite(leader, partner, angle) {
+            await command(leader, '/aim ' + JSON.stringify({ angle }));
+            await command(leader, '/talk');
+            const [conversation] = await advance();
+            assert.equal(entity(conversation, leader.id).adventurer.dialogue?.partner_id, partner.id);
+            await command(leader, '/choose {"choice":"invite"}');
+            const [invitation] = await advance();
+            assert.equal(entity(invitation, partner.id).adventurer.invitation, leader.id);
+            await command(partner, '/party ' + JSON.stringify({ action: 'accept', inviter: leader.id }));
+            return advance();
         }
+        await check({ players, setup, advance, invite });
+    } finally {
+        close();
+    }
+}
+
+function checkParty(frames, players) {
+    for (const frame of frames) {
+        for (const player of players) {
+            const { character } = entity(frame, player.id);
+            assert.deepEqual(character.party, players.map(p => p.id));
+            assert.equal(character.xp, 0);
+        }
+    }
+}
+
+async function checkPartyXp(portal) {
+    await withPlayers(portal, [[-20, -1], [-18.5, -1]], async ({ players, setup, advance, invite }) => {
+        const [killer, partner] = players;
+        checkParty(await invite(killer, partner, -Math.PI / 2), players);
 
         await command(killer, '/aim {"angle":0}');
         async function defeatGuard(expectedXp) {
@@ -97,9 +115,248 @@ async function checkPartyXp(portal) {
         await advance(6);
         await defeatGuard([38, 12]);
         console.log('PASS: two players share XP with the remainder going to the killer, then stop sharing after leaving.');
-    } finally {
-        close();
-    }
+    });
+}
+
+function distanceXZ(a, b) {
+    return Math.hypot(a.position[0] - b.position[0], a.position[2] - b.position[2]);
+}
+
+async function withDaggerParty(portal, positions, placements, flankStats, check) {
+    await withPlayers(portal, positions, async ({ players, setup, advance, invite }) => {
+        const [east, west, center] = players;
+        await invite(center, east, -Math.PI / 2);
+        const party = await invite(center, west, Math.PI / 2);
+        checkParty(party, [center, east, west]);
+        for (const player of players) {
+            assert.equal(entity(party[0], player.id).character.equipment.right, 'dagger');
+        }
+        if (flankStats) {
+            for (const player of [east, west]) {
+                await setup('set', { alias: entity(party[0], player.id).alias, stats: flankStats });
+            }
+        }
+
+        const enemies = [];
+        for (const [index, position] of placements.entries()) {
+            const { id } = await setup('create', {
+                item: 'cockroach', alias: `cockroach-${index}`, position, level: 1,
+                stats: flankStats ? { agility: 11 } : {},
+            });
+            enemies.push(id);
+        }
+        let frames = await Promise.all(players.map(player => snapshot(player, s => entity(s, enemies.at(-1)))));
+        for (const frame of frames) {
+            for (const player of players) {
+                const actor = entity(frame, player.id);
+                assert.equal(actor.hp, actor.max_hp);
+            }
+            for (const id of enemies) {
+                const enemy = entity(frame, id);
+                assert.equal(enemy.type, 'cockroach');
+                assert.equal(enemy.level, 1);
+                assert.equal(enemy.hp, enemy.max_hp);
+                assert.equal(enemy.hp, 60);
+            }
+        }
+
+        const xp = [0, 0, 0];
+        const killers = [];
+        const actor = id => entity(frames[0], id);
+        function checkXp() {
+            for (const frame of frames) {
+                assert.deepEqual(players.map(player => entity(frame, player.id).character.xp), xp);
+            }
+        }
+
+        async function strike(...attacks) {
+            for (let i = 0; i < 12; i++) {
+                if (attacks.every(([player]) => actor(player.id).adventurer.cooldown_ticks === 0 &&
+                    frames[0].physics.actors.find(a => a.id === player.id).frame?.phase === 'Ready')) break;
+                await wait(1);
+            }
+            for (const [player, target] of attacks) {
+                if (distanceXZ(actor(player.id), actor(target)) < 0.94 || actor(target).mob.state === 'flee') continue;
+                const [x, , z] = actor(player.id).position;
+                const [tx, , tz] = actor(target).position;
+                await command(player, '/aim ' + JSON.stringify({ angle: Math.atan2(x - tx, z - tz) }));
+                await command(player, '/move {"forward":1,"strafe":0}');
+                await wait(2);
+                await command(player, '/move {"forward":0,"strafe":0}');
+            }
+            for (const [player, target] of attacks) {
+                const [x, , z] = actor(player.id).position;
+                const [tx, , tz] = actor(target).position;
+                const yaw = Math.atan2(x - tx, z - tz);
+                await command(player, '/aim ' + JSON.stringify({ angle: yaw }));
+                if (actor(target).mob.state === 'flee') await command(player, '/move {"forward":1,"strafe":0}');
+                await command(player, '/attack ' + JSON.stringify({kind:'melee',slash:{yaw,height:0.16}}));
+            }
+            for (let i = 0; i < 7; i++) {
+                frames = await advance();
+                if (attacks.every(([player]) => actor(player.id).adventurer.last_action.result !== 'swing')) break;
+            }
+            for (const [player, target] of attacks) {
+                await command(player, '/move {"forward":0,"strafe":0}');
+                const hit = actor(player.id).adventurer.last_action;
+                assert.equal(hit.action, 'melee');
+                assert.equal(hit.result, 'hit', JSON.stringify([hit, actor(player.id).position, actor(target).position]));
+                assert.ok(attacks.some(([, id]) => id === hit.target_id), JSON.stringify([hit, actor(player.id).position, actor(target).position, actor(hit.target_id).position]));
+                assert.ok(hit.amount > 0);
+                const lastHit = frames[0].hits.findLast(h => h.target_id === hit.target_id);
+                if (actor(hit.target_id).hp === 0 && lastHit.source_id === player.id) {
+                    killers.push(player);
+                    const eligible = players.filter(member => {
+                        const teammate = actor(member.id);
+                        return teammate.hp > 0 && distanceXZ(teammate, actor(hit.target_id)) <= 20;
+                    });
+                    for (const member of eligible) {
+                        xp[players.indexOf(member)] += Math.floor(25 / eligible.length);
+                    }
+                    xp[players.indexOf(player)] += 25 % eligible.length;
+                }
+            }
+            checkXp();
+        }
+
+        async function finish(...attacks) {
+            // A critical hit can finish the enemy before the third swing.
+            for (let round = 0; round < 5; round++) {
+                const pending = attacks.filter(([, id]) => actor(id).hp > 0);
+                if (!pending.length) break;
+                await strike(...pending);
+                const fleeing = pending.filter(([, target]) => actor(target).mob.state === 'flee');
+                if (fleeing.length) await pursue(fleeing, 3);
+            }
+            for (const [, id] of attacks) assert.equal(actor(id).hp, 0);
+        }
+
+        async function pursue(attacks, ticks) {
+            for (const [player] of attacks) await command(player, '/move {"forward":1,"strafe":0}');
+            await wait(ticks);
+            for (const [player] of attacks) await command(player, '/move {"forward":0,"strafe":0}');
+        }
+
+        async function wait(ticks) {
+            frames = await advance(ticks);
+            checkXp();
+        }
+
+        async function waitForDefeat() {
+            const interval = flankStats ? 8 : 12;
+            for (let i = 0; i < 2 && actor(center.id).hp > 0; i++) {
+                await wait(actor(center.id).last_hit_tick + interval - frames[0].tick);
+            }
+            assert.equal(actor(center.id).hp, 0);
+        }
+
+        await check({ players, enemies, actor, strike, finish, wait, waitForDefeat, killers });
+        assert.equal(killers.length, enemies.length);
+        for (const frame of frames) {
+            const total = players.reduce((sum, player) => sum + entity(frame, player.id).character.xp, 0);
+            assert.equal(total, 25 * enemies.length);
+        }
+        for (const id of enemies) await setup('remove', { alias: actor(id).alias });
+    });
+}
+
+async function checkCockroachFight(portal) {
+    const positions = [[-17.6, 0], [-22.4, 0], [-20, 0]];
+    const placements = [[-17.6, -0.75], [-22.4, -0.75]];
+    await withDaggerParty(portal, positions, placements, null, async ({ players, enemies, actor, strike, finish, wait, killers }) => {
+        const [east, west, center] = players;
+        await strike([east, enemies[0]], [west, enemies[1]]);
+        for (const [i, id] of enemies.entries()) {
+            const enemy = actor(id);
+            const victim = actor(players[i].id);
+            assert.equal(enemy.mob.target_id, victim.id);
+            assert.ok(victim.hp < victim.max_hp);
+        }
+        await command(center, '/aim {"angle":0}');
+        await command(center, '/move {"forward":0.5,"strafe":1}');
+        await command(east, '/move {"forward":-1,"strafe":0}');
+        await wait(5);
+        await command(east, '/move {"forward":0,"strafe":0}');
+        await command(center, '/move {"forward":0,"strafe":0}');
+        await strike([center, enemies[0]]);
+        await finish([east, enemies[0]], [west, enemies[1]]);
+        if (killers[0] !== killers[1]) {
+            assert.deepEqual(players.map(player => actor(player.id).character.xp).sort(), [16, 17, 17]);
+        }
+        console.log('PASS: three players fought two full-health cockroaches with daggers and shared 50 XP.');
+    });
+}
+
+const partyPositions = [[-17.6, 0], [-22.4, 0], [-20, 0]];
+const cockroachPositions = [[-17.6, -0.75], [-22.4, -0.75], [-19.35, -0.7], [-20.65, -0.7], [-20, 0.75]];
+
+async function checkPartyDefeat(portal) {
+    const flankStats = { agility: 26 };
+    await withDaggerParty(portal, partyPositions, cockroachPositions, flankStats, async ({ players, enemies, actor, strike, finish, waitForDefeat }) => {
+        const [east, west, center] = players;
+        const [outerEast, outerWest, innerEast, innerWest, rear] = enemies;
+        await strike([east, outerEast], [west, outerWest], [center, rear]);
+        assert.equal(actor(center.id).hp, 69);
+        for (const id of [innerEast, innerWest, rear]) {
+            assert.equal(actor(id).mob.target_id, center.id);
+        }
+
+        await finish([east, outerEast], [west, outerWest]);
+        assert.ok(actor(center.id).hp > 0);
+        assert.equal(actor(center.id).character.xp, 16);
+        await waitForDefeat();
+        assert.equal(actor(center.id).character.xp, 16);
+        for (const id of [innerEast, innerWest, rear]) assert.ok(actor(id).hp > 0);
+
+        await finish([east, innerEast], [west, innerWest]);
+        const survivor = players.find(player => player.id === actor(rear).mob.target_id);
+        await finish([survivor, rear]);
+        assert.equal(actor(center.id).hp, 0);
+        assert.equal(actor(center.id).character.xp, 16);
+        console.log('PASS: three players fought five cockroaches. The defeated player kept 16 XP and the survivors split the last three rewards.');
+    });
+}
+
+async function checkPartyRevival(portal, [x, z], inRange) {
+    const positions = [[x + 2.4, z], [x - 2.4, z], [x, z]];
+    const placements = [[x + 2.4, z - 0.75], [x - 2.4, z - 0.75], [x + 0.65, z - 0.7], [x - 0.65, z - 0.7], [x, z + 0.75]];
+    await withDaggerParty(portal, positions, placements, null, async ({ players, enemies, actor, strike, finish, wait, waitForDefeat }) => {
+        const [east, west, center] = players;
+        const [outerEast, outerWest, innerEast, innerWest, rear] = enemies;
+        const defaults = { strength: 1, agility: 1, intelligence: 1, luck: 1, vitality: 1, dexterity: 1 };
+        for (const id of [...players.map(player => player.id), ...enemies]) {
+            assert.deepEqual(actor(id).stats, defaults);
+        }
+        await strike([east, outerEast], [west, outerWest], [center, rear]);
+        assert.equal(actor(center.id).hp, 69);
+        await finish([east, outerEast], [west, outerWest]);
+        assert.equal(actor(center.id).character.xp, 16);
+        assert.ok(actor(center.id).hp > 0);
+        // The three remaining cockroaches attack every twelve ticks.
+        await waitForDefeat();
+        assert.equal(actor(center.id).respawn_ticks, 50);
+        assert.equal(actor(center.id).character.xp, 16);
+        await finish([east, innerEast], [west, innerWest]);
+        assert.deepEqual(players.map(player => actor(player.id).character.xp), [42, 42, 16]);
+        assert.equal(actor(center.id).hp, 0);
+        await wait(actor(center.id).respawn_ticks);
+        const revived = actor(center.id);
+        assert.equal(revived.hp, revived.max_hp);
+        assert.equal(revived.character.xp, 16);
+        assert.equal(revived.character.equipment.right, 'dagger');
+        assert.deepEqual(revived.character.party, [center.id, east.id, west.id]);
+        assert.ok(actor(rear).hp > 0);
+        const spawnDistance = distanceXZ(revived, actor(rear));
+        assert.equal(spawnDistance <= 20, inRange, `Respawn was ${spawnDistance} m from the last cockroach`);
+        const survivor = players.find(player => player.id === actor(rear).mob.target_id);
+        await finish([survivor, rear]);
+        const distance = distanceXZ(actor(center.id), actor(rear));
+        assert.equal(distance <= 20, inRange, `Final kill was ${distance} m from the revived player`);
+        const [killerXp, partnerXp, revivedXp] = inRange ? [51, 50, 24] : [55, 54, 16];
+        const expected = survivor === east ? [killerXp, partnerXp, revivedXp] : [partnerXp, killerXp, revivedXp];
+        assert.deepEqual(players.map(player => actor(player.id).character.xp), expected);
+        console.log(`PASS: three novices fought five cockroaches. The revived player finished with ${revivedXp} XP at ${distance.toFixed(2)} m from the last kill.`);
+    });
 }
 
 try {
@@ -110,6 +367,10 @@ try {
     await run('/instance {"args":"create","world":"empty","alias":"arena","map":"test_world","spawn":[-20,16]}');
     const partyPortal = await run('/portal {"world":"empty","port":0}');
     await checkPartyXp(partyPortal.portal);
+    await checkCockroachFight(partyPortal.portal);
+    await checkPartyDefeat(partyPortal.portal);
+    await checkPartyRevival(partyPortal.portal, [-20, 0], true);
+    await checkPartyRevival(partyPortal.portal, [-12, -6.5], false);
     assert.match((await terminal('/world {"alias":"bad","resource":"../test"}')).error, /invalid name/);
     await run('/world {"resource":"test","alias":"test"}');
     const { portal } = await run('/portal {"world":"test","port":0}');

@@ -80,10 +80,7 @@ impl Instance {
                 }
                 let radius = self.control_radius(other);
                 let source = entity.body();
-                if radius == 0.
-                    || !entity.can_target(actor.as_ref())
-                    || !self.map.clear_path(source.position, body.position, 0.)
-                {
+                if radius == 0. || !entity.can_target(actor.as_ref()) {
                     return None;
                 }
                 if actor.kind() == EntityKind::Adventurer
@@ -97,6 +94,9 @@ impl Instance {
                     return None;
                 }
                 if actor.kind() != EntityKind::Adventurer && !actor.can_target(entity.as_ref()) {
+                    return None;
+                }
+                if !self.map.clear_path(source.position, body.position, 0.) {
                     return None;
                 }
                 Some(ControlZone {
