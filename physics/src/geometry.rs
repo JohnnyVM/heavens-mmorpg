@@ -1,6 +1,7 @@
 use crate::polynomial::Poly;
 use crate::{Scalar, Time};
 use std::array;
+use std::sync::Arc;
 
 pub type Vector = [Scalar; 3];
 pub type Quaternion = [Scalar; 4];
@@ -21,6 +22,17 @@ pub struct Motion {
     offset: Vector,
     start: Pose,
     end: Pose,
+    // The endpoints describe the physical suffix, even if it starts
+    // partway through the tick. Bounds must never include extrapolation.
+    revision: Option<Arc<Revision>>,
+}
+
+#[derive(Clone, Debug)]
+struct Revision {
+    at: Time,
+    // Keep the unsampled trajectory for the shared boundary. Using its
+    // original SAT polynomials avoids introducing algebraic coefficients.
+    previous: Motion,
 }
 
 impl Motion {
@@ -95,6 +107,106 @@ impl Motion {
             offset: std::array::from_fn(|_| 0.into()),
             start: pose(from),
             end: pose(to),
+            revision: None,
+        }
+    }
+
+    /// Translate the whole path, preserving its start on the tick clock.
+    pub fn translated(&self, displacement: &Vector) -> Self {
+        let mut shifted = self.clone();
+        for pose in [&mut shifted.start, &mut shifted.end] {
+            for (p, d) in pose.pivot.iter_mut().zip(displacement) {
+                *p = &*p + d;
+            }
+        }
+        if let Some(revision) = &mut shifted.revision {
+            let revision = Arc::make_mut(revision);
+            revision.previous = revision.previous.translated(displacement);
+        }
+        shifted
+    }
+
+    /// Start a replacement path at the current pose, aiming at the new
+    /// endpoint over the remaining fraction of this tick.
+    pub fn retarget(&self, at: &Time, end: &Motion) -> Self {
+        let mut end = end.end.clone();
+        if self.end.pivot == end.pivot
+            && (self.end.rotation == end.rotation
+                || self
+                    .end
+                    .rotation
+                    .iter()
+                    .zip(&end.rotation)
+                    .all(|(a, b)| *a == -b))
+        {
+            return self.clone();
+        }
+        let start = self.sample_pose(at);
+        if *at == Time::at(1.into()) {
+            end = start.clone();
+        } else if start
+            .rotation
+            .iter()
+            .zip(&end.rotation)
+            .fold(Scalar::from(0), |sum, (a, b)| &sum + &(a * b))
+            .sign()
+            .is_lt()
+        {
+            end.rotation = end.rotation.map(|q| -&q);
+        }
+        Self {
+            start,
+            end,
+            revision: Some(Arc::new(Revision {
+                at: at.clone(),
+                previous: self.before(at).clone(),
+            })),
+            ..self.clone()
+        }
+    }
+
+    fn origin(&self) -> Option<&Time> {
+        self.revision.as_ref().map(|revision| &revision.at)
+    }
+
+    fn before(&self, at: &Time) -> &Self {
+        match &self.revision {
+            Some(revision) if revision.at == *at => &revision.previous,
+            _ => self,
+        }
+    }
+
+    fn local_time(&self, t: &Scalar) -> Scalar {
+        let Some(origin) = self.origin() else {
+            return t.clone();
+        };
+        let start = origin.exact_value();
+        if t <= &start {
+            0.into()
+        } else if *t == Scalar::from(1) {
+            1.into()
+        } else {
+            &(t - &start) / &(&Scalar::from(1) - &start)
+        }
+    }
+
+    // A replacement path starts from a sampled joint pose. Its origin
+    // and all contacts still use the exact tick clock.
+    fn sample_pose(&self, at: &Time) -> Pose {
+        if self.stationary() || self.origin() == Some(at) || at.is_start() {
+            return self.start.clone();
+        }
+        if *at == Time::at(1.into()) {
+            return self.end.clone();
+        }
+        self.interpolate(&at.pose_fraction(self.origin()))
+    }
+
+    fn suffix(&self, start: &Time) -> Self {
+        Self {
+            start: self.sample_pose(start),
+            revision: None,
+            ..self.clone()
         }
     }
 
@@ -179,12 +291,18 @@ impl Motion {
             offset,
             start,
             end,
+            revision: None,
         })
     }
 
     /// Evaluate an exact pose in the coefficient field. A root outside
     /// that field must remain symbolic rather than being rounded here.
     pub fn pose(&self, t: &Scalar) -> Pose {
+        let t = self.local_time(t);
+        self.interpolate(&t)
+    }
+
+    fn interpolate(&self, t: &Scalar) -> Pose {
         let lerp = |a: &Scalar, b: &Scalar| a + &(&(b - a) * t);
         Pose {
             pivot: array::from_fn(|i| lerp(&self.start.pivot[i], &self.end.pivot[i])),
@@ -197,9 +315,10 @@ impl Motion {
     }
 
     pub(crate) fn point(&self, offset: &Vector, t: &Scalar) -> Vector {
+        let t = self.local_time(t);
         let shape = Shape::at_offset(self, offset);
-        let denominator = shape.denominator.value(t);
-        shape.center.map(|p| &p.value(t) / &denominator)
+        let denominator = shape.denominator.value(&t);
+        shape.center.map(|p| &p.value(&t) / &denominator)
     }
 }
 
@@ -556,8 +675,7 @@ fn candidates(axes: &[Projection]) -> Vec<Time> {
 
 /// Find the first intersection without solving the entire overlap interval.
 pub fn first_contact(a: &Motion, b: &Motion) -> Option<Time> {
-    let axes = projections(a, b, false)?;
-    first_touch(&axes, Time::at(0.into()))
+    first_contact_from(a, b, &Time::at(0.into()))
 }
 
 /// Find the first intersection in the closed interval [start, 1] on the
@@ -566,8 +684,56 @@ pub fn first_contact_from(a: &Motion, b: &Motion, start: &Time) -> Option<Time> 
     if start < &Time::at(0.into()) || start > &Time::at(1.into()) {
         return None;
     }
+    if let Some(origin) = a.origin().into_iter().chain(b.origin()).max() {
+        if start <= origin && touches_at_change(a.before(origin), b.before(origin), origin) {
+            return Some(origin.clone());
+        }
+        let a = a.suffix(origin);
+        let b = b.suffix(origin);
+        let axes = projections(&a, &b, false)?;
+        let local = start.within_suffix(origin);
+        let contact = first_touch(&axes, local.clone())?;
+        if contact == local {
+            return Some(start.max(origin).clone());
+        }
+        return Some(contact.on_suffix(origin));
+    }
     let axes = projections(a, b, false)?;
     first_touch(&axes, start.clone())
+}
+
+fn touches_at_change(a: &Motion, b: &Motion, at: &Time) -> bool {
+    let touches = |a: &Motion, b: &Motion, time: &Time| {
+        projections(a, b, false)
+            .is_some_and(|axes| axes.iter().all(|axis| !axis.gap_sign(time).is_gt()))
+    };
+    // A previous suffix hit was solved on a common physical segment.
+    // Reuse exactly those coefficients and the isolated local root.
+    if let Some(origin) = a.origin().into_iter().chain(b.origin()).max() {
+        if let Some(local) = at.local_contact(origin) {
+            return touches(&a.suffix(origin), &b.suffix(origin), local);
+        }
+    }
+    match (a.origin(), b.origin()) {
+        (None, None) => touches(a, b, at),
+        (Some(t), Some(u)) if t == u => touches(a, b, &at.within_suffix(t)),
+        _ => {
+            // Different clocks: hold the later segment at its exact pose
+            // while evaluating the other trajectory on its own clock.
+            let (moving, fixed) = if a.origin() < b.origin() {
+                (a, b)
+            } else {
+                (b, a)
+            };
+            let mut fixed = fixed.clone();
+            fixed.start = fixed.pose(&at.exact_value());
+            fixed.end = fixed.start.clone();
+            let time = moving
+                .origin()
+                .map_or_else(|| at.clone(), |t| at.within_suffix(t));
+            touches(moving, &fixed, &time)
+        }
+    }
 }
 
 fn first_touch(axes: &[Projection], mut time: Time) -> Option<Time> {

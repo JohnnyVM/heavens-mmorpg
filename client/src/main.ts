@@ -423,7 +423,8 @@ async function main(): Promise<void> {
                     timing('step', message.debug!.tick_ms);
                     const solves = physics.actors.flatMap(a => a.solve_ms === null ? [] : [a.solve_ms]);
                     if (solves.length) timing('solve', Math.max(...solves));
-                    pendingFrame = received;
+                    // Measure the oldest snapshot waiting for this frame.
+                    pendingFrame ??= received;
                 }
                 updateDebug();
             } else if (physics) {

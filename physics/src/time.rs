@@ -12,9 +12,20 @@ pub struct Time {
     // If lo < hi, this polynomial has exactly one simple root in
     // (lo, hi), with neither endpoint a root. Otherwise lo is the time.
     root: Option<Arc<Poly>>,
+    // A mapped contact has an exact scalar value. Keep its local root
+    // and a certified tick bracket to avoid repeated field divisions.
+    suffix: Option<Arc<Suffix>>,
     // Display samples never participate in exact comparisons. A pose
     // typically reads the same contact root for all of its coordinates.
     sample: OnceLock<Scalar>,
+}
+
+#[derive(Debug)]
+struct Suffix {
+    origin: Time,
+    local: Time,
+    lo: Scalar,
+    hi: Scalar,
 }
 
 fn midpoint(lo: &Scalar, hi: &Scalar) -> Scalar {
@@ -31,6 +42,7 @@ impl Time {
             lo: value.clone(),
             hi: value,
             root: None,
+            suffix: None,
             sample: OnceLock::new(),
         }
     }
@@ -44,6 +56,71 @@ impl Time {
             Some(_) => Scalar::at_root(Arc::new(self.clone()), Poly::linear(&0.into(), &1.into())),
             None => self.lo.clone(),
         }
+    }
+
+    // Keep the change time symbolic when moving between the physical
+    // segment's [0, 1] parameter and the original tick clock.
+    pub(crate) fn within_suffix(&self, origin: &Self) -> Self {
+        if let Some(local) = self.local_contact(origin) {
+            return local.clone();
+        }
+        if self <= origin {
+            return Self::at(0.into());
+        }
+        let start = origin.exact_value();
+        Self::at(&(&self.exact_value() - &start) / &(&Scalar::from(1) - &start))
+    }
+
+    pub(crate) fn local_contact(&self, origin: &Self) -> Option<&Self> {
+        self.suffix
+            .as_ref()
+            .filter(|suffix| suffix.origin == *origin)
+            .map(|suffix| &suffix.local)
+    }
+
+    // Keep an explicit fraction such as 1/3 exact. Only a new path
+    // involving algebraic contact roots needs a sampled coefficient.
+    pub(crate) fn pose_fraction(&self, origin: Option<&Self>) -> Scalar {
+        let Some(origin) = origin else {
+            if self.suffix.is_none() {
+                return self.sample();
+            }
+            return Scalar::from_sample(self.sample().sample()).expect("finite tick fraction");
+        };
+        let local = self.within_suffix(origin);
+        if self.root.is_none()
+            && self.suffix.is_none()
+            && origin.root.is_none()
+            && origin.suffix.is_none()
+        {
+            return local.exact_value();
+        }
+        Scalar::from_sample(local.sample().sample()).expect("finite tick fraction")
+    }
+
+    pub(crate) fn on_suffix(&self, origin: &Self) -> Self {
+        if self.is_start() {
+            return origin.clone();
+        }
+        let start = origin.exact_value();
+        let duration = &Scalar::from(1) - &start;
+        let mut result = Self::at(&(&self.exact_value() * &duration) + &start);
+        let (a, b) = origin.bracket();
+        let (lo, hi) = self.bracket();
+        let map = |t: &Scalar, u: &Scalar| t + &(u * &(&Scalar::from(1) - t));
+        result.suffix = Some(Arc::new(Suffix {
+            origin: origin.clone(),
+            local: self.clone(),
+            lo: map(a, lo),
+            hi: map(b, hi),
+        }));
+        result
+    }
+
+    fn bracket(&self) -> (&Scalar, &Scalar) {
+        self.suffix
+            .as_ref()
+            .map_or_else(|| self.bounds(), |suffix| (&suffix.lo, &suffix.hi))
     }
 
     pub(crate) fn modulus(&self) -> &Poly {
@@ -136,6 +213,7 @@ impl Time {
                 let mut root = Self {
                     lo: zero,
                     hi: one,
+                    suffix: None,
                     root: Some(Arc::new(poly.clone())),
                     sample: OnceLock::new(),
                 };
@@ -177,6 +255,7 @@ impl Time {
                 let mut root = Self {
                     lo,
                     hi,
+                    suffix: None,
                     root: Some(polynomial.clone()),
                     sample: OnceLock::new(),
                 };
@@ -220,6 +299,7 @@ impl Time {
                 roots.push(Self {
                     lo,
                     hi,
+                    suffix: None,
                     root: Some(poly.clone()),
                     sample: OnceLock::new(),
                 });
@@ -247,6 +327,11 @@ impl Time {
     }
 
     pub(crate) fn sign(&self, poly: &Poly) -> Ordering {
+        if let Some(suffix) = &self.suffix {
+            if let Some(sign) = poly.bounded_sign(&suffix.lo, &suffix.hi) {
+                return sign;
+            }
+        }
         if self.root.is_none() {
             return poly.value(&self.lo).sign();
         }
@@ -290,6 +375,21 @@ impl Time {
 
 impl Ord for Time {
     fn cmp(&self, other: &Self) -> Ordering {
+        if self.suffix.is_some() || other.suffix.is_some() {
+            let (lo, hi) = self.bracket();
+            let (other_lo, other_hi) = other.bracket();
+            if hi < other_lo {
+                return Ordering::Less;
+            }
+            if lo > other_hi {
+                return Ordering::Greater;
+            }
+            if let (Some(a), Some(b)) = (&self.suffix, &other.suffix) {
+                if a.origin == b.origin {
+                    return a.local.cmp(&b.local);
+                }
+            }
+        }
         if self.root.is_none() && other.root.is_none() {
             return self.lo.cmp(&other.lo);
         }

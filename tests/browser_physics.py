@@ -15,37 +15,61 @@ from browser_common import launch
 ROOT = Path(__file__).resolve().parents[1]
 TICK_MS = 100
 
-# Capture the actual client's incoming event and its next animation frame.
-# The HUD tick confirms that the client applied this snapshot before that frame.
+# The client applies each snapshot synchronously. A later tick may replace it
+# before the next animation frame, so check the HUD at both instants.
 MONITOR = """
 window.samples = [];
 window.finalSample = null;
+window.pendingFrames = 0;
+let baseline = null;
 let lastTick = -1;
+let lastRevision = -1;
+let repeatedTicks = 0;
+const hudTick = () => Number(document.querySelector('#metrics').textContent.split(' ')[1]);
+window.resetMonitor = () => {
+    baseline = window.finalSample;
+    window.samples = [];
+    window.finalSample = null;
+    lastTick = baseline.tick;
+    repeatedTicks = 0;
+};
 const Socket = window.WebSocket;
 window.WebSocket = class extends Socket {
     constructor(...args) {
         super(...args);
-        this.addEventListener('message', event => {
+        // Connection registers its listener before the constructor's microtask runs.
+        queueMicrotask(() => this.addEventListener('message', event => {
             const message = JSON.parse(event.data);
-            if (message.type !== 'snapshot') return;
+            if (message.type !== 'snapshot' || message.revision <= lastRevision) return;
+            lastRevision = message.revision;
             const physics = message.debug.physics;
+            const sample = {
+                tick: message.tick, revision: message.revision, applied: hudTick(),
+                server: message.debug.tick_ms, actors: physics.actors,
+                outgoing: physics.outgoing, contacts: physics.contacts,
+                hits: message.hits, entities: message.entities,
+            };
             if (message.paused) {
-                window.finalSample = {tick: message.tick};
+                window.finalSample = {
+                    ...sample, paused: true, repeatedTicks, startTick: baseline?.tick,
+                };
                 return;
             }
-            if (message.tick <= lastTick) return;
+            if (message.tick === lastTick) {
+                repeatedTicks++;
+                return;
+            }
             lastTick = message.tick;
+            window.pendingFrames++;
             requestAnimationFrame(() => {
-                const elapsed = performance.now() - event.timeStamp;
-                const tick = Number(document.querySelector('#metrics').textContent.split(' ')[1]);
-                window.samples.push({
-                    tick: message.tick, applied: tick, elapsed,
-                    server: message.debug.tick_ms, actors: physics.actors,
-                    outgoing: physics.outgoing, contacts: physics.contacts,
-                    hits: message.hits, entities: message.entities,
-                });
+                window.pendingFrames--;
+                // A warm-up callback may still be queued when the fight starts.
+                if (baseline && message.revision <= baseline.revision) return;
+                sample.elapsed = performance.now() - event.timeStamp;
+                sample.frameTick = hudTick();
+                window.samples.push(sample);
             });
-        });
+        }));
     }
 };
 """
@@ -155,14 +179,29 @@ def check_battle(samples, fighters, final):
     totals = Counter()
     wounded = set()
     errors = []
-    for index, sample in enumerate(samples):
+    blocked = 0
+    canceled = 0
+    superseded = 0
+    previous = final.get("startTick", samples[0]["tick"] - 1)
+    for sample in samples:
         tick = sample["tick"]
-        if tick != samples[0]["tick"] + index or sample.get("applied", tick) != tick:
-            errors.append(f"Missed or skipped snapshot at tick {tick}")
+        if tick != previous + 1:
+            errors.append(f"Expected socket tick {previous + 1}, received {tick}")
+        previous = tick
+        if "applied" in sample:
+            frame_tick = sample.get("frameTick")
+            if sample["applied"] != tick:
+                errors.append(f"HUD applied tick {sample['applied']} for revision {sample['revision']} at tick {tick}")
+            elif frame_tick is not None and frame_tick > tick:
+                superseded += 1
+            elif frame_tick is not None and frame_tick < tick:
+                errors.append(f"HUD regressed to tick {frame_tick} at the frame for tick {tick}")
         totals.update(sample["contacts"])
         if sample["contacts"]["sweeps"] != len(sample["outgoing"]):
             errors.append(f"Missing live sweep at tick {tick}")
-        for entity in sample["entities"]:
+        entities = {e["id"]: e for e in sample["entities"]}
+        actors = {a["id"]: a for a in sample["actors"]}
+        for entity in entities.values():
             for part in entity["parts"]:
                 assert 0 <= part["hp"] <= part["max_hp"]
                 if part["hp"] < part["max_hp"]:
@@ -172,7 +211,26 @@ def check_battle(samples, fighters, final):
             for npc in sample["outgoing"]:
                 assert npc in fighters and (tick, npc) not in outgoing
                 outgoing.add((tick, npc))
-        for actor in sample["actors"]:
+        # A rejected or canceled start must not be paired with a later swing.
+        for npc, (start, position) in starts.items():
+            alias = fighters[npc][0]
+            entity = entities.get(npc)
+            if tick != start + 1:
+                errors.append(f"{alias} missed the next tick at {start}")
+            elif npc in sample["outgoing"]:
+                if npc in actors and math.dist(position, actors[npc]["body"]["center"]) > 0.001:
+                    moving.add(npc)
+            elif entity and (entity["hp"] == 0 or not entity["can_attack"]):
+                canceled += 1
+            else:
+                action = entity["adventurer"]["last_action"] if entity else None
+                if (action and action["tick"] == tick and action["action"] == "melee"
+                        and action["result"] == "blocked"):
+                    blocked += 1
+                else:
+                    errors.append(f"{alias} missing outward sweep at tick {tick} after start at {start}")
+        starts.clear()
+        for actor in actors.values():
             npc = actor["id"]
             alias, weapon = fighters[npc]
             if actor["frame"]:
@@ -180,36 +238,40 @@ def check_battle(samples, fighters, final):
             if (tick, npc) in outgoing and actor["solve_ms"] is not None:
                 solves.append(actor["solve_ms"])
             if actor["solving"]:
-                starts.setdefault(npc, (tick, actor["body"]["center"]))
+                starts[npc] = (tick, actor["body"]["center"])
                 attacks.add(npc)
                 count += 1
-            elif npc in starts and (tick, npc) in outgoing:
-                start, position = starts.pop(npc)
-                if tick != start + 1:
-                    errors.append(f"{alias} missed the next tick at {start}")
-                if math.dist(position, actor["body"]["center"]) > 0.001:
-                    moving.add(npc)
         for hit in sample["hits"]:
             source, target = hit["source_id"], hit["target_id"]
             assert fighters[source][0].split("-")[0] != fighters[target][0].split("-")[0], hit
             assert hit["parts"] and len(hit["parts"]) == len(set(hit["parts"])), hit
             hits.add((source, hit["tick"]))
-    assert attacks == fighters.keys(), f"Missing attackers: {fighters.keys() - attacks}"
-    assert moving == fighters.keys(), f"Stationary attacks: {fighters.keys() - moving}"
-    assert hits and solves
-    assert totals["candidates"] and totals["evaluations"] and wounded
-    assert totals["sweeps"] == len(outgoing)
+    if attacks != fighters.keys():
+        errors.append(f"Missing attackers: {fighters.keys() - attacks}")
+    if moving != fighters.keys():
+        errors.append(f"Missing moving attacks: {fighters.keys() - moving}")
+    if not hits or not solves:
+        errors.append("Missing combat hits or solver timings")
+    if not totals["candidates"] or not totals["evaluations"] or not wounded:
+        errors.append("Missing candidates, skeleton evaluations or injured parts")
+    if totals["sweeps"] != len(outgoing):
+        errors.append("Total sweep count differs from recorded outgoing attacks")
     print("Live contacts", dict(totals), "batches", len(batches), "wounded parts", len(wounded), flush=True)
     if final["tick"] != samples[-1]["tick"]:
         errors.append(f"Missing live ticks before pause at tick {final['tick']}")
-    peaks = {"solver": max(solves), "server step": max(s["server"] for s in samples)}
+    peaks = {"server step": max(s["server"] for s in samples)}
+    if solves:
+        peaks["solver"] = max(solves)
     if "elapsed" in samples[0]:
-        peaks["client frame"] = max(s["elapsed"] for s in samples)
+        peaks["client frame"] = max(s["elapsed"] for s in samples if "elapsed" in s)
+        print(f"{superseded} applied ticks superseded before the next frame, "
+              f"{final['repeatedTicks']} additional same-tick revisions", flush=True)
     for name, peak in peaks.items():
         print(f"Peak {name} {peak:.2f} ms", flush=True)
         if peak >= TICK_MS:
             errors.append(f"{name} over budget")
     print(f"{len(hits)} hits, {count} attacks, {len(moving)} moving soldiers", flush=True)
+    print(f"{blocked} blocked starts, {canceled} starts canceled by defeat or injury", flush=True)
     return errors
 
 
@@ -224,11 +286,23 @@ def fight(command, fighters, read_samples, read_final):
         if winner:
             print(f"{winner} wins on tick {batch[-1]['tick']} with {8 - len(fallen)} surviving soldiers", flush=True)
             stopped = command("time", args="stop")["tick"]
-            while samples[-1]["tick"] < stopped:
-                samples.extend(read_samples())
-            final = read_final(stopped)
-            return check_battle(samples, fighters, final)
-    raise AssertionError("Battle did not finish in 450 ticks")
+            # The watch channel can publish the paused revision in place of
+            # the final running one. Drain through the pause instead of waiting
+            # for a running tick that can no longer arrive.
+            remaining, final = read_final(stopped)
+            samples.extend(remaining)
+            missing = final["tick"] > samples[-1]["tick"]
+            if missing:
+                samples.append(final)
+            errors = check_battle(samples, fighters, final)
+            if missing:
+                errors.append(f"Missing running snapshot at tick {stopped}, recovered contacts from pause")
+            return errors
+    remaining = [
+        (fighters[actor["id"]][0], actor["body"]["center"], actor["frame"]["phase"], actor["contact"])
+        for actor in samples[-1]["actors"] if actor["frame"]
+    ]
+    raise AssertionError(f"Battle did not finish in 450 ticks. Remaining fighters {remaining}")
 
 
 def live_fight(command, fighters, portal, token):
@@ -243,7 +317,7 @@ def live_fight(command, fighters, portal, token):
                 (m.paused ? last >= 0 && m.tick >= last
                           : m.tick > last), 180000);
             last = s.tick;
-            console.log(JSON.stringify({tick: s.tick, paused: s.paused, server: s.debug.tick_ms,
+            console.log(JSON.stringify({tick: s.tick, revision: s.revision, paused: s.paused, server: s.debug.tick_ms,
                 actors: s.debug.physics.actors, contacts: s.debug.physics.contacts,
                 outgoing: s.debug.physics.outgoing, entities: s.entities, hits: s.hits}));
         }
@@ -259,9 +333,13 @@ def live_fight(command, fighters, portal, token):
             return json.loads(stream.stdout.readline())
 
         def final(stopped):
-            sample = read_sample()
-            assert sample["paused"] and sample["tick"] == stopped
-            return sample
+            remaining = []
+            while True:
+                sample = read_sample()
+                if sample["paused"]:
+                    assert sample["tick"] == stopped
+                    return remaining, sample
+                remaining.append(sample)
 
         for error in fight(command, fighters, lambda: [read_sample()], final):
             print(error, flush=True)
@@ -274,16 +352,20 @@ def live_fight(command, fighters, portal, token):
 def browser_fight(page, command, fighters, portal, token):
     command("time", args="resume")
     observe(page, portal, token)
-    command("time", args="stop")
-    page.evaluate("window.samples = []; window.finalSample = null")
+    stopped = command("time", args="stop")["tick"]
+    page.wait_for_function("tick => window.finalSample?.tick === tick", arg=stopped)
+    page.evaluate("window.resetMonitor()")
 
     def samples():
         page.wait_for_function("window.samples.length > 0", timeout=5000)
         return page.evaluate("window.samples.splice(0)")
 
     def final(stopped):
-        page.wait_for_function("tick => window.finalSample?.tick === tick", arg=stopped, timeout=180000)
-        return page.evaluate("window.finalSample")
+        page.wait_for_function(
+            "tick => window.finalSample?.tick === tick && window.pendingFrames === 0",
+            arg=stopped, timeout=5000,
+        )
+        return page.evaluate("[window.samples.splice(0), window.finalSample]")
 
     errors = fight(command, fighters, samples, final)
     assert not errors, errors

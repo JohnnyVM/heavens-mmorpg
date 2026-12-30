@@ -115,6 +115,138 @@ fn contact_from_keeps_tick_time_and_includes_existing_overlap() {
 }
 
 #[cfg_attr(not(target_arch = "wasm32"), test)]
+fn revised_part_uses_the_original_tick_clock() {
+    let start = stationary(vector(0, 0, 0), vector(1, 1, 1));
+    let end = stationary(vector(8, 0, 0), vector(1, 1, 1));
+    let change = at(1, 2);
+    let revised = start.retarget(&change, &end);
+    let incoming = Motion::segment(vector(9, 0, 0), vector(1, 0, 0));
+    assert_eq!(
+        first_contact_from(&incoming, &revised, &change),
+        Some(at(2, 3))
+    );
+    assert_eq!(first_contact_from(&start, &revised, &change), Some(change));
+    let shifted = revised.translated(&vector(1, 0, 0));
+    let again = shifted.retarget(&at(3, 4), &start);
+    assert_eq!(again.pose(&at(3, 4).exact_value()).pivot, vector(5, 0, 0));
+    assert_eq!(
+        first_contact_from(&start, &again, &at(3, 4)),
+        Some(at(9, 10))
+    );
+}
+
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+fn revised_part_keeps_the_exact_graze_at_the_change() {
+    let path = Motion::segment(vector(0, 0, 0), vector(3, 0, 0));
+    let target = Motion::segment(vector(1, 0, 0), vector(1, 0, 0));
+    let end = Motion::segment(vector(0, 0, 0), vector(0, 0, 0));
+    let change = at(1, 3);
+    let revised = path.retarget(&change, &end);
+    assert_eq!(
+        first_contact_from(&revised, &target, &change),
+        Some(change.clone())
+    );
+    assert_eq!(
+        first_contact_from(&target, &revised, &change),
+        Some(change.clone())
+    );
+    assert_eq!(first_contact_from(&revised, &target, &at(1, 2)), None);
+    assert_eq!(revised.pose(&change.exact_value()).pivot, vector(1, 0, 0));
+    let first = end.retarget(&at(1, 4), &path);
+    let second = first.retarget(&at(1, 2), &end);
+    assert_eq!(second.pose(&at(1, 2).exact_value()).pivot, vector(1, 0, 0));
+    assert_eq!(
+        first_contact_from(&second, &target, &at(1, 2)),
+        Some(at(1, 2))
+    );
+    let shift = vector(0, 1, 0);
+    assert_eq!(
+        first_contact_from(
+            &revised.translated(&shift),
+            &target.translated(&shift),
+            &change
+        ),
+        Some(change)
+    );
+}
+
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+fn revised_part_keeps_an_irrational_contact_time() {
+    let incoming = swing(vector(1, 1, 1));
+    let target = stationary(vector(0, 0, -3), vector(1, 1, 1));
+    let change = first_contact_from(&incoming, &target, &at(0, 1)).unwrap();
+    assert_ne!(change.bounds().0, change.bounds().1);
+    let end = stationary(vector(5, 0, -3), vector(1, 1, 1));
+    let revised = target.retarget(&change, &end);
+    let outgoing = incoming.retarget(&change, &stationary(vector(0, 0, 0), vector(1, 1, 1)));
+    assert_eq!(
+        first_contact_from(&outgoing, &target, &change),
+        Some(change.clone())
+    );
+    assert_eq!(
+        first_contact_from(&outgoing, &revised, &change),
+        Some(change.clone())
+    );
+    assert_eq!(
+        first_contact_from(&incoming, &revised, &change),
+        Some(change.clone())
+    );
+    let contact = first_contact_from(&incoming, &revised, &at(3, 4));
+    assert_eq!(contact, None);
+    let another = Motion::new(
+        vector(1, 1, 1),
+        vector(0, 0, 0),
+        pose(vector(9, 0, -3), 0, 0, 0),
+        pose(vector(0, 0, -3), 0, 1, 0),
+    )
+    .unwrap();
+    let hit = first_contact_from(&another, &revised, &change).unwrap();
+    assert!(hit > change && hit < at(1, 1));
+    let delta = vector(0, 3, 0);
+    let shifted = revised.translated(&delta);
+    let shifted_blade = another.translated(&delta);
+    assert_eq!(
+        first_contact_from(&shifted_blade, &shifted, &change),
+        Some(hit.clone())
+    );
+    assert_eq!(
+        first_contact_from(&another, &revised, &hit),
+        Some(hit.clone())
+    );
+    let revised = revised.retarget(&hit, &target);
+    assert_eq!(first_contact_from(&another, &revised, &hit), Some(hit));
+}
+
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+fn revised_part_preserves_the_short_arc_and_unchanged_joints() {
+    let original = swing(vector(1, 1, 1));
+    let change = at(1, 3);
+    let unchanged = original.retarget(&change, &original);
+    assert_eq!(
+        unchanged.center(&change.exact_value()),
+        original.center(&change.exact_value())
+    );
+    let mut end = pose(vector(0, 0, 0), 0, 1, 0);
+    end.rotation = end.rotation.map(|v| -&v);
+    let opposite = Motion::new(vector(1, 1, 1), vector(2, 0, 0), end.clone(), end).unwrap();
+    let unchanged = original.retarget(&change, &opposite);
+    assert_eq!(
+        unchanged.center(&change.exact_value()),
+        original.center(&change.exact_value())
+    );
+    let revised = opposite.retarget(&at(1, 2), &stationary(vector(0, 0, 0), vector(1, 1, 1)));
+    assert_eq!(
+        revised.pose(&at(1, 1).exact_value()).rotation,
+        [(-1).into(), 0.into(), 0.into(), 0.into()]
+    );
+    let finished = original.retarget(&at(1, 1), &opposite.translated(&vector(1, 0, 0)));
+    assert_eq!(
+        finished.center(&at(1, 1).exact_value()),
+        original.center(&at(1, 1).exact_value())
+    );
+}
+
+#[cfg_attr(not(target_arch = "wasm32"), test)]
 fn grazing() {
     // The corner (3, 0, 4) reaches x=5 exactly once. The gap has a
     // double root at t=1/2, with no penetration on either side.
@@ -548,6 +680,10 @@ fn persistent_and_invalid() {
 pub fn check_contacts() {
     arc();
     contact_from_keeps_tick_time_and_includes_existing_overlap();
+    revised_part_uses_the_original_tick_clock();
+    revised_part_keeps_the_exact_graze_at_the_change();
+    revised_part_keeps_an_irrational_contact_time();
+    revised_part_preserves_the_short_arc_and_unchanged_joints();
     grazing();
     order_and_ties();
     reverse_at_contact();
