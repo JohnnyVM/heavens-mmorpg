@@ -71,6 +71,9 @@ export class Actor {
     private chasing = false;
     private attacking = false;
     private lungeTime = 1;
+    private corpseAge = 0;
+    private readonly surfaces = new Map<THREE.Mesh, THREE.Material | THREE.Material[]>();
+    private readonly fading = new Map<THREE.Material, THREE.Material>();
     readonly height: number;
 
     constructor(state: EntityState, private readonly display: WorldDisplay) {
@@ -128,13 +131,22 @@ export class Actor {
         }
     }
 
+    get alive() { return this.state.hp > 0; }
+
     apply(state: EntityState, tick: number, frame: PhysicsFrame | null) {
+        const newLife = !this.alive && (state.hp > 0 || state.last_hit_tick !== this.state.last_hit_tick);
+        if (newLife) {
+            this.restoreMaterials();
+            this.body.rotation.x = this.body.position.y = 0;
+            this.body.scale.setScalar(1);
+            this.corpseAge = 0;
+        }
         this.state = state;
         this.sinceSnapshot = 0;
         this.prediction = undefined;
         this.target.set(...state.position);
         this.yaw = state.yaw;
-        this.root.visible = state.hp > 0;
+        this.root.visible = this.alive;
         if (this.joints.length) {
             this.root.position.copy(this.target);
             this.root.rotation.y = this.yaw;
@@ -167,6 +179,17 @@ export class Actor {
             this.setTransforms(this.confirmed);
             if (this.bow) this.drawBow(this.bow, state.motion.draw?.strength ?? 0);
         }
+        if (!this.alive || newLife) {
+            this.root.position.copy(this.target);
+            this.root.rotation.y = this.yaw;
+            this.hitTime = this.lungeTime = 1;
+            this.pace = 0;
+            if (!this.alive) {
+                const age = state.last_hit_tick === null ? 3 : (tick - state.last_hit_tick) / 10;
+                this.corpseAge = Math.max(this.corpseAge, age);
+                return;
+            }
+        }
         this.chasing = !!state.mob?.target_id;
         this.attacking = !!state.mob && !!state.attack && tick - state.attack.tick < 4;
         if (state.last_hit_tick !== null && this.hitTick !== state.last_hit_tick) {
@@ -178,10 +201,64 @@ export class Actor {
             this.actionTick = action.tick;
             if (state.mob && action.kind === 'melee') this.lungeTime = (tick - action.tick) / 10;
         }
-        if (!this.root.visible || (state.last_hit_tick === null && this.root.position.distanceTo(this.target) > 8)) {
+        if (state.last_hit_tick === null && this.root.position.distanceTo(this.target) > 8) {
             this.root.position.copy(this.target);
             this.hitTime = this.lungeTime = 1;
         }
+    }
+
+    private animateCorpse(dt: number, firstPerson: boolean) {
+        this.corpseAge += dt;
+        this.root.visible = !firstPerson && this.corpseAge < 3;
+        if (this.corpseAge >= 3) {
+            this.restoreMaterials();
+            return;
+        }
+        const collapse = Math.min(1, this.corpseAge / .32) ** 2;
+        if (this.torso) {
+            this.body.rotation.x = collapse * Math.PI / 2;
+            this.body.position.y = collapse * .18;
+        } else if (this.gel) {
+            this.body.position.y = 0;
+            this.body.scale.set(1 + collapse * .3, 1 - collapse * .65, 1 + collapse * .3);
+        } else {
+            this.body.scale.y = 1 - collapse * .55;
+        }
+        if (this.corpseAge < 2 || firstPerson) return;
+        if (!this.fading.size) this.prepareFade();
+        for (const [original, copy] of this.fading) copy.opacity = original.opacity * (3 - this.corpseAge);
+    }
+
+    private prepareFade() {
+        // The rig shares material arrays with other actors. Replace each array as a whole.
+        const clone = (material: THREE.Material) => {
+            let copy = this.fading.get(material);
+            if (!copy) {
+                copy = material.clone();
+                copy.transparent = true;
+                copy.depthWrite = false;
+                this.fading.set(material, copy);
+            }
+            return copy;
+        };
+        const isolate = (part: THREE.Object3D) => {
+            if (!(part instanceof THREE.Mesh)) return;
+            this.surfaces.set(part, part.material);
+            part.material = Array.isArray(part.material) ? part.material.map(clone) : clone(part.material);
+            part.castShadow = false;
+        };
+        this.body.traverse(isolate);
+        isolate(this.shade);
+    }
+
+    private restoreMaterials() {
+        for (const [mesh, material] of this.surfaces) {
+            mesh.material = material;
+            mesh.castShadow = mesh !== this.shade && !this.state.mob;
+        }
+        this.surfaces.clear();
+        for (const copy of this.fading.values()) copy.dispose();
+        this.fading.clear();
     }
 
     private transforms(motion: Motion) {
@@ -233,7 +310,7 @@ export class Actor {
     }
 
     landmarks(): Landmarks | undefined {
-        if (!this.torso || !this.root.visible) return;
+        if (!this.torso || !this.alive || !this.root.visible) return;
         const hand = this.hands[1];
         const body = this.torso.localToWorld(new THREE.Vector3(0, .28, 0));
         const grip = hand.getWorldPosition(new THREE.Vector3());
@@ -267,6 +344,14 @@ export class Actor {
     animate(dt: number, firstPerson: boolean, prediction?: Prediction) {
         this.body.visible = !firstPerson || !!this.torso;
         this.shade.visible = !firstPerson;
+        if (this.bodySurface && this.armor) {
+            this.bodySurface.visible = !firstPerson;
+            this.armor.visible = !firstPerson && !!this.state.character?.equipment.armor;
+        }
+        if (!this.alive) {
+            this.animateCorpse(dt, firstPerson);
+            return;
+        }
         this.elapsed += dt;
         this.lungeTime += dt;
         this.hitTime += dt;
@@ -307,8 +392,6 @@ export class Actor {
             }
             return;
         }
-        this.bodySurface!.visible = !firstPerson;
-        this.armor!.visible = !firstPerson && !!this.state.character.equipment.armor;
         this.prediction = prediction && this.root.visible && !this.state.adventurer?.dialogue ? prediction : undefined;
         if (this.prediction) {
             this.sinceSnapshot = Math.min(.1, this.sinceSnapshot + dt);
@@ -322,6 +405,7 @@ export class Actor {
     }
 
     dispose() {
+        this.restoreMaterials();
         this.skeleton?.dispose();
         this.gel?.material.dispose();
         this.root.removeFromParent();

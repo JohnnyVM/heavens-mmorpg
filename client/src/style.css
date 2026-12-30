@@ -153,7 +153,56 @@ meter::-webkit-meter-optimum-value { background: var(--fill); border-radius: 2px
 meter::-moz-meter-bar { background: var(--fill); }
 #encounter, #feedback { margin: 8px 0; white-space: pre-line; }
 #feedback { color: #ffda91; }
-#gesture { position: absolute; inset: 0; margin: auto; width: min(360px, 85vmin); height: auto; pointer-events: none; background: #171c26ba; border: 1px solid var(--brass); border-radius: 4px; }
+#gesture {
+    position: absolute;
+    inset: 0 clamp(12px, 4vw, 64px) 0 auto;
+    margin: auto 0;
+    width: min(360px, 70vmin, 42vw);
+    height: auto;
+    pointer-events: none;
+    background: #171c26ba;
+    border: 1px solid var(--brass);
+    border-radius: 4px;
+}
+#body-status {
+    bottom: 20px;
+    left: 18px;
+    padding: 11px 14px;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    font-size: 13px;
+    line-height: 1.65;
+    pointer-events: none;
+}
+#body-health {
+    width: 30px;
+    height: 54px;
+    background: linear-gradient(to top, #ee7560 var(--hp), #63564d var(--hp));
+    clip-path: polygon(40% 0, 60% 0, 66% 4%, 66% 13%, 57% 19%, 57% 22%, 78% 24%,
+        87% 29%, 100% 58%, 87% 60%, 73% 37%, 70% 54%, 77% 98%, 61% 100%,
+        50% 64%, 39% 100%, 23% 98%, 30% 54%, 27% 37%, 13% 60%, 0 58%, 13% 29%,
+        22% 24%, 43% 22%, 43% 19%, 34% 13%, 34% 4%);
+}
+#held-weapon { color: var(--gold); font-weight: 600; }
+#worn-armor { color: #e3d6c3; }
+#damage-flash, #rear-hit { position: absolute; pointer-events: none; opacity: 0; }
+#damage-flash {
+    inset: 0;
+    box-shadow: inset 0 0 7vmin 2vmin #ba1717a6, inset 0 0 1.5vmin #ff4d37a8;
+}
+#rear-hit {
+    top: max(22px, env(safe-area-inset-top));
+    left: 50%;
+    transform: translateX(-50%);
+    width: 74px;
+    height: 18px;
+    background: #ff6a50;
+    clip-path: polygon(0 0, 50% 55%, 100% 0, 100% 42%, 50% 100%, 0 42%);
+}
+@media (max-width: 760px) {
+    #body-status { bottom: 116px; left: 8px; padding: 8px 10px; font-size: 11px; }
+}
 
 
 #rpg { border-top: 1px solid var(--rule); padding-top: 6px; }
@@ -195,6 +244,14 @@ meter::-moz-meter-bar { background: var(--fill); }
 .touch-player #dialogue { top: 50%; }
 .touch-player #invitation { top: var(--touch-top); }
 .touch-player #combat { bottom: var(--touch-bottom); width: clamp(110px, 28vw, 220px); }
+.touch-player #body-status {
+    bottom: calc(var(--touch-bottom) + var(--touch-stick-size) + 8px);
+    left: var(--touch-left);
+    padding: 8px 10px;
+    font-size: 11px;
+    gap: 7px;
+}
+.touch-player #body-health { width: 22px; height: 40px; }
 .touch-player .resources { padding: 6px; gap: 3px; }
 .touch-player .resources label {
     grid-template-columns: 3.5em minmax(0, 1fr) 3ch;

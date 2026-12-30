@@ -8,7 +8,7 @@ const skills: Record<Class, string> = {
     mage: 'Fire Bolt · Draw a triangle with the book or wand equipped.',
     cleric: 'Greater Mend · Draw a heart to heal an aimed party member or yourself.',
 };
-const names: Record<Gear, string> = {
+export const gearNames: Record<Gear, string> = {
     book: 'Crystal book', bow: 'Basic bow', longbow: 'Longbow', wand: 'Mage wand', dagger: 'Dagger', sword: 'Sword', mace: 'Mace', armor: 'Body armor',
 };
 const title = (name: string) => name[0].toUpperCase() + name.slice(1);
@@ -125,12 +125,12 @@ export class RpgMenu {
         paragraph(this.inventory, character.gold + ' gold');
         for (const slot of ['left', 'right', 'armor'] as const) {
             const gear = equipment[slot];
-            row(this.inventory, slot === 'armor' ? 'Body' : title(slot) + ' hand', gear ? names[gear] : 'Empty');
+            row(this.inventory, slot === 'armor' ? 'Body' : title(slot) + ' hand', gear ? gearNames[gear] : 'Empty');
         }
         paragraph(this.inventory, 'Carried items');
         for (const item of character.inventory) {
             const equipped = Object.values(equipment).includes(item);
-            row(this.inventory, names[item], change ? 'Changing gear' : equipped ? 'Unequip' : 'Equip',
+            row(this.inventory, gearNames[item], change ? 'Changing gear' : equipped ? 'Unequip' : 'Equip',
                 change || !player.hp ? undefined : () => this.send('/equip', { item, equip: !equipped }));
         }
         if (character.inventory.includes('book')) {
