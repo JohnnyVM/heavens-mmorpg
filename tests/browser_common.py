@@ -7,13 +7,14 @@ from urllib.parse import urlparse
 from playwright.sync_api import TimeoutError as PlaywrightTimeout
 
 
-def browser_options(description):
+def browser_options(description, *, local_server=False):
     parser = argparse.ArgumentParser(description=description)
-    parser.add_argument("--url", default="http://localhost:5173")
+    if not local_server:
+        parser.add_argument("--url", default="http://localhost:5173")
     parser.add_argument("--channel", default="chrome")
     parser.add_argument("--headless", action="store_true", help="Run Chrome without a visible window")
     args = parser.parse_args()
-    if urlparse(args.url).scheme not in ("http", "https"):
+    if not local_server and urlparse(args.url).scheme not in ("http", "https"):
         parser.error("--url must use HTTP or HTTPS")
     return args
 

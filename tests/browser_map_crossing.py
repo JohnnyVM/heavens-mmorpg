@@ -2,7 +2,9 @@
 import base64
 import json
 import math
+import os
 from pathlib import Path
+import subprocess
 from time import monotonic
 
 from playwright.sync_api import sync_playwright
@@ -48,11 +50,13 @@ def walk(page, messages, player_id, name, x, z, destination=None):
     raise AssertionError(f"Blocked on the way to {location}")
 
 
-def look(page, dy):
-    page.evaluate("""async dy => {
-        document.dispatchEvent(new PointerEvent('pointermove', {
-            pointerType: 'mouse', buttons: 1, movementY: dy
-        }));
+def look(page, deltas):
+    page.evaluate("""async deltas => {
+        for (const dy of deltas) {
+            document.dispatchEvent(new PointerEvent('pointermove', {
+                pointerType: 'mouse', buttons: 1, movementY: dy
+            }));
+        }
         // Request a real frame, then wait for the game's GPU and compositor.
         const present = async () => {
             await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
@@ -61,19 +65,17 @@ def look(page, dy):
         };
         await Promise.race([present(), new Promise((_, reject) =>
             setTimeout(() => reject(new Error("Timed out presenting the floor")), 10000))]);
-    }""", dy)
+    }""", deltas)
 
 
 def check_floor(page, location):
     print(f"Sampling {location}", flush=True)
     # Look down at the ground between the hands, above the status indicators.
     # The pitch limit makes this repeatable after a portal resets the camera.
-    look(page, 750)
-    look(page, -150)
     clip = {"x": 256, "y": 154, "width": 128, "height": 70}
     frames = []
-    for dy in (0, 0, 2):
-        look(page, dy)
+    for deltas in ([750, -150], [0], [2]):
+        look(page, deltas)
         # Capture the complete composited frame. A clipped capture can omit
         # the WebGPU layer on headless Chrome.
         frames.append(base64.b64encode(page.screenshot()).decode())
@@ -113,7 +115,30 @@ def check_floor(page, location):
 
 
 def main():
-    args = browser_options(__doc__)
+    args = browser_options(__doc__, local_server=True)
+    binary = "target/release/heavens-server" + (".exe" if os.name == "nt" else "")
+    server = subprocess.Popen([os.environ.get("HEAVENS_SERVER_BINARY", binary)],
+                              stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+
+    def command(name, **fields):
+        server.stdin.write(f"/{name} {json.dumps(fields)}\n")
+        server.stdin.flush()
+        result = json.loads(server.stdout.readline())
+        assert "error" not in result, result
+        return result
+
+    try:
+        command("world", resource="world1", alias="live")
+        portal = command("portal", world="live", port=0)["portal"]
+        for instance in ("village", "sewer"):
+            command("time", world="live", instance=instance, args="resume")
+        run(args, portal, command)
+    finally:
+        server.terminate()
+        server.wait(timeout=5)
+
+
+def run(args, portal, command):
     with sync_playwright() as playwright:
         browser = launch(playwright, args, capture_frames=True)
         page = browser.new_page(viewport={"width": 640, "height": 448})
@@ -139,7 +164,7 @@ def main():
             }
         };""")
         try:
-            messages, player_id = start(page, args.url)
+            messages, player_id = start(page, portal)
             page.locator("#viewport canvas").focus()
             checked = set()
             for waypoint in ROUTE:
@@ -147,7 +172,14 @@ def main():
                 name = waypoint[0]
                 # The pump house and stairs are transfer points with nearby walls.
                 if name not in checked and name not in {"Pump house", "Sewer", "Sewer stairs"}:
+                    # The software renderer can take several seconds per image.
+                    # Freeze simulation during the comparison so a nearby mob
+                    # cannot move or damage the player between camera samples.
+                    instance = next(m["instance_id"] for m in reversed(messages) if m["type"] == "snapshot")
+                    command("time", world="live", instance=instance, args="stop")
+                    page.wait_for_function("document.getElementById('metrics').textContent.includes('Paused')")
                     check_floor(page, location)
+                    command("time", world="live", instance=instance, args="resume")
                     checked.add(name)
             assert "Training yard" in checked
             print("PASS: Chrome crossed the Village and sewer with stable rendered floors.")
