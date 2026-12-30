@@ -23,6 +23,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             _ => return Err("usage: heavens-server [--script PATH [--exit-after-script]]".into()),
         }
     }
+    // Start the sweep workers before an instance can run its first tick.
+    rayon::current_num_threads();
     let mut server = Server::default();
     if let Some(path) = script {
         let lines = std::fs::read_to_string(&path)?;

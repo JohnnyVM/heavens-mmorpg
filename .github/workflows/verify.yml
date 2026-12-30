@@ -68,6 +68,7 @@ jobs:
           run_browser_checks normal smoke multiplayer
           run_browser_checks encounter combat
           run_browser_checks encounter prediction
+          python3 tests/browser_physics.py --channel chrome --headless
 
   docker:
     runs-on: ubuntu-latest

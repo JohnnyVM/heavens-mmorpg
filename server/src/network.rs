@@ -1,7 +1,7 @@
 use crate::{
     command::{Command, Privilege, Result},
     protocol::{ClientMessage, Role, ServerMessage, VERSION},
-    runtime::Runtime,
+    runtime::{Frame, Runtime},
     server::World,
     world::{Controller, TICK_HZ},
 };
@@ -22,7 +22,10 @@ use std::{
     sync::{Arc, RwLock},
     time::Duration,
 };
-use tokio::time::timeout;
+use tokio::{
+    sync::{broadcast, watch},
+    time::timeout,
+};
 
 #[derive(Clone)]
 struct AppState {
@@ -334,6 +337,57 @@ async fn execute(
     runtime.execute(command, Controller::User(user)).await
 }
 
+enum Updates {
+    Latest(watch::Receiver<Arc<Frame>>),
+    Observer {
+        changes: broadcast::Receiver<Arc<Frame>>,
+        revision: Option<u64>,
+    },
+}
+
+impl Updates {
+    fn new(runtime: &Runtime, role: Role) -> Option<Self> {
+        if role == Role::Observer {
+            return Some(Self::Observer {
+                changes: runtime.subscribe()?,
+                revision: None,
+            });
+        }
+        let mut frames = runtime.frames.clone();
+        frames.mark_changed();
+        Some(Self::Latest(frames))
+    }
+
+    async fn next(&mut self, runtime: &Runtime) -> Option<Arc<Frame>> {
+        match self {
+            Self::Latest(frames) => {
+                frames.changed().await.ok()?;
+                Some(frames.borrow_and_update().clone())
+            }
+            Self::Observer { changes, revision } => {
+                // Subscribe before reading the baseline so a running tick
+                // followed immediately by a pause cannot be overwritten.
+                let frame = loop {
+                    let Some(last) = *revision else {
+                        break runtime.frames.borrow().clone();
+                    };
+                    match changes.recv().await {
+                        Ok(frame) if frame.snapshot.revision > last => break frame,
+                        Ok(_) => continue,
+                        Err(broadcast::error::RecvError::Lagged(_)) => {
+                            *changes = changes.resubscribe();
+                            break runtime.frames.borrow().clone();
+                        }
+                        Err(broadcast::error::RecvError::Closed) => return None,
+                    }
+                };
+                *revision = Some(frame.snapshot.revision);
+                Some(frame)
+            }
+        }
+    }
+}
+
 async fn stream(
     socket: &mut WebSocket,
     state: &AppState,
@@ -342,7 +396,6 @@ async fn stream(
     role: Role,
     user: Option<u32>,
 ) -> Runtime {
-    let mut frames = runtime.frames.clone();
     let mut rejected = false;
     loop {
         if !send(
@@ -356,12 +409,13 @@ async fn stream(
         {
             break;
         }
-        frames.mark_changed();
+        let Some(mut updates) = Updates::new(&runtime, role) else {
+            break;
+        };
         'session: loop {
             tokio::select! {
-                result = frames.changed() => {
-                    if result.is_err() { return runtime; }
-                    let frame = frames.borrow_and_update().clone();
+                result = updates.next(&runtime) => {
+                    let Some(frame) = result else { return runtime; };
                     let destination = user.and_then(|id| frame.destinations.get(&id));
                     if let (Some(id), Some(target)) = (user, destination) {
                         if !rejected {
@@ -370,7 +424,6 @@ async fn stream(
                                 if runtime.transfer(id, &next).await {
                                     instance = target.clone();
                                     runtime = next;
-                                    frames = runtime.frames.clone();
                                     break 'session;
                                 }
                             }

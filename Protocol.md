@@ -43,7 +43,7 @@ Forward and strafe accept values from −1 to 1. Angles are radians around Y in 
 
 ## Snapshots
 
-Each snapshot replaces the instance's entity list. Match by ID and remove absent entities. `revision` increases on every published change, including joins, placements and control transfers while `tick` is paused. Slow clients can skip intermediate revisions. The `controlled_id` field identifies the NPC this session can command, or null during a takeover or observation.
+Each snapshot replaces the instance's entity list. Match by ID and remove absent entities. `revision` increases on every published change, including joins, placements and control transfers while `tick` is paused. Observers receive revisions in order, including a running tick followed by a pause at that tick. An observer that falls more than 32 revisions behind resumes from the latest snapshot. Players and superusers can skip intermediate revisions. The `controlled_id` field identifies the NPC this session can command, or null during a takeover or observation.
 
 Coordinates are metres with Y up. `map_id` and `map_revision` must match the loaded assets. `safe_zone` indicates combat protection. Each entity has a `stats` object with unsigned `strength`, `agility`, `vitality`, `intelligence`, `dexterity` and `luck` values. Each defaults to 1. Every entity has an alias, a type (`adventurer`, `guard`, `patrol`, `cockroach`, `dummy` or `bullseye`), level, position, yaw, zone, HP and respawn timing. A defeated NPC remains in the list with zero HP.
 
