@@ -1,4 +1,5 @@
 import './style.css';
+import { GameAudio } from './audio';
 import { version as clientVersion } from '../package.json';
 import { CameraManager } from './camera';
 import { Control } from './control';
@@ -27,6 +28,8 @@ async function main(): Promise<void> {
     const token = element<HTMLInputElement>('token');
     const connectPanel = element('connect');
     const hud = element('hud');
+    const soundButton = element<HTMLButtonElement>('sound-toggle');
+    const audio = new GameAudio(soundButton);
     const mode = element('mode');
     const metrics = element('metrics');
     const controls = element('controls');
@@ -358,6 +361,8 @@ async function main(): Promise<void> {
                 notice.hidden = true;
             }
             joined = true;
+            audio.setWorld(true);
+            hud.querySelector('.panel-heading')!.append(soundButton);
             control.join(message.npc_id);
             element('instance').textContent = message.instance_id;
             if (role === 'observer') cameras.startObserver(); else cameras.startPlayer();
@@ -475,6 +480,7 @@ async function main(): Promise<void> {
     }
     function start(selectedRole: Role): void {
         if (connection || renderFailed) return;
+        audio.beginJoin();
         role = selectedRole;
         lastError = '';
         status.textContent = 'Connecting to the Heavens server…';
@@ -484,6 +490,8 @@ async function main(): Promise<void> {
             connection = null;
             role = null;
             joined = false;
+            audio.setWorld(false);
+            connectPanel.querySelector('.panel-heading')!.append(soundButton);
             terminal.hidden = true;
             output.textContent = command.value = '';
             snapshot = latest = null;
@@ -633,10 +641,12 @@ async function main(): Promise<void> {
             positionInfo.textContent = 'XYZ ' + position.map(value => value.toFixed(2)).join('  ');
         }
         aimGuide.hidden = !input.drawing || cameras.mode !== 'first_person';
+        const draw = input.bowDraw;
         world.update(dt, control.viewedId, cameras.mode === 'first_person', {
-            forward: input.forward, strafe: input.strafe, yaw: input.yaw, draw: input.bowDraw,
+            forward: input.forward, strafe: input.strafe, yaw: input.yaw, draw,
         });
         cameras.update(dt, world.position(control.viewedId));
+        audio.update(cameras.camera, snapshot, lastSnapshotTime, draw?.strength ?? 0);
         try {
             world.renderDamage(cameras.camera);
             world.renderer.render(world.scene, cameras.camera);

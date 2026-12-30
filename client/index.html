@@ -31,7 +31,10 @@
         </div>
     </aside>
     <section id="connect" class="panel">
-        <p class="eyebrow">HEAVENS MMORPG</p>
+        <div class="panel-heading">
+            <p class="eyebrow">HEAVENS MMORPG</p>
+            <button type="button" id="sound-toggle"><span aria-hidden="true">🔊</span> <span>Mute</span></button>
+        </div>
         <h1>Live world</h1>
         <p>Connect to the local Heavens server.</p>
         <button id="player" disabled>Join as player</button>
@@ -48,7 +51,9 @@
         <span>Client <strong id="client-version">—</strong></span>
     </aside>
     <section id="hud" class="panel" hidden>
-        <p class="eyebrow" id="instance"></p>
+        <div class="panel-heading">
+            <p class="eyebrow" id="instance"></p>
+        </div>
         <h2 id="mode">Player</h2>
         <p id="metrics"></p>
         <p id="encounter"></p>

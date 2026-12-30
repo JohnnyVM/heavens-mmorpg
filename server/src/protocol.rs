@@ -1,6 +1,6 @@
 use crate::world::{
     damage::{DamageType, Resistances},
-    rpg::{Character, Derived},
+    rpg::{Character, Derived, Gear},
 };
 use serde::{Deserialize, Serialize};
 
@@ -263,9 +263,43 @@ pub struct CharacterState {
 #[derive(Clone, Debug, Serialize)]
 pub struct ProjectileState {
     pub id: u64,
+    pub source_id: u32,
     pub kind: &'static str,
+    pub origin: [f32; 3],
     pub position: [f32; 3],
     pub velocity: [f32; 3],
+}
+
+#[derive(Clone, Copy, Debug, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ImpactSurface {
+    Ground,
+    Edge,
+    Obstacle,
+    Entity,
+    Expired,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct CombatEvent {
+    pub id: u64,
+    pub tick: u64,
+    pub kind: &'static str,
+    pub source_id: u32,
+    pub source_type: EntityKind,
+    pub origin: [f32; 3],
+    pub weapon: Option<Gear>,
+    pub strength: Option<f32>,
+    pub projectile_id: Option<u64>,
+    pub position: [f32; 3],
+    pub target_id: Option<u32>,
+    pub target_type: Option<EntityKind>,
+    pub armored: bool,
+    pub result: &'static str,
+    pub surface: Option<ImpactSurface>,
+    pub amount: u32,
+    pub critical: bool,
+    pub killed: bool,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -313,6 +347,7 @@ pub struct Snapshot {
     pub projectiles: Vec<ProjectileState>,
     pub projectile_impacts: Vec<ProjectileImpact>,
     pub hits: Vec<CombatHit>,
+    pub combat_events: Vec<CombatEvent>,
 }
 
 #[derive(Clone, Debug, Serialize)]

@@ -40,6 +40,8 @@ h1, h2, #rpg h3 { font-family: Georgia, 'Times New Roman', serif; color: var(--g
 h1, h2 { margin: 6px 0 12px; font-weight: normal; }
 p { font-size: 14px; line-height: 1.45; }
 .eyebrow { color: var(--gold); font-size: 11px; letter-spacing: .12em; font-weight: 600; margin: 0; }
+.panel-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+#sound-toggle { width: auto; margin: 0; padding: 5px 10px; font-size: 14px; white-space: nowrap; }
 button, input { font: inherit; }
 button { display: block; width: 100%; padding: 9px 12px; margin: 8px 0; border: 1px solid var(--brass); border-radius: 3px; color: inherit; background: linear-gradient(#58412b, #39281d); cursor: pointer; }
 #player, #resume, #ask, #confirm-action { background: linear-gradient(#3c5265, #243749); }
