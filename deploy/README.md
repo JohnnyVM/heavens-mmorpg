@@ -1,9 +1,13 @@
 # Production deployment
 
-Pushes to `main` build the existing Dockerfile, publish a SHA-tagged image to
-GHCR, and deploy its digest over SSH. PR verification is separate; protect
-`main` with the `verify` and `docker` checks. The production environment must
-allow deployments from `main`.
+Each push to `main` tags the pushed commit, starting at `v0.1.0` and incrementing
+the patch number for each new commit at the tip of `main`. The workflow publishes
+one GHCR image under both the version and commit SHA tags, then deploys its
+digest over SSH. The Git tag is created before the build, so rerunning a failed
+deployment reuses the same version.
+
+PR verification is separate. Protect `main` with the `verify` and `docker`
+checks. The production environment must allow deployments from `main`.
 
 The server uses the `heaven` account and rootless Podman. Its
 `~/.config/heavens/server.env` must contain
