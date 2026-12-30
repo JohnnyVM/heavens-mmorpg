@@ -5,7 +5,7 @@ use super::{
     shape::{dot, forward, right, sub},
     Instance, Map, TICK_HZ,
 };
-use crate::protocol::EntityKind;
+use crate::protocol::{EntityKind, ImpactSurface};
 use heavens_physics::{
     first_contact, skeleton, Arm, Motion, Pose, Scalar, Time, Vector, WeaponMotion, WeaponPose,
 };
@@ -1283,6 +1283,7 @@ impl Instance {
             }),
             ..Default::default()
         };
+        self.record_event(id, strike, self.tick + 1, "swing", None);
     }
 
     pub(super) fn advance_weapons(&mut self) {
@@ -1405,6 +1406,7 @@ impl Instance {
         state.solve_ms = Some(solve_ms);
         let returning = stroke.returning.is_some();
         let progress = frame.progress;
+        let contact_position = frame.blade.center.map(|value| value as f32);
         state.stroke = Some(stroke);
         state.frame = Some(frame);
         if !returning {
@@ -1426,6 +1428,9 @@ impl Instance {
             });
         }
         combat.report(self.tick, strike.name, "blocked", None, 0);
+        let event = self.record_event(attacker, strike, self.tick, "blocked", None);
+        event.surface = Some(ImpactSurface::Obstacle);
+        event.position = contact_position;
         None
     }
 
@@ -1451,6 +1456,9 @@ impl Instance {
                 continue;
             }
             let amount = self.resolve_hit(attacker, target, strike.damage, critical, 1);
+            let event = self.record_event(attacker, strike, self.tick, "hit", Some(target));
+            event.amount = amount;
+            event.critical = critical;
             if amount > 0 {
                 pushes.push((target, direction, strike.push));
             }
@@ -1491,6 +1499,7 @@ impl Instance {
         if let Some(reason) = blocked {
             let combat = &mut self.entities.get_mut(&attacker).unwrap().body_mut().combat;
             combat.report(self.tick, strike.name, reason, Some(target), 0);
+            self.record_event(attacker, strike, self.tick, reason, Some(target));
             return None;
         }
 

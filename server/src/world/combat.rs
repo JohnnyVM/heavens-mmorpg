@@ -7,8 +7,8 @@ use super::{
     AreaKind, Input, Instance, Map, TICK_HZ,
 };
 use crate::protocol::{
-    ActionResult, AdventurerStatus, AttackAnimation, AttackKind, CombatHit, EntityKind,
-    ProjectileImpact, ProjectileState, SpellDraw,
+    ActionResult, AdventurerStatus, AttackAnimation, AttackKind, CombatEvent, CombatHit,
+    EntityKind, ImpactSurface, ProjectileImpact, ProjectileState, SpellDraw,
 };
 pub(super) const PLAYER_HP: u32 = 100;
 pub(super) const MOB_HP: u32 = 60;
@@ -218,6 +218,7 @@ impl Combat {
 #[derive(Clone, Copy)]
 pub(super) struct Strike {
     pub(super) name: &'static str,
+    strength: Option<f32>,
     range: f32,
     pub(super) push: f32,
     pub(super) weapon: Option<Gear>,
@@ -235,6 +236,7 @@ impl Strike {
     pub fn monster_melee() -> Self {
         Self {
             name: "melee",
+            strength: None,
             range: LUNGE,
             push: 0.,
             weapon: None,
@@ -256,15 +258,12 @@ impl Strike {
 pub(super) struct Projectile {
     id: u64,
     pub(super) source: u32,
-    name: &'static str,
+    strike: Strike,
+    origin: [f32; 3],
     position: [f32; 3],
-    push: f32,
     velocity: [f32; 3],
     remaining: f32,
-    damage: Damage,
-    multiplier: u8,
     critical: bool,
-    gravity: bool,
     practice_only: bool,
     launched: u64,
 }
@@ -273,7 +272,7 @@ impl Projectile {
     fn flight_endpoint(&mut self) -> [f32; 3] {
         let dt = self.remaining.min(super::DT);
         let mut to = std::array::from_fn(|axis| self.position[axis] + self.velocity[axis] * dt);
-        if self.gravity {
+        if self.strike.gravity {
             to[1] -= 0.5 * 9.81 * dt * dt;
             self.velocity[1] -= 9.81 * dt;
         }
@@ -284,7 +283,9 @@ impl Projectile {
     pub fn snapshot(&self) -> ProjectileState {
         ProjectileState {
             id: self.id,
-            kind: self.name,
+            source_id: self.source,
+            kind: self.strike.name,
+            origin: self.origin,
             position: self.position,
             velocity: self.velocity,
         }
@@ -458,9 +459,10 @@ impl Npc {
         combat.cooldown_fraction = duration - duration.round();
         let mut strike = Strike {
             name,
+            strength: None,
             range: 12.,
             push: 0.,
-            weapon: None,
+            weapon: equipment.left,
             damage: Damage::spell(
                 matches!(ability, Ability::FireBolt),
                 self.body.stats,
@@ -496,6 +498,7 @@ impl Npc {
                 double,
             } => {
                 strike.range = 14. * strength;
+                strike.strength = Some(strength);
                 strike.push = if bow == Some(Gear::Longbow) { 10. } else { 5. }
                     * strength
                     * PUSH_PER_STRENGTH;
@@ -520,7 +523,53 @@ impl Npc {
     }
 }
 
+fn event_position(body: &Body) -> [f32; 3] {
+    let [x, z] = body.position;
+    [x, body.shape.height * 0.5, z]
+}
+
 impl Instance {
+    pub(super) fn record_event(
+        &mut self,
+        source_id: u32,
+        strike: Strike,
+        tick: u64,
+        result: &'static str,
+        target_id: Option<u32>,
+    ) -> &mut CombatEvent {
+        let source = &self.entities[&source_id];
+        let target = target_id.map(|id| &self.entities[&id]);
+        let origin = event_position(source.body());
+        self.combat_events.push_back(CombatEvent {
+            id: self.next_combat_event_id,
+            tick,
+            kind: strike.name,
+            source_id,
+            source_type: source.kind(),
+            origin,
+            weapon: strike.weapon,
+            strength: strike.strength,
+            projectile_id: None,
+            position: target.map_or(origin, |entity| event_position(entity.body())),
+            target_id,
+            target_type: target.map(|entity| entity.kind()),
+            armored: target.is_some_and(|entity| {
+                entity
+                    .body()
+                    .character
+                    .as_ref()
+                    .is_some_and(|character| character.equipment.has(Gear::Armor))
+            }),
+            result,
+            surface: (target_id.is_some() && result != "healed").then_some(ImpactSurface::Entity),
+            amount: 0,
+            critical: false,
+            killed: target.is_some_and(|entity| entity.body().combat.health.hp == 0),
+        });
+        self.next_combat_event_id += 1;
+        self.combat_events.back_mut().unwrap()
+    }
+
     pub(super) fn advance_projectiles(&mut self) {
         self.expire_impacts();
         for projectile in std::mem::take(&mut self.projectiles) {
@@ -567,10 +616,13 @@ impl Instance {
         }
 
         let fraction = contact.as_ref().map_or(1., |hit| hit.fraction);
+        let surface = contact
+            .as_ref()
+            .map_or(ImpactSurface::Expired, |hit| hit.surface);
         let mut impact = ProjectileImpact {
             id: projectile.id,
             source_id: projectile.source,
-            kind: projectile.name,
+            kind: projectile.strike.name,
             velocity: projectile.velocity,
             contact: contact.is_some(),
             attached: None,
@@ -583,6 +635,25 @@ impl Instance {
         };
         if let Some(target) = impact.target_id {
             self.resolve_projectile_hit(&projectile, target, &mut impact);
+        }
+        let event = self.record_event(
+            projectile.source,
+            projectile.strike,
+            self.tick,
+            impact.result,
+            impact.target_id,
+        );
+        event.origin = projectile.origin;
+        event.projectile_id = Some(projectile.id);
+        event.position = impact.position;
+        event.surface = Some(surface);
+        event.amount = impact.amount;
+        event.critical = impact.critical;
+        if let Some(target) = impact.target_id {
+            if impact.amount > 0 && projectile.strike.push > 0. {
+                let direction = [projectile.velocity[0], projectile.velocity[2]];
+                self.knockback(target, direction, projectile.strike.push);
+            }
         }
         self.report_projectile_result(&projectile, &impact);
         if impact
@@ -618,13 +689,10 @@ impl Instance {
         impact.amount = self.resolve_hit(
             projectile.source,
             id,
-            projectile.damage,
+            projectile.strike.damage,
             impact.critical,
-            projectile.multiplier,
+            projectile.strike.hits,
         );
-        if impact.amount > 0 && projectile.push > 0. {
-            self.knockback(id, direction, projectile.push);
-        }
     }
 
     fn report_projectile_result(&mut self, projectile: &Projectile, impact: &ProjectileImpact) {
@@ -644,14 +712,14 @@ impl Instance {
         }
         combat.report(
             self.tick,
-            projectile.name,
+            projectile.strike.name,
             impact.result,
             impact.target_id,
             impact.amount,
         );
         if impact.result == "hit" {
             let action = combat.last_action.as_mut().unwrap();
-            action.damage_type = Some(projectile.damage.kind);
+            action.damage_type = Some(projectile.strike.damage.kind);
             action.critical = impact.critical;
         }
     }
@@ -694,22 +762,20 @@ impl Instance {
             let critical = rand::random_range(0..100)
                 < body.derived().map_or(0, |stats| stats.critical_percent);
             let speed = if strike.gravity { 20. } else { 8. };
+            let origin = [body.position[0], 1.65, body.position[1]];
             let projectile = Projectile {
                 id: self.next_projectile_id,
                 source: id,
-                name: strike.name,
-                position: [body.position[0], 1.65, body.position[1]],
-                push: strike.push,
+                strike,
+                origin,
+                position: origin,
                 velocity: [
                     -yaw.sin() * strike.pitch.cos() * speed,
                     strike.pitch.sin() * speed,
                     -yaw.cos() * strike.pitch.cos() * speed,
                 ],
                 remaining: strike.range / speed,
-                damage: strike.damage,
-                multiplier: strike.hits,
                 critical,
-                gravity: strike.gravity,
                 practice_only: self.map.safe(body.position),
                 launched: self.tick,
             };
@@ -719,6 +785,10 @@ impl Instance {
                 yaw,
                 height: 1.65,
             };
+            let event = self.record_event(id, strike, animation.tick, "launched", None);
+            event.origin = origin;
+            event.position = origin;
+            event.projectile_id = Some(projectile.id);
             self.entities
                 .get_mut(&id)
                 .unwrap()
@@ -766,6 +836,8 @@ impl Instance {
             let hp = &mut target.combat.health.hp;
             let restored = (max_hp - *hp).min(strike.damage.power as u32);
             *hp += restored;
+            self.record_event(id, strike, animation.tick, "healed", Some(other))
+                .amount = restored;
             self.entities
                 .get_mut(&id)
                 .unwrap()
@@ -821,6 +893,7 @@ impl Instance {
             yaw,
             height: body.shape.height * 0.5,
         });
+        self.record_event(id, strike, start, "swing", None);
     }
 
     pub(super) fn advance_lunges(&mut self) {
@@ -868,7 +941,11 @@ impl Instance {
                 .stats
                 .strength
                 .saturating_sub(victim.body().stats.strength);
-            let dealt = self.resolve_hit(id, target, Strike::monster_melee().damage, critical, 1);
+            let strike = Strike::monster_melee();
+            let dealt = self.resolve_hit(id, target, strike.damage, critical, 1);
+            let event = self.record_event(id, strike, self.tick, "hit", Some(target));
+            event.amount = dealt;
+            event.critical = critical;
             if dealt > 0 {
                 self.knockback(target, direction, f32::from(strength) * PUSH_PER_STRENGTH);
             }

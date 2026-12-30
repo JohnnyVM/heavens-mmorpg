@@ -38,6 +38,11 @@ export class Connection {
                     }
                     this.send({ type: 'join_instance' });
                 }
+                if (message.type === 'snapshot' && !Array.isArray(message.combat_events)) {
+                    reportError('The Heavens server is missing combat events. Rebuild the client and server.');
+                    this.close();
+                    return;
+                }
                 if (message.type === 'joined') {
                     this.joined = true;
                     window.clearTimeout(handshakeTimeout);
