@@ -32,6 +32,7 @@ jobs:
           npm run build
           node ../tests/wasm_smoke.mjs
           node ../tests/gestures.mjs
+          node ../tests/instance-snapshots.mjs
       - name: Script and instance integration tests
         run: node tests/instances.mjs
       - name: Single-player map crossing

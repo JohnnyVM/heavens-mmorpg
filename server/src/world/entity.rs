@@ -6,7 +6,7 @@ use super::{
     physics,
     rpg::{Character, Derived},
     shape::{Footprint, Shape},
-    AreaKind, Controller, Input, Instance, Map, DT, INPUT_TIMEOUT_TICKS, PLAYER_SPEED,
+    AreaKind, Controller, Input, Instance, Map, Rect, DT, INPUT_TIMEOUT_TICKS, PLAYER_SPEED,
 };
 use crate::{
     command::{DialogueKind, Item, Patch, Placement, Result},
@@ -316,8 +316,12 @@ impl Body {
     }
 
     pub fn can_occupy(&self, map: &Map, position: [f32; 2]) -> bool {
+        self.can_occupy_at(map, position, self.yaw)
+    }
+
+    fn can_occupy_at(&self, map: &Map, position: [f32; 2], yaw: f32) -> bool {
         map.bounds.contains(position, self.shape.radius)
-            && physics::clear_map_pose(self.shape, position, self.yaw, map)
+            && physics::clear_map_pose(self.shape, position, yaw, map)
             && (self.safe_zone_access || !map.safe(position))
             && self.in_pasture(map, position)
     }
@@ -464,34 +468,54 @@ impl Body {
     }
 
     pub fn spawn_position(&self, map: &Map, others: &Entities) -> Option<[f32; 2]> {
-        // Leave enough space for both actors to turn at a shared spawn.
-        let free_spawn = |p| {
-            if self.character.is_none() {
-                return self.can_occupy(map, p)
-                    && free(others, self.shape, p, self.yaw, self.owner);
+        self.find_spawn(
+            map,
+            others,
+            self.spawn,
+            self.yaw,
+            std::iter::once(&map.bounds),
+            |_| true,
+        )
+    }
+
+    pub fn find_spawn<'a>(
+        &self,
+        map: &Map,
+        others: &Entities,
+        preferred: [f32; 2],
+        yaw: f32,
+        search_areas: impl Iterator<Item = &'a Rect>,
+        allowed: impl Fn([f32; 2]) -> bool,
+    ) -> Option<[f32; 2]> {
+        let clear = |p| allowed(p) && self.can_occupy_at(map, p, yaw);
+        let available = |p| {
+            if !clear(p) {
+                return false;
             }
+            if self.character.is_none() {
+                return free(others, self.shape, p, yaw, self.owner);
+            }
+            // Leave enough space for both actors to turn at a shared spawn.
             others.iter().all(|(&id, entity)| {
                 let body = entity.body();
                 Some(id) == self.owner
                     || body.combat.health.hp == 0
                     || distance(p, body.position)
                         >= self.shape.turn_radius() + body.shape.turn_radius()
-            }) && self.can_occupy(map, p)
+            })
         };
-        if self.can_occupy(map, self.spawn)
-            && free(others, self.shape, self.spawn, self.yaw, self.owner)
-        {
-            return Some(self.spawn);
+        if clear(preferred) && free(others, self.shape, preferred, yaw, self.owner) {
+            return Some(preferred);
         }
         let mut nearest = None;
         let mut best = f32::INFINITY;
-        if let Some(area) = map.area(AreaKind::Spawn, self.spawn) {
+        if let Some(area) = map.area(AreaKind::Spawn, preferred) {
             let steps = |axis: usize| ((area.max[axis] - area.min[axis]) * 10.).floor() as i32;
             for x in 0..=steps(0) {
                 for z in 0..=steps(1) {
                     let p = [area.min[0] + x as f32 / 10., area.min[1] + z as f32 / 10.];
-                    let d = distance(p, self.spawn);
-                    if d < best && area.contains(p, 0.) && free_spawn(p) {
+                    let d = distance(p, preferred);
+                    if d < best && area.contains(p, 0.) && available(p) {
                         nearest = Some(p);
                         best = d;
                     }
@@ -502,11 +526,13 @@ impl Body {
             }
         }
         // Expand in 10 cm rings and stop once no later ring can be closer.
-        let extent = (0..2)
-            .map(|axis| {
-                (self.spawn[axis] - map.bounds.min[axis])
-                    .abs()
-                    .max((self.spawn[axis] - map.bounds.max[axis]).abs())
+        let extent = search_areas
+            .flat_map(|area| {
+                (0..2).map(move |axis| {
+                    (preferred[axis] - area.min[axis])
+                        .abs()
+                        .max((preferred[axis] - area.max[axis]).abs())
+                })
             })
             .fold(0., f32::max);
         for ring in 1..=(extent * 10.).ceil() as i32 {
@@ -518,12 +544,9 @@ impl Body {
                     if x.abs() != ring && z.abs() != ring {
                         continue;
                     }
-                    let p = [
-                        self.spawn[0] + x as f32 / 10.,
-                        self.spawn[1] + z as f32 / 10.,
-                    ];
-                    let d = distance(p, self.spawn);
-                    if d < best && free_spawn(p) {
+                    let p = [preferred[0] + x as f32 / 10., preferred[1] + z as f32 / 10.];
+                    let d = distance(p, preferred);
+                    if d < best && available(p) {
                         nearest = Some(p);
                         best = d;
                     }

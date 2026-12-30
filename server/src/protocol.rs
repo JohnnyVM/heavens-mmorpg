@@ -53,46 +53,6 @@ pub struct AttackData {
     pub draw_ms: Option<u32>,
 }
 
-impl AttackData {
-    pub fn valid_for(self, kind: AttackKind) -> bool {
-        let valid_pitch = self
-            .pitch
-            .is_some_and(|pitch| pitch.is_finite() && pitch.abs() <= 1.5);
-        let valid_draw =
-            self.draw_started_at_ms.is_some() && self.draw_ms.is_some_and(|ms| ms <= 3000);
-        match kind {
-            AttackKind::Ranged => {
-                self.strength
-                    .is_some_and(|value| (0.1..=1.).contains(&value))
-                    && self.offset.is_some_and(|value| {
-                        value.is_finite() && value.abs() <= std::f32::consts::PI
-                    })
-                    && valid_pitch
-                    && self.draw_started_at_ms.is_none()
-                    && self.draw_ms.is_none()
-            }
-            AttackKind::DoubleShot => {
-                self.strength
-                    .is_some_and(|value| (0.1..=1.).contains(&value))
-                    && self.offset.is_none()
-                    && valid_pitch
-                    && self.draw_started_at_ms.is_none()
-                    && self.draw_ms.is_none()
-            }
-            AttackKind::Bolt | AttackKind::FireBolt => {
-                valid_pitch && valid_draw && self.strength.is_none() && self.offset.is_none()
-            }
-            AttackKind::Mend | AttackKind::GreaterMend => {
-                valid_draw
-                    && self.pitch.is_none()
-                    && self.strength.is_none()
-                    && self.offset.is_none()
-            }
-            AttackKind::Melee | AttackKind::HeavyStrike => false,
-        }
-    }
-}
-
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum MobState {
