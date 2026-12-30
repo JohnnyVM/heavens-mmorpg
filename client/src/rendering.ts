@@ -23,6 +23,12 @@ function screenDistance(camera: THREE.PerspectiveCamera, before?: THREE.Vector3,
     return Math.hypot((a.x - b.x) * window.innerWidth, (a.y - b.y) * window.innerHeight) / 2;
 }
 
+function closedLine(points: THREE.Vector3[], material: THREE.LineBasicMaterial) {
+    // WebGPU draws line strips, so repeat the first vertex to close the loop.
+    if (points.length > 1) points.push(points[0]);
+    return new THREE.Line(new THREE.BufferGeometry().setFromPoints(points), material);
+}
+
 export class WorldRenderer {
     readonly scene = new THREE.Scene();
     readonly physics = new PhysicsOverlay();
@@ -353,8 +359,7 @@ export class WorldRenderer {
         const outline = (r: Rect, color: number, height = 0.05) => {
             const [x0, z0] = r.min, [x1, z1] = r.max;
             const points = [[x0,z0],[x1,z0],[x1,z1],[x0,z1]].map(([x,z]) => new THREE.Vector3(x, height, z));
-            const geometry = new THREE.BufferGeometry().setFromPoints(points);
-            this.overlay.add(new THREE.LineLoop(geometry, new THREE.LineBasicMaterial({ color, depthTest: false })));
+            this.overlay.add(closedLine(points, new THREE.LineBasicMaterial({ color, depthTest: false })));
         };
         outline(this.definition.bounds, 0xffffff);
         for (const zone of this.definition.zones) outline(zone, 0xffd36b);
@@ -369,12 +374,11 @@ export class WorldRenderer {
         const key = JSON.stringify(routes);
         if (this.routeKey === key) return;
         this.routeKey = key;
-        for (const route of this.routes.children) (route as THREE.LineLoop).geometry.dispose();
+        for (const route of this.routes.children) (route as THREE.Line).geometry.dispose();
         this.routes.clear();
         for (const route of routes) {
             const points = route.map(([x, z]) => new THREE.Vector3(x, 0.12, z));
-            const geometry = new THREE.BufferGeometry().setFromPoints(points);
-            this.routes.add(new THREE.LineLoop(geometry, this.routeMaterial));
+            this.routes.add(closedLine(points, this.routeMaterial));
         }
     }
 

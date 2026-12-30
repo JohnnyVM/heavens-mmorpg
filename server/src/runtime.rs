@@ -9,7 +9,7 @@ use std::{
     time::{Duration, Instant},
 };
 use tokio::{
-    sync::{mpsc, oneshot, watch},
+    sync::{broadcast, mpsc, oneshot, watch},
     time::{interval, MissedTickBehavior},
 };
 
@@ -24,6 +24,12 @@ pub struct Frame {
 pub struct Runtime {
     tx: mpsc::Sender<Request>,
     pub frames: watch::Receiver<Arc<Frame>>,
+    observers: broadcast::WeakSender<Arc<Frame>>,
+}
+
+struct Publisher {
+    latest: watch::Sender<Arc<Frame>>,
+    observers: broadcast::Sender<Arc<Frame>>,
 }
 
 enum Request {
@@ -63,9 +69,11 @@ impl State {
         self.tick_ms = start.elapsed().as_secs_f64() * 1000.;
     }
 
-    fn publish(&mut self, publisher: &watch::Sender<Arc<Frame>>) {
+    fn publish(&mut self, publisher: &Publisher) {
         self.revision += 1;
-        publisher.send_replace(self.frame());
+        let frame = self.frame();
+        publisher.latest.send_replace(Arc::clone(&frame));
+        let _ = publisher.observers.send(frame);
     }
 
     fn time(&mut self, args: TimeArgs) -> Result<Value> {
@@ -93,7 +101,14 @@ impl Runtime {
             tick_ms: 0.,
         };
         let (tx, mut rx) = mpsc::channel(256);
-        let (publisher, frames) = watch::channel(state.frame());
+        let (latest, frames) = watch::channel(state.frame());
+        let (observers, _) = broadcast::channel(32);
+        let runtime = Self {
+            tx,
+            frames,
+            observers: observers.downgrade(),
+        };
+        let publisher = Publisher { latest, observers };
         tokio::spawn(async move {
             let mut clock = interval(Duration::from_millis(1000 / TICK_HZ as u64));
             clock.set_missed_tick_behavior(MissedTickBehavior::Delay);
@@ -169,8 +184,13 @@ impl Runtime {
                 }
             }
         });
-        Self { tx, frames }
+        runtime
     }
+
+    pub fn subscribe(&self) -> Option<broadcast::Receiver<Arc<Frame>>> {
+        Some(self.observers.upgrade()?.subscribe())
+    }
+
     pub async fn execute(&self, command: Command, controller: Controller) -> Result<Value> {
         let (tx, rx) = oneshot::channel();
         self.tx
