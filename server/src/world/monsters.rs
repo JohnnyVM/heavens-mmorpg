@@ -51,11 +51,8 @@ impl Monster {
         }
     }
 
-    fn eligible(&self, map: &Map, entity: &dyn Entity) -> bool {
-        let target = entity.body();
-        self.can_target(entity)
-            && target.combat.health.hp > 0
-            && !map.safe(target.position)
+    fn visible(&self, map: &Map, target: &Body) -> bool {
+        !map.safe(target.position)
             && self.body.in_pasture(map, target.position)
             && distance(self.home, target.position) <= LEASH
             && map.clear_path(self.body.position, target.position, 0.0)
@@ -227,10 +224,13 @@ impl Entity for Monster {
         entities
             .iter()
             .filter(|(id, entity)| {
-                self.eligible(map, entity.as_ref())
+                let target = entity.body();
+                self.can_target(entity.as_ref())
+                    && target.combat.health.hp > 0
                     && (self.threat.contains_key(id)
                         || self.target == Some(**id)
-                        || distance(self.body.position, entity.body().position) <= SIGHT)
+                        || distance(self.body.position, target.position) <= SIGHT)
+                    && self.visible(map, target)
             })
             .max_by(|(a, first), (b, second)| {
                 self.threat
@@ -248,9 +248,11 @@ impl Entity for Monster {
     }
 
     fn can_assist(&self, map: &Map, ally: &Body, target: &dyn Entity) -> bool {
-        distance(self.body.position, ally.position) <= ASSIST
+        self.can_target(target)
+            && target.body().combat.health.hp > 0
+            && distance(self.body.position, ally.position) <= ASSIST
             && map.clear_path(self.body.position, ally.position, 0.)
-            && self.eligible(map, target)
+            && self.visible(map, target.body())
     }
 
     fn autonomous_turn(
