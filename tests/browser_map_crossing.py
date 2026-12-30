@@ -115,7 +115,7 @@ def check_floor(page, location):
 def main():
     args = browser_options(__doc__)
     with sync_playwright() as playwright:
-        browser = launch(playwright, args, capture_frames=True)
+        browser = launch(playwright, args)
         page = browser.new_page(viewport={"width": 640, "height": 448})
         errors = set()
         def log_error(item):
@@ -131,13 +131,6 @@ def main():
             options.device.lost.then(info => console.error("WebGPU device lost: " + info.message));
             options.device.addEventListener("uncapturederror", event => console.error(event.error.message));
             return configure.call(this, options);
-        };
-        // Bound the rate of software rendering while the player walks. Keep
-        // the callback inside a native animation frame for WebGPU presentation.
-        const frame = window.requestAnimationFrame.bind(window);
-        window.requestAnimationFrame = callback => {
-            if (!window.gameQueue) return frame(callback);
-            return setTimeout(() => frame(callback), 150);
         };
         window.WebSocket = class extends WebSocket {
             constructor(...args) {
