@@ -403,7 +403,7 @@ export function decorate(scene: THREE.Scene, map: THREE.Object3D, definition: Ma
             const scale = source.name === 'Terracotta' ? 1.6 : source.name === 'Brick' ? 1.2 : 2.4;
             surface(child, material, scale);
         }
-        const zone = definition.zones.find(zone => zone.name === child.name);
+        const zone = definition.zones.find(zone => zone.name === source.name);
         if (zone) {
             surface(child, underground ? roadStone : ground, 5);
         } else if (source.name === 'Water') {
@@ -427,8 +427,10 @@ export function decorate(scene: THREE.Scene, map: THREE.Object3D, definition: Ma
             source.emissive.setHex(0x0b282b);
         } else if (source.name === 'Embers') {
             source.emissive.setHex(0xff3404);
-        } else if (child.name === 'Training_yard') {
+        } else if (source.name === 'Packed sand') {
             surface(child, yard, 5);
+        } else if (source.name === 'Road') {
+            surface(child, roadStone, 4.2);
         } else if (/^\d+_m$/.test(child.name)) {
             const label = canvas(128);
             label.fillStyle = '#45301b';
@@ -444,7 +446,7 @@ export function decorate(scene: THREE.Scene, map: THREE.Object3D, definition: Ma
             sign.position.set(center.x + 1.95, 0.026, center.z);
             sign.rotation.x = -Math.PI / 2;
             scene.add(sign);
-        } else if (child.name === 'Safe_zone') {
+        } else if (source.name === 'Safe zone stone') {
             surface(child, plaza, 4.2);
         } else if (child.name === 'Pasture') {
             surface(child, pasture, 4);
@@ -486,20 +488,6 @@ export function decorate(scene: THREE.Scene, map: THREE.Object3D, definition: Ma
                 new THREE.Vector3(-16.75 + Math.cos(angle) * (.08 + t * .87),
                     1.86 + .53 * Math.sin(t * Math.PI) - t * 1.33, 16 + Math.sin(angle) * (.08 + t * .87))));
             scene.add(new THREE.Mesh(new THREE.TubeGeometry(stream, 16, .025, 6), pool));
-        }
-    }
-    const safe = definition.areas.find(area => area.kind === 'safe');
-    const spawn = definition.areas.find(area => area.kind === 'spawn');
-    if (definition.id === 'village' && safe && spawn) {
-        const x = (spawn.min[0] + spawn.max[0]) / 2;
-        for (const [start, end] of [[definition.bounds.min[1], safe.min[1]], [27, definition.bounds.max[1]]]) {
-            const geometry = new THREE.PlaneGeometry(3.8, end-start);
-            geometry.rotateX(-Math.PI / 2);
-            geometry.translate(x, 0.008, (start+end)/2);
-            const road = new THREE.Mesh(geometry, roadStone);
-            road.receiveShadow = true;
-            surface(road, roadStone, 4.2);
-            scene.add(road);
         }
     }
     for (const { min, max, kind } of definition.areas) {

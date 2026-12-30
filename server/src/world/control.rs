@@ -8,6 +8,7 @@ use crate::protocol::EntityKind;
 
 pub(super) struct ControlZone {
     pub id: u32,
+    pub nearby: bool,
     center: Point,
     yaw: f32,
     radius: f32,
@@ -70,47 +71,57 @@ impl Instance {
     }
 
     pub(super) fn zones(&self, id: u32) -> Vec<ControlZone> {
+        self.hostile_zones(id, false).collect()
+    }
+
+    pub(super) fn in_combat(&self, id: u32) -> bool {
+        self.hostile_zones(id, true).next().is_some()
+    }
+
+    fn hostile_zones(&self, id: u32, nearby_only: bool) -> impl Iterator<Item = ControlZone> + '_ {
         let actor = &self.entities[&id];
         let body = actor.body();
-        if body.combat.health.hp == 0 || self.map.safe(body.position) || actor.kind().practice() {
-            return Vec::new();
-        }
+        let protected =
+            body.combat.health.hp == 0 || self.map.safe(body.position) || actor.kind().practice();
+        let own_radius = self.control_radius(id);
         let party = self.parties.members(id);
-        self.entities
-            .iter()
-            .filter_map(|(&other, entity)| {
-                if other == id || party.contains(&other) {
-                    return None;
-                }
-                let radius = self.control_radius(other);
-                let source = entity.body();
-                if radius == 0. || !entity.can_target(actor.as_ref()) {
-                    return None;
-                }
-                if actor.kind() == EntityKind::Adventurer
-                    && entity.kind() == EntityKind::Adventurer
-                    && body
-                        .combat
-                        .hostile_until
-                        .get(&other)
-                        .is_none_or(|&until| self.tick >= until)
-                {
-                    return None;
-                }
-                if actor.kind() != EntityKind::Adventurer && !actor.can_target(entity.as_ref()) {
-                    return None;
-                }
-                if !self.map.clear_path(source.position, body.position, 0.) {
-                    return None;
-                }
-                Some(ControlZone {
-                    id: other,
-                    center: source.position,
-                    yaw: source.yaw,
-                    radius,
-                })
+        self.entities.iter().filter_map(move |(&other, entity)| {
+            if protected || other == id || party.contains(&other) {
+                return None;
+            }
+            let radius = self.control_radius(other);
+            let source = entity.body();
+            if radius == 0. || !entity.can_target(actor.as_ref()) {
+                return None;
+            }
+            if actor.kind() == EntityKind::Adventurer
+                && entity.kind() == EntityKind::Adventurer
+                && body
+                    .combat
+                    .hostile_until
+                    .get(&other)
+                    .is_none_or(|&until| self.tick >= until)
+            {
+                return None;
+            }
+            if actor.kind() != EntityKind::Adventurer && !actor.can_target(entity.as_ref()) {
+                return None;
+            }
+            // A threat approaching from behind should also raise the weapon.
+            // Half a metre covers both actors' body extents at the zone edge.
+            let nearby = distance(source.position, body.position) <= radius.max(own_radius) + 0.5;
+            if (nearby_only && !nearby) || !self.map.clear_path(source.position, body.position, 0.)
+            {
+                return None;
+            }
+            Some(ControlZone {
+                id: other,
+                nearby,
+                center: source.position,
+                yaw: source.yaw,
+                radius,
             })
-            .collect()
+        })
     }
 }
 

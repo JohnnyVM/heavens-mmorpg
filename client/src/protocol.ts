@@ -79,6 +79,7 @@ export interface EntityState {
     body_height: number;
     control_radius: number;
     hostile_zones: number[];
+    in_combat: boolean;
     slowed: boolean;
     attack: { tick: number; kind: string; yaw: number; height: number } | null;
     adventurer?: {
@@ -99,7 +100,11 @@ export interface EntityState {
             critical: boolean;
         } | null;
     };
-    mob?: { state: string; target_id: number | null };
+    mob?: {
+        state: string;
+        target_id: number | null;
+        push: { tick: number; direction: [number, number] } | null;
+    };
 }
 export interface DebugState {
     physics?: PhysicsDebug;

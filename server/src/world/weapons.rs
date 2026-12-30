@@ -145,6 +145,11 @@ impl WeaponState {
         let stroke = self.stroke.as_mut()?;
         if stroke.started + 1 == tick {
             stroke.origin = position;
+            let step = stroke.next_step(position);
+            self.frame = step.compute_hitbox().ok().and_then(|weapon| {
+                step.sample_frame(&weapon, &Time::at(0.into()), "Preparing", 0.)
+                    .ok()
+            });
             return None;
         }
         if stroke.returning.is_some() {
@@ -298,27 +303,36 @@ fn slash_rotation(yaw: f32, side: i64) -> [Scalar; 4] {
     ]
 }
 
-fn ready_weapon(position: [f32; 2], yaw: f32) -> ([f64; 3], WeaponPose) {
-    let pivot = shoulder(position, yaw);
-    let angle = yaw as f64 - std::f64::consts::FRAC_PI_3;
-    let (sin, cos) = angle.sin_cos();
-    let (s, c) = (angle / 2.).sin_cos();
-    let pose = WeaponPose {
-        grip: [pivot[0] - GRIP * sin, 1.2, pivot[2] - GRIP * cos],
-        rotation: [c, 0., s, 0.],
-    };
-    (pivot, pose)
-}
-
-fn ready_pose(body: &Body) -> Option<Frame> {
+fn ready_pose(body: &Body, in_combat: bool) -> Option<Frame> {
     let character = body.character.as_ref()?;
     if !body.parts.can_attack() || character.change.is_some() || character.equipment.bow().is_some()
     {
         return None;
     }
+    let pivot = shoulder(body.position, body.yaw);
+    // Keep the grip to the right of the sight line. The relaxed arm carries
+    // the blade low, while a nearby opponent brings the wrist up into guard.
+    let (offset, reach, height, pitch) = if in_combat {
+        (0.35, GRIP, 1.38, 0.06)
+    } else {
+        (0.42, 0.45, 1.29, -0.07)
+    };
+    let angle = f64::from(body.yaw) - offset;
+    let (sin, cos) = angle.sin_cos();
+    let (s, c) = (angle / 2.).sin_cos();
+    let (sp, cp) = (pitch / 2_f64).sin_cos();
+    let pose = WeaponPose {
+        grip: [pivot[0] - reach * sin, height, pivot[2] - reach * cos],
+        rotation: [c * cp, c * sp, s * cp, -s * sp],
+    };
     let profile = sweep(character.equipment.melee());
-    let (pivot, pose) = ready_weapon(body.position, body.yaw);
-    profile.frame("Ready", 0., pivot, pose).ok()
+    // Let the elbow bend slightly outward when carrying the weapon low.
+    let side = right(body.yaw);
+    let arm = Arm {
+        bend_direction: [0.55 * f64::from(side[0]), -1., 0.55 * f64::from(side[1])],
+        ..ARM
+    };
+    profile.frame_with_arm("Ready", 0., pivot, pose, &arm).ok()
 }
 
 impl Body {
@@ -339,29 +353,21 @@ impl Body {
                 .character
                 .as_ref()
                 .is_some_and(|c| c.equipment.bow().is_some()),
-            weapon: self.combat.weapon.frame.as_ref().map(|frame| {
-                (
-                    frame.shoulder,
-                    frame.elbow,
-                    frame.grip,
-                    frame.blade.rotation,
-                )
-            }),
+            weapon: self
+                .combat
+                .weapon
+                .frame
+                .as_ref()
+                .map(Frame::joints)
+                .or_else(|| ready_pose(self, self.in_combat).map(|frame| frame.joints())),
         }
     }
 }
 
-fn resolve_ready_arm(mut input: skeleton::Input) -> skeleton::Input {
-    if !input.bow && input.gear == 0. && input.weapon.is_none() {
-        let (pivot, pose) = ready_weapon(
-            [input.root[0] as f32, input.root[2] as f32],
-            input.yaw as f32,
-        );
-        if let Ok(arm) = ARM.solve(pivot, &pose) {
-            input.weapon = Some((pivot, arm.elbow, pose.grip, pose.rotation));
-        }
+impl Frame {
+    fn joints(&self) -> ([f64; 3], [f64; 3], [f64; 3], [f64; 4]) {
+        (self.shoulder, self.elbow, self.grip, self.blade.rotation)
     }
-    input
 }
 
 impl Sweep {
@@ -372,7 +378,18 @@ impl Sweep {
         pivot: [f64; 3],
         pose: WeaponPose,
     ) -> Result<Frame, &'static str> {
-        let arm = ARM.solve(pivot, &pose)?;
+        self.frame_with_arm(phase, progress, pivot, pose, &ARM)
+    }
+
+    fn frame_with_arm(
+        &self,
+        phase: &'static str,
+        progress: f64,
+        pivot: [f64; 3],
+        pose: WeaponPose,
+        arm: &Arm,
+    ) -> Result<Frame, &'static str> {
+        let arm = arm.solve(pivot, &pose)?;
         let [w, x, y, z] = pose.rotation;
         let center = [
             pose.grip[0] - 2. * (w * y + x * z) * self.half[2],
@@ -396,7 +413,7 @@ impl Sweep {
     }
 }
 
-// The outward stroke spans six ticks. Each piece bounds one tick of the arc
+// Each piece bounds one tick of the arc
 // so we can skip distant targets before solving contact with the blade itself.
 const DEFAULT_TICKS: usize = TICK_HZ as usize * 6 / 10;
 const ARC: f64 = 2. * std::f64::consts::PI / 3.;
@@ -428,7 +445,7 @@ pub(super) fn reach(item: Option<Gear>) -> f32 {
 fn sweep(item: Option<Gear>) -> &'static Sweep {
     static SWEEPS: LazyLock<Sweeps> = LazyLock::new(|| Sweeps {
         sword: Sweep::new("Sword", [0.045, 0.025, 0.34], DEFAULT_TICKS),
-        dagger: Sweep::new("Dagger", [0.0315, 0.025, 0.2325], DEFAULT_TICKS),
+        dagger: Sweep::new("Dagger", [0.0315, 0.025, 0.2325], DEFAULT_TICKS / 2),
         mace: Sweep::new("Mace", [0.063, 0.063, 0.285], DEFAULT_TICKS),
         fists: Sweep::new("Fists", [0.05, 0.05, 0.05], DEFAULT_TICKS),
     });
@@ -616,11 +633,7 @@ impl SweepTarget {
             if let Some(kind) = self.kind {
                 if previous.blade.is_some() && self.blade.is_none() || previous.ready != self.ready
                 {
-                    let end = if self.ready {
-                        resolve_ready_arm(self.end)
-                    } else {
-                        self.end
-                    };
+                    let end = self.end;
                     for (shape, confirmed) in boxes.iter_mut().zip(skeleton::boxes(kind, end, end))
                     {
                         *shape = shape.retarget(time, &confirmed);
@@ -644,9 +657,6 @@ impl SweepTarget {
                             }
                         }
                     }
-                } else if self.ready {
-                    start = resolve_ready_arm(start);
-                    end = resolve_ready_arm(end);
                 }
             }
             return skeleton::boxes(kind, start, end);
@@ -970,7 +980,10 @@ impl Stroke {
     ) -> Option<(ReturnPath, Frame)> {
         let current = self.returning.as_ref()?;
         let profile = sweep(self.strike.weapon);
-        let phase = (&current.phase - duration).max(0.into());
+        // The dagger travels twice as fast on the way out. All weapons
+        // retrace a full arc in six ticks, including the rest of the impact tick.
+        let rate = Scalar::ratio(profile.pieces.len() as i64, DEFAULT_TICKS as i64);
+        let phase = (&current.phase - &(duration * &rate)).max(0.into());
         let index = (phase.sample() as usize).min(profile.pieces.len() - 1);
         let begin = if index == 0 {
             0.
@@ -1675,7 +1688,10 @@ impl Instance {
                     ActorDebug {
                         id,
                         body: actor_box(body),
-                        frame: state.frame.clone().or_else(|| ready_pose(body)),
+                        frame: state
+                            .frame
+                            .clone()
+                            .or_else(|| ready_pose(body, self.in_combat(id))),
                         solving: state
                             .stroke
                             .as_ref()

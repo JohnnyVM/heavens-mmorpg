@@ -8,7 +8,7 @@ use super::{
 };
 use crate::protocol::{
     ActionResult, AdventurerStatus, AttackAnimation, CombatEvent, CombatHit, EntityKind,
-    ImpactSurface, ProjectileImpact, ProjectileState, SpellDraw,
+    ImpactSurface, MonsterPush, ProjectileImpact, ProjectileState, SpellDraw,
 };
 pub(super) const PLAYER_HP: u32 = 100;
 pub(super) const MOB_HP: u32 = 60;
@@ -122,7 +122,7 @@ pub(super) struct Combat {
     pub(super) stamina: u32,
     pub(super) mana: u32,
     pub ready_at: u64,
-    pub pushed_until: u64,
+    push: Option<MonsterPush>,
     pub hostile_until: std::collections::BTreeMap<u32, u64>,
     pub animation: Option<AttackAnimation>,
     pub(super) weapon: super::weapons::WeaponState,
@@ -142,7 +142,7 @@ impl Combat {
             stamina: MAX_RESOURCE,
             mana: MAX_RESOURCE,
             ready_at: 0,
-            pushed_until: 0,
+            push: None,
             hostile_until: Default::default(),
             animation: None,
             weapon: Default::default(),
@@ -166,9 +166,13 @@ impl Combat {
         self.lunge.is_some_and(|(start, _)| tick < start + 3)
     }
 
+    pub fn push_at(&self, tick: u64) -> Option<MonsterPush> {
+        self.push.filter(|push| tick < push.tick + PUSH_DELAY)
+    }
+
     pub fn change_clock(&mut self, from: u64, to: u64) {
         self.cancel_attack();
-        self.pushed_until = 0;
+        self.push = None;
         self.hostile_until.clear();
         self.ready_at = to + self.ready_at.saturating_sub(from);
         self.next_heal = self.next_heal.map(|tick| to + tick.saturating_sub(from));
@@ -898,7 +902,27 @@ impl Instance {
         {
             body.move_to(position);
         }
-        body.combat.pushed_until = self.tick + PUSH_DELAY;
+        if body.character.is_none() {
+            // A controlled lunge may already have been scheduled for this
+            // tick. A pinned monster still recoils from the impact.
+            if body
+                .combat
+                .lunge
+                .is_some_and(|(start, _)| start >= self.tick)
+            {
+                self.combat_events.retain(|event| {
+                    event.source_id != id || event.tick != self.tick || event.result != "swing"
+                });
+                body.combat.lunge = None;
+            }
+            // A strike that already landed has only its non-damaging retreat
+            // left. Let that motion finish while the recoil replaces the attack.
+            body.combat.animation = None;
+            body.combat.push = Some(MonsterPush {
+                tick: self.tick,
+                direction: scale(direction, 1. / length),
+            });
+        }
         entity.on_pushed();
         self.entities.insert(id, entity);
     }

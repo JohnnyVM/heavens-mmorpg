@@ -37,7 +37,7 @@ async function main(): Promise<void> {
     const cameraButton = element<HTMLButtonElement>('camera');
     const aimGuide = element('aim-guide');
     const attackEffect = element('attack-effect');
-    const slowed = element('slowed');
+    const combatStatus = element('combat-status');
     let attackTick = -1;
     const prompt = element('talk-prompt');
     const overlay = element('performance');
@@ -327,7 +327,9 @@ async function main(): Promise<void> {
         }
         if (status?.dialogue) feedback.textContent = '';
         if (!controlled && role !== 'observer') feedback.textContent = 'Another controller has taken over this NPC.';
-        slowed.hidden = !controlled || !player.slowed;
+        combatStatus.hidden = !controlled || !(player.in_combat || player.slowed);
+        const statusText = player.slowed ? 'In combat · Slowed' : 'In combat';
+        if (combatStatus.textContent !== statusText) combatStatus.textContent = statusText;
         const attack = player.attack;
         if (controlled && attack && frame.tick - attack.tick < 3 && attack.tick !== attackTick) {
             attackTick = attack.tick;
@@ -481,7 +483,7 @@ async function main(): Promise<void> {
             metrics.textContent += ` · Position [${player.position.map(v => v.toFixed(2)).join(', ')}]`;
             updateCombat(player, message.controlled_id === player.id, message);
         } else {
-            bodyStatus.hidden = slowed.hidden = true;
+            bodyStatus.hidden = combatStatus.hidden = true;
             input.setCombatState(false);
             rpg.clear();
             inviter = null;
@@ -522,7 +524,7 @@ async function main(): Promise<void> {
             cameras.startObserver();
             if (document.pointerLockElement) document.exitPointerLock();
             attackTick = -1;
-            hud.hidden = aimGuide.hidden = slowed.hidden = notice.hidden = dialogue.hidden = combat.hidden = true;
+            hud.hidden = aimGuide.hidden = combatStatus.hidden = notice.hidden = dialogue.hidden = combat.hidden = true;
             bodyStatus.hidden = true;
             overlay.hidden = prompt.hidden = invitation.hidden = physicsPanel.hidden = true;
             connectPanel.hidden = false;

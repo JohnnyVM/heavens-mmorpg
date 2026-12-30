@@ -51,7 +51,9 @@ Each entity has a `resistances` object with a percentage per damage type. Advent
 
 Players receive `physics` with the current terrain, body and weapon boxes. Observers and superusers receive the same data in `debug.physics`. The weapon frame includes `min_height` in metres and the shoulder, elbow and grip coordinates. A melee or Heavy Strike command can include `slash` with the locked yaw and height. For commands without `slash`, the server chooses the height using the current facing.
 
-Each entity supplies `body_height`, `control_radius` in metres, `hostile_zones` with the IDs of opposing zone owners and `slowed` for current overlap. The optional `attack` records the tick, kind, yaw and strike height for animation. The snapshot's `hits` list retains individual damage results for ten ticks. Each entry gives the tick, source and target IDs, amount and critical flag.
+Each entity supplies `body_height`, `control_radius` in metres, `hostile_zones` with the IDs of opposing zone owners and `slowed` for current overlap. The server sets `in_combat` when a hostile zone owner is nearby, including behind the actor. A weapon frame in the `Ready` phase uses this flag to distinguish a raised guard from a relaxed hold. The `Preparing` frame shows the locked start of the slash.
+
+The optional `attack` records the tick, kind, yaw and strike height for animation. During knockback, `mob.push` gives the impact `tick` and a unit `direction` in world XZ. It is null outside the three-tick interruption. The snapshot's `hits` list retains individual damage results for ten ticks. Each entry gives the tick, source and target IDs, amount and critical flag.
 
 Each entity's `motion` gives cumulative ground travel in metres (`distance`), speed in metres per second (`speed`), the current bow `draw` or null, and signed equipment progress (`gear`). A negative value represents stowing and a positive value represents drawing the replacement. Zero represents rest or the start of a phase. The client uses this state and the weapon frame to evaluate the same skeleton pose as the server.
 

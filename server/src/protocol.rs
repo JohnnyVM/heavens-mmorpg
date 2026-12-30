@@ -122,6 +122,13 @@ pub struct SpellDraw {
 pub struct MobStatus {
     pub state: MobState,
     pub target_id: Option<u32>,
+    pub push: Option<MonsterPush>,
+}
+
+#[derive(Clone, Copy, Debug, Serialize)]
+pub struct MonsterPush {
+    pub tick: u64,
+    pub direction: [f32; 2],
 }
 
 #[derive(Clone, Copy, Debug, Serialize, PartialEq, Eq)]
@@ -217,6 +224,7 @@ pub struct EntityState {
     pub control_radius: f32,
     pub hostile_zones: Vec<u32>,
     pub slowed: bool,
+    pub in_combat: bool,
     pub attack: Option<AttackAnimation>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub adventurer: Option<AdventurerStatus>,

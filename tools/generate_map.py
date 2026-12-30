@@ -90,8 +90,9 @@ def generate(name):
     border = material("Boundary", [0.24,0.29,0.32])
     def rect(name, r, bottom, top, mat, *, top_only=False):
         box(name, r["min"][0], r["max"][0], bottom, top, r["min"][1], r["max"][1], mat, top_only=top_only)
-    for zone in data["zones"]:
-        rect(zone["name"], zone, -0.2, 0, material(zone["name"], zone["color"]), top_only=True)
+    if name != "village":
+        for zone in data["zones"]:
+            rect(zone["name"], zone, -0.2, 0, material(zone["name"], zone["color"]), top_only=True)
     wood = material("Timber", [0.36, 0.18, 0.08])
     plaster = material("Lime plaster", [0.89, 0.75, 0.53])
     tile = material("Terracotta", [0.55, 0.15, 0.07])
@@ -102,21 +103,39 @@ def generate(name):
     green = material("Leaves", [0.09, 0.18, 0.035])
     flowers = material("Geraniums", [0.64, 0.035, 0.016])
     pasture = material("Pasture", [0.37, 0.51, 0.18])
+    if name == "village":
+        areas = {area["kind"]: area for area in data["areas"]}
+        yard = areas["training"]
+        x, z = yard["max"][0] - 4, yard["min"][1] + 2
+        road_x = sum(p[0] for p in (areas["spawn"]["min"], areas["spawn"]["max"])) / 2
+        road = material("Road", [0.55, 0.48, 0.36])
+        floors = [(zone, material(zone["name"], zone["color"])) for zone in data["zones"]]
+        floors.extend([
+            (areas["pasture"], pasture),
+            ({"min": [road_x - 1.9, data["bounds"]["min"][1]],
+              "max": [road_x + 1.9, data["bounds"]["max"][1]]}, road),
+            ({"min": [-33, 8], "max": [11, 27]}, safe),
+            (yard, material("Packed sand", [0.61, 0.43, 0.24])),
+            ({"min": [x-1.6, z], "max": [x+1.6, z+15]}, material("Shooting lane", [0.4, 0.27, 0.13])),
+        ])
+        # Partition at the surface boundaries. Each point has one visible floor,
+        # including where the training yard replaces the plaza and road.
+        edges = [sorted({r[edge][axis] for r, _ in floors for edge in ("min", "max")})
+                 for axis in (0, 1)]
+        for x0, x1 in zip(edges[0], edges[0][1:]):
+            for z0, z1 in zip(edges[1], edges[1][1:]):
+                for r, mat in reversed(floors):
+                    if r["min"][0] <= x0 < r["max"][0] and r["min"][1] <= z0 < r["max"][1]:
+                        box(None, x0, x1, -0.2, 0, z0, z1, mat, top_only=True)
+                        break
+        stripe = material("Distance marker", [0.95, 0.84, 0.55])
+        for distance in (5, 10, 14):
+            mark = z + distance
+            box(f"{distance} m", x-1.6, x+1.6, 0, 0.023, mark-0.04, mark+0.04, stripe, top_only=True)
     for area in data["areas"]:
-        if area["kind"] == "safe" and name == "village":
-            rect("Safe zone", {"min": [-33, 8], "max": [11, 27]}, 0, 0.015, safe, top_only=True)
-        elif area["kind"] == "safe" and name != "sewer":
+        if area["kind"] == "safe" and name not in ("village", "sewer"):
             rect("Safe zone", area, 0, 0.015, safe, top_only=True)
-        elif area["kind"] == "training":
-            rect("Training yard", area, 0, 0.015, material("Packed sand", [0.61, 0.43, 0.24]), top_only=True)
-            lane = material("Shooting lane", [0.4, 0.27, 0.13])
-            stripe = material("Distance marker", [0.95, 0.84, 0.55])
-            x, z = area["max"][0] - 4, area["min"][1] + 2
-            box("Lane", x-1.6, x+1.6, 0, 0.019, z, z+15, lane, top_only=True)
-            for distance in (5, 10, 14):
-                mark = z + distance
-                box(f"{distance} m", x-1.6, x+1.6, 0, 0.023, mark-0.04, mark+0.04, stripe, top_only=True)
-        elif area["kind"] == "pasture" and name != "sewer":
+        elif area["kind"] == "pasture" and name not in ("village", "sewer"):
             rect("Pasture", area, 0, 0.012, pasture, top_only=True)
     straw = material("Gilding", [0.78, 0.48, 0.15])
     def cottage(label, x, end_x, z, end_z, height):

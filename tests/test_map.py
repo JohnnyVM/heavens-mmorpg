@@ -2,6 +2,7 @@
 import json
 import struct
 import unittest
+from itertools import combinations
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -9,6 +10,44 @@ MAP = ROOT / "resources" / "maps" / "test_world"
 
 
 class MapTest(unittest.TestCase):
+    def test_village_floor(self):
+        # Inspect the actual triangles sent to the GPU. The plaza used to
+        # cover the entire training yard at exactly the same elevation.
+        village = MAP.parent / "village"
+        metadata = json.loads((village / "village.json").read_text())
+        raw = (village / "village.glb").read_bytes()
+        length = struct.unpack_from("<I", raw, 12)[0]
+        gltf = json.loads(raw[20:20+length])
+        self.assertEqual(gltf["extras"]["revision"], metadata["revision"])
+        floors = {zone["name"] for zone in metadata["zones"]}
+        floors.update({"Safe zone stone", "Pasture", "Packed sand", "Shooting lane", "Road"})
+        tiles = []
+        for mesh in gltf["meshes"]:
+            for primitive in mesh["primitives"]:
+                name = gltf["materials"][primitive["material"]]["name"]
+                if name not in floors:
+                    continue
+                positions = gltf["accessors"][primitive["attributes"]["POSITION"]]
+                view = gltf["bufferViews"][positions["bufferView"]]
+                start = 28 + length + view["byteOffset"]
+                vertices = list(struct.iter_unpack("<fff", raw[start:start + 12 * positions["count"]]))
+                for i in range(0, len(vertices), 4):
+                    x, y, z = zip(*vertices[i:i+4])
+                    self.assertEqual(min(y), max(y), name)
+                    tiles.append((name, y[0], min(x), max(x), min(z), max(z)))
+        for a, b in combinations(tiles, 2):
+            x = max(a[2], b[2])
+            z = max(a[4], b[4])
+            if x < min(a[3], b[3]) and z < min(a[5], b[5]):
+                self.fail(f"Overlapping floors {a[0]} and {b[0]} at ({x}, {z})")
+        bounds = metadata["bounds"]
+        width, depth = (b-a for a, b in zip(bounds["min"], bounds["max"]))
+        self.assertAlmostEqual(sum((x1-x0)*(z1-z0) for _, _, x0, x1, z0, z1 in tiles), width*depth)
+        for x, z, expected in [(-20, 23, "Safe zone stone"), (-6, 23, "Packed sand"),
+                               (6, 16, "Shooting lane"), (-20, 4, "Road"), (-13, 3, "Pasture")]:
+            self.assertEqual([name for name, _, x0, x1, z0, z1 in tiles
+                              if x0 <= x < x1 and z0 <= z < z1], [expected], (x, z))
+
     def test_map_geometry(self):
         metadata = json.loads((MAP / "test_world.json").read_text())
         raw = (MAP / "test_world.glb").read_bytes()
