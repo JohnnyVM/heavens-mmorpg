@@ -1,24 +1,25 @@
 import * as THREE from 'three/webgpu';
-import type { EntityState, Equipment, PhysicsFrame } from './protocol';
-import { armLength, createAdventurer, cockroachModel, slimeModel, dummyModel, bullseyeModel } from './models';
+import type { BowDraw, EntityState, Motion, PhysicsFrame } from './protocol';
+import { createAdventurer, cockroachModel, slimeModel, dummyModel, bullseyeModel } from './models';
+import { jointTransforms, type WorldDisplay } from './world-display';
 
 const shadow = new THREE.MeshBasicMaterial({
     color: 0x1e2b27, transparent: true, opacity: 0.26, depthWrite: false,
 });
 const circle = new THREE.CircleGeometry(1, 32);
 const sides = [-1, 1];
-const down = new THREE.Vector3(0, -1, 0);
-const bladeAxis = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), -Math.PI / 2);
 
-// Joint positions are relative to the torso. Each segment points down in the bind pose.
-function poseLimb(shoulder: THREE.Object3D, elbow: THREE.Object3D, wrist: THREE.Object3D,
-    joint: THREE.Vector3, grip: THREE.Vector3) {
-    const upper = joint.clone().sub(shoulder.position);
-    elbow.position.set(0, -upper.length(), 0);
-    shoulder.quaternion.setFromUnitVectors(down, upper.normalize());
-    const lower = grip.clone().sub(joint).applyQuaternion(shoulder.quaternion.clone().invert());
-    wrist.position.set(0, -lower.length(), 0);
-    elbow.quaternion.setFromUnitVectors(down, lower.normalize());
+export interface Prediction {
+    forward: number;
+    strafe: number;
+    yaw: number;
+    draw: BowDraw | null;
+}
+
+export interface Landmarks {
+    body: THREE.Vector3;
+    grip: THREE.Vector3;
+    tip?: THREE.Vector3;
 }
 
 function fitWeapon(hand: THREE.Object3D, frame: PhysicsFrame) {
@@ -50,15 +51,16 @@ export class Actor {
     private readonly torso?: THREE.Object3D;
     private readonly bodySurface?: THREE.Object3D;
     private readonly armor?: THREE.Object3D;
-    private readonly arms: THREE.Object3D[] = [];
-    private readonly elbows: THREE.Object3D[] = [];
-    private readonly knees: THREE.Object3D[] = [];
-    private readonly legs: THREE.Object3D[] = [];
+    private readonly joints: THREE.Object3D[] = [];
+    private readonly hands: THREE.Object3D[] = [];
     private readonly gel?: THREE.Mesh<THREE.BufferGeometry, THREE.MeshPhysicalMaterial>;
     private readonly core?: THREE.Object3D;
-    private equipment?: Equipment;
-    pose: PhysicsFrame | null = null;
-    private bowTension = 0;
+    private state: EntityState;
+    private frame: PhysicsFrame | null = null;
+    private bow?: THREE.Object3D;
+    private confirmed?: Float64Array;
+    private sinceSnapshot = 0;
+    private prediction?: Prediction;
     private actionTick = -1;
     private hitTick = -1;
     private hitTime = 1;
@@ -70,7 +72,8 @@ export class Actor {
     private lungeTime = 1;
     readonly height: number;
 
-    constructor(state: EntityState) {
+    constructor(state: EntityState, private readonly display: WorldDisplay) {
+        this.state = state;
         this.height = state.body_height;
         this.target = new THREE.Vector3(...state.position);
         this.root.position.copy(this.target);
@@ -97,7 +100,7 @@ export class Actor {
         if (state.type === 'cockroach') {
             for (const side of sides) {
                 for (const i of [-1, 0, 1]) {
-                    this.legs.push(this.body.getObjectByName('leg' + side + i)!);
+                    this.joints.push(this.body.getObjectByName('leg' + side + i)!);
                 }
             }
         } else if (state.mob) {
@@ -109,28 +112,54 @@ export class Actor {
             this.torso = this.body.getObjectByName('torso')!;
             this.bodySurface = this.body.getObjectByName('body')!;
             this.armor = this.body.getObjectByName('armor')!;
-            this.arms = sides.map(side => this.torso!.getObjectByName('arm' + side)!);
-            this.legs = sides.map(side => this.body.getObjectByName('leg' + side)!);
-            this.elbows = this.arms.map(arm => arm.getObjectByName('elbow')!);
-            this.knees = this.legs.map(leg => leg.getObjectByName('knee')!);
+            this.joints.push(this.torso);
+            for (const side of sides) {
+                const shoulder = this.torso.getObjectByName('arm' + side)!;
+                const elbow = shoulder.getObjectByName('elbow')!;
+                const hand = elbow.getObjectByName('hand')!;
+                this.joints.push(shoulder, elbow, hand);
+                this.hands.push(hand);
+            }
+            for (const side of sides) {
+                const leg = this.body.getObjectByName('leg' + side)!;
+                this.joints.push(leg, leg.getObjectByName('knee')!);
+            }
         }
     }
 
-    get isAdventurer() { return !!this.torso; }
-
-    apply(state: EntityState, tick: number, pose: PhysicsFrame | null) {
+    apply(state: EntityState, tick: number, frame: PhysicsFrame | null) {
+        this.state = state;
+        this.sinceSnapshot = 0;
+        this.prediction = undefined;
         this.target.set(...state.position);
         this.yaw = state.yaw;
         this.root.visible = state.hp > 0;
-        this.equipment = state.character?.equipment;
-        if (pose) {
+        if (this.joints.length) {
             this.root.position.copy(this.target);
             this.root.rotation.y = this.yaw;
-            this.poseArm(pose);
-        } else if (this.pose) {
-            this.resetArm();
+            const equipment = state.motion.gear > 0 ? state.character?.change?.target : state.character?.equipment;
+            this.bow = undefined;
+            if (equipment) {
+                for (const [i, hand] of this.hands.entries()) {
+                    const equipped = i ? equipment.right : equipment.left;
+                    for (const part of hand.children) {
+                        part.visible = part.name === 'fingers' || part.name === equipped;
+                    }
+                }
+                if (equipment.left === 'bow' || equipment.left === 'longbow') {
+                    this.bow = this.hands[0].getObjectByName(equipment.left);
+                }
+                // During an equipment change the shared solver moves the hands
+                // independently of the previous weapon's striking surface.
+                const active = this.bow || state.motion.gear ? null : frame;
+                if (this.frame && !active) this.resetWeapon();
+                this.frame = active;
+                if (active) fitWeapon(this.hands[1], active);
+            }
+            this.confirmed = this.transforms(state.motion);
+            this.setTransforms(this.confirmed);
+            if (this.bow) this.drawBow(this.bow, state.motion.draw?.strength ?? 0);
         }
-        this.pose = pose;
         this.chasing = !!state.mob?.target_id;
         this.attacking = !!state.mob && !!state.attack && tick - state.attack.tick < 4;
         if (state.last_hit_tick !== null && this.hitTick !== state.last_hit_tick) {
@@ -148,26 +177,20 @@ export class Actor {
         }
     }
 
-    private poseArm(frame: PhysicsFrame) {
-        const shoulder = this.arms[1];
-        const elbow = this.elbows[1];
-        const hand = elbow.getObjectByName('hand')!;
-        const torso = this.torso!;
-        torso.position.y = 0.92;
-        const pivot = this.body.worldToLocal(new THREE.Vector3(...frame.shoulder));
-        torso.rotation.y = Math.atan2(-pivot.z, pivot.x);
-        shoulder.position.copy(torso.worldToLocal(new THREE.Vector3(...frame.shoulder)));
-        poseLimb(shoulder, elbow, hand, torso.worldToLocal(new THREE.Vector3(...frame.elbow)),
-            torso.worldToLocal(new THREE.Vector3(...frame.grip)));
-        const [w, x, y, z] = frame.blade.rotation;
-        elbow.getWorldQuaternion(hand.quaternion).invert().multiply(new THREE.Quaternion(x, y, z, w)).multiply(bladeAxis);
-        fitWeapon(hand, frame);
+    private transforms(motion: Motion) {
+        return jointTransforms(this.display, !this.torso, this.state.position, this.yaw, motion,
+            !!this.bow, this.frame);
     }
 
-    private resetArm() {
-        this.skeleton!.pose();
-        const hand = this.elbows[1].getObjectByName('hand')!;
-        for (const part of hand.children) {
+    private setTransforms(transforms: Float64Array) {
+        for (const [i, joint] of this.joints.entries()) {
+            joint.position.fromArray(transforms, i * 7);
+            joint.quaternion.fromArray(transforms, i * 7 + 3);
+        }
+    }
+
+    private resetWeapon() {
+        for (const part of this.hands[1].children) {
             part.position.set(0, 0, 0);
             part.scale.setScalar(1);
             const surface = part.getObjectByName('striking');
@@ -178,10 +201,10 @@ export class Actor {
         }
     }
 
-    private drawBow(weapon: THREE.Object3D) {
-        const pull = this.bowTension * 0.35;
+    private drawBow(weapon: THREE.Object3D, strength: number) {
+        const pull = strength * 0.35;
         const arrow = weapon.getObjectByName('arrow')!;
-        arrow.visible = this.bowTension > 0.04;
+        arrow.visible = strength > 0;
         arrow.position.z = pull - 0.085;
         for (const sign of sides) {
             const string = weapon.getObjectByName('string' + sign)!;
@@ -189,31 +212,71 @@ export class Actor {
             string.scale.y = Math.hypot(0.62, pull);
             string.rotation.x = -sign * Math.atan2(pull, 0.62);
         }
-        // The left hand holds the bow, and the right hand follows the string midpoint.
-        const grip = new THREE.Vector3(-0.06, 0.39, -0.60);
-        for (const i of [0, 1]) {
-            const shoulder = this.arms[i];
-            const elbow = this.elbows[i];
-            const hand = elbow.getObjectByName('hand')!;
-            const reach = grip.clone().sub(shoulder.position);
-            const bend = down.clone().projectOnPlane(reach.clone().normalize()).normalize();
-            const joint = shoulder.position.clone().lerp(grip, 0.5)
-                .addScaledVector(bend, Math.sqrt(armLength ** 2 - reach.lengthSq() / 4));
-            poseLimb(shoulder, elbow, hand, joint, grip);
-            hand.quaternion.copy(shoulder.quaternion).multiply(elbow.quaternion).invert();
-            grip.z += pull;
-        }
     }
 
-    animate(dt: number, speed: number, firstPerson: boolean, drawing: boolean) {
-        const pose = this.pose;
-        this.body.visible = !firstPerson || this.isAdventurer;
+    // Sample the prediction at the incoming tick, even if the last rendered frame
+    // was between ticks. apply() immediately replaces it with the confirmed pose.
+    predictedLandmarks(next: EntityState): Landmarks | undefined {
+        if (!this.prediction || !next.hp) return;
+        const displacement = this.target.distanceTo(new THREE.Vector3(...next.position));
+        const travel = next.motion.distance - this.state.motion.distance;
+        if (displacement > 8 || travel < 0 || displacement > travel + 0.001) return;
+        this.predict(this.prediction, .1);
+        return this.landmarks();
+    }
+
+    landmarks(): Landmarks | undefined {
+        if (!this.torso || !this.root.visible) return;
+        const hand = this.hands[1];
+        const body = this.torso.localToWorld(new THREE.Vector3(0, .28, 0));
+        const grip = hand.getWorldPosition(new THREE.Vector3());
+        let tip: THREE.Vector3 | undefined;
+        if (this.frame) {
+            tip = hand.localToWorld(new THREE.Vector3(0, 2 * this.frame.blade.half[2], 0));
+        } else if (this.bow) {
+            const arrow = this.bow.getObjectByName('arrow')!;
+            if (arrow.visible) tip = arrow.localToWorld(new THREE.Vector3(0, 0, -.395));
+        }
+        return { body, grip, tip };
+    }
+
+    private predict(input: Prediction, seconds: number) {
+        const { forward, strafe, yaw } = input;
+        const magnitude = Math.hypot(forward, strafe);
+        const speed = 4.5 * Math.min(1, magnitude) * (this.state.slowed ? .5 : 1);
+        const travel = speed * seconds;
+        const scale = magnitude ? travel / magnitude : 0;
+        this.root.position.copy(this.target);
+        this.root.position.x += scale * (strafe * Math.cos(yaw) - forward * Math.sin(yaw));
+        this.root.position.z -= scale * (forward * Math.cos(yaw) + strafe * Math.sin(yaw));
+        // A locked slash follows the shoulder's translation, not a new aim.
+        this.root.rotation.y = this.frame && this.frame.phase !== 'Ready' ? this.yaw : yaw;
+        const motion = this.state.motion;
+        const draw = this.bow ? input.draw : null;
+        this.setTransforms(this.transforms({ ...motion, distance: motion.distance + travel, speed, draw }));
+        if (this.bow) this.drawBow(this.bow, draw?.strength ?? 0);
+    }
+
+    animate(dt: number, firstPerson: boolean, prediction?: Prediction) {
+        this.body.visible = !firstPerson || !!this.torso;
         this.shade.visible = !firstPerson;
         this.elapsed += dt;
         this.lungeTime += dt;
         this.hitTime += dt;
-        this.pace += (Math.min(1, speed / 3) - this.pace) * (1 - Math.exp(-dt * 10));
-        this.stride += dt * (5 + this.pace * 6);
+        if (!this.joints.length) {
+            const blend = this.display.display_blend(dt);
+            const position = this.root.position;
+            const distance = position.distanceTo(this.target);
+            position.set(
+                this.display.display_position(position.x, this.target.x, blend),
+                this.display.display_position(position.y, this.target.y, blend),
+                this.display.display_position(position.z, this.target.z, blend),
+            );
+            this.root.rotation.y = this.display.display_yaw(this.root.rotation.y, this.yaw, blend);
+            const speed = distance * blend / Math.max(dt, 0.001);
+            this.pace += (Math.min(1, speed / 3) - this.pace) * (1 - Math.exp(-dt * 10));
+            this.stride += dt * (5 + this.pace * 6);
+        }
         if (this.gel) {
             const phase = (this.stride / (2 * Math.PI)) % 1;
             const lift = 4 * phase * (1 - phase);
@@ -230,44 +293,25 @@ export class Actor {
             return;
         }
 
-        if (!this.torso && this.legs.length) {
-            this.legs.forEach((leg, index) => {
-                leg.rotation.y = Math.sin(this.stride + index * Math.PI) * .32 * this.pace;
-            });
-            this.body.rotation.x = Math.max(0, 1 - this.hitTime / .3) * -.23;
-            if (this.lungeTime < .4) this.body.rotation.x -= .12 * Math.sin(this.lungeTime * Math.PI * 5);
-            return;
-        }
-        if (!this.torso || !this.equipment) {
+        if (!this.torso || !this.state.character) {
             this.body.rotation.x = Math.max(0, 1 - this.hitTime / 0.3) * -0.07;
+            if (this.joints.length && this.lungeTime < .4) {
+                this.body.rotation.x -= .12 * Math.sin(this.lungeTime * Math.PI * 5);
+            }
             return;
         }
-        const bow = this.equipment.left === 'bow' || this.equipment.left === 'longbow';
-        const tension = drawing && bow ? 1 : 0;
-        this.bowTension += (tension - this.bowTension) * (1 - Math.exp(-dt * (tension ? 9 : 32)));
         this.bodySurface!.visible = !firstPerson;
-        this.armor!.visible = !firstPerson && !!this.equipment.armor;
-        const swing = Math.sin(this.stride) * this.pace;
-        const bob = 0.014 * Math.sin(this.elapsed * 3) + 0.04 * Math.abs(swing);
-        this.torso!.position.y = 0.92 + (pose ? 0 : bob);
-
-        if (!pose) this.torso!.rotation.y = 0;
-        for (const [i, side] of sides.entries()) {
-            const step = side * swing;
-            this.legs[i].rotation.x = step * 0.45;
-            this.knees[i].rotation.x = -Math.max(0, step) * 0.58;
-            if (pose && i) continue;
-            const hand = this.elbows[i].getObjectByName('hand')!;
-            const equipped = i ? this.equipment.right : this.equipment.left;
-            for (const part of hand.children) {
-                if (part.name && part.name !== 'fingers') part.visible = part.name === equipped;
-            }
-            if (bow) continue;
-            this.arms[i].rotation.set(0.8 - 0.2 * step, 0, side * 0.06);
-            this.elbows[i].rotation.x = 0.52 + 0.1 * Math.abs(step);
-            hand.rotation.set(-Math.PI / 2, 0, 0);
+        this.armor!.visible = !firstPerson && !!this.state.character.equipment.armor;
+        this.prediction = prediction && this.root.visible && !this.state.adventurer?.dialogue ? prediction : undefined;
+        if (this.prediction) {
+            this.sinceSnapshot = Math.min(.1, this.sinceSnapshot + dt);
+            this.predict(this.prediction, this.sinceSnapshot);
+        } else {
+            this.root.position.copy(this.target);
+            this.root.rotation.y = this.yaw;
+            this.setTransforms(this.confirmed!);
+            if (this.bow) this.drawBow(this.bow, this.state.motion.draw?.strength ?? 0);
         }
-        if (bow && !pose) this.drawBow(this.arms[0].getObjectByName(this.equipment.left!)!);
     }
 
     dispose() {

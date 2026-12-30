@@ -88,6 +88,18 @@ pub struct Change {
     pub target: Equipment,
     pub remaining: u64,
     pub total: u64,
+    #[serde(skip)]
+    stowing: bool,
+}
+
+impl Change {
+    pub fn motion(&self) -> f64 {
+        if self.stowing && (self.total == 20 || self.remaining >= 20) {
+            -((self.total - self.remaining) as f64) / 20.
+        } else {
+            1. - self.remaining as f64 / 20.
+        }
+    }
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -189,6 +201,7 @@ impl Character {
             target,
             total,
             remaining: total,
+            stowing: removing,
         });
         true
     }

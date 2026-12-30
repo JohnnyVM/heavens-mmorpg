@@ -124,6 +124,15 @@ impl Poly {
         self.0.first().cloned().unwrap_or_else(|| 0.into())
     }
 
+    // At 0+ the first nonzero coefficient determines the sign.
+    pub fn initial_sign(&self) -> Ordering {
+        self.0
+            .iter()
+            .map(Scalar::sign)
+            .find(|s| !s.is_eq())
+            .unwrap_or(Ordering::Equal)
+    }
+
     // Invert at a selected root. A square-free isolating polynomial can
     // have other factors on which the denominator vanishes. Remove those
     // factors before applying extended Euclid.
@@ -210,6 +219,25 @@ impl Poly {
         variations
     }
 
+    /// Reparameterize the two halves onto [0, 1]. The second polynomial
+    /// is the first with x replaced by x + 1.
+    pub fn halves(&self) -> (Self, Self) {
+        let half = Scalar::ratio(1, 2);
+        let mut scale = Scalar::from(1);
+        let mut left = self.clone();
+        for coefficient in &mut left.0 {
+            *coefficient = &*coefficient * &scale;
+            scale = &scale * &half;
+        }
+        let mut right = left.clone();
+        for i in (0..right.0.len()).rev() {
+            for j in i..right.0.len() - 1 {
+                right.0[j] = &right.0[j] + &right.0[j + 1];
+            }
+        }
+        (left, right)
+    }
+
     // A single sign in the transformed coefficients certifies the
     // same weak sign throughout the closed interval, including zeros.
     pub fn unit_sign(&self) -> Option<Ordering> {
@@ -229,18 +257,22 @@ impl Poly {
 
     // The Bernstein control values enclose the entire curve. This filter
     // only discards axes with a strict proof over the whole interval.
-    pub fn unit_abs_bounds(&self) -> (Scalar, Scalar) {
+    pub fn degree(&self) -> usize {
+        self.0.len().saturating_sub(1)
+    }
+
+    pub fn unit_abs_bounds(&self, scale: i64) -> (Scalar, Scalar) {
         if self.is_zero() {
             return (0.into(), 0.into());
         }
         let terms = self.unit_terms();
         let degree = terms.len() - 1;
         let mut binomial = 1_i64;
-        let mut low = terms[0].clone();
+        let mut low = &terms[0] * &Scalar::from(scale);
         let mut high = low.clone();
         for (i, term) in terms.iter().enumerate().skip(1) {
             binomial = binomial * (degree + 1 - i) as i64 / i as i64;
-            let value = term / &Scalar::from(binomial);
+            let value = term * &Scalar::from(scale / binomial);
             low = low.min(value.clone());
             high = high.max(value);
         }

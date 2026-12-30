@@ -1,4 +1,4 @@
-export const VERSION = 7;
+export const VERSION = 8;
 export type Role = 'player' | 'observer' | 'superuser';
 export type Position = [number, number, number];
 export type Choice = 'information' | 'another' | 'again' | 'invite' | 'buy_sword' | 'buy_longbow' | 'buy_wand' | 'exit';
@@ -27,6 +27,17 @@ export interface Character {
     change: { remaining: number; total: number; target: Equipment } | null;
     party: number[];
 }
+export interface BowDraw {
+    strength: number;
+    offset: number;
+    pitch: number;
+}
+export interface Motion {
+    distance: number;
+    speed: number;
+    draw: BowDraw | null;
+    gear: number;
+}
 export interface EntityState {
     id: number;
     level: number;
@@ -49,6 +60,7 @@ export interface EntityState {
     type: 'adventurer' | 'guard' | 'patrol' | 'cockroach' | 'dummy' | 'bullseye';
     position: Position;
     yaw: number;
+    motion: Motion;
     zone: string;
     safe_zone: boolean;
     hp: number;
@@ -102,6 +114,23 @@ export interface PhysicsFrame {
 }
 export interface PhysicsDebug {
     walls: Hitbox[];
+    outgoing: number[];
+    comparison: {
+        tick: number; submitted: number; completed: number; pending: number; failed: number; skipped: number;
+        sweeps: number;
+        candidates: number; evaluations: number; disagreements: number; revisions: number;
+        causes: Record<string, number>;
+        differences: {
+            tick: number;
+            attacker: number;
+            live: string | null;
+            shadow: string[];
+            live_time: number | null;
+            shadow_time: number | null;
+            relation: 'earlier' | 'later' | 'equal' | 'live_only' | 'shadow_only';
+            cause: string;
+        }[];
+    };
     actors: {
         id: number;
         body: Hitbox;
@@ -137,7 +166,8 @@ export type ServerMessage = Snapshot
     | { type: 'command_result'; result: unknown }
     | { type: 'error'; code: string; message: string };
 export type CombatInput =
-    | { type: 'talk' | 'draw'; yaw: number }
+    | { type: 'talk'; yaw: number }
+    | { type: 'draw'; yaw: number; draw?: BowDraw; cancel?: boolean }
     | ({ type: 'attack'; yaw: number } & (
         | { kind: 'melee' | 'heavy_strike'; data?: never }
         | { kind: 'ranged'; data: { strength: number; offset: number; pitch: number } }

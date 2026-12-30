@@ -24,6 +24,66 @@ pub struct Motion {
 }
 
 impl Motion {
+    /// Bound a rotating box over a whole segment. Normalized interpolation
+    /// stays on the short arc between the endpoint rotations. A corner's
+    /// displacement from the arc midpoint is bounded by the quaternion
+    /// chord length times the corner's distance from the pivot.
+    pub fn may_overlap(&self, other: &Self) -> bool {
+        let a = self.bounds();
+        let b = other.bounds();
+        (0..3).all(|axis| a[axis].0 <= b[axis].1 && b[axis].0 <= a[axis].1)
+    }
+
+    fn bounds(&self) -> [(f64, f64); 3] {
+        let normalize = |q: [f64; 4]| {
+            let norm = q.into_iter().fold(0_f64, f64::hypot);
+            q.map(|v| v / norm)
+        };
+        let a = normalize(self.start.rotation.each_ref().map(Scalar::sample));
+        let b = normalize(self.end.rotation.each_ref().map(Scalar::sample));
+        let [w, x, y, z] = normalize(array::from_fn(|i| a[i] + b[i]));
+        let axes = [
+            [
+                1. - 2. * (y * y + z * z),
+                2. * (x * y - w * z),
+                2. * (x * z + w * y),
+            ],
+            [
+                2. * (x * y + w * z),
+                1. - 2. * (x * x + z * z),
+                2. * (y * z - w * x),
+            ],
+            [
+                2. * (x * z - w * y),
+                2. * (y * z + w * x),
+                1. - 2. * (x * x + y * y),
+            ],
+        ];
+        let half = self.half.each_ref().map(Scalar::sample);
+        let offset = self.offset.each_ref().map(Scalar::sample);
+        let radius = (0..3).fold(0_f64, |r, i| r.hypot(half[i] + offset[i].abs()));
+        let chord = (0..4).fold(0_f64, |n, i| n.hypot(a[i] - b[i]));
+        array::from_fn(|i| {
+            let start = self.start.pivot[i].sample();
+            let end = self.end.pivot[i].sample();
+            let center = (0..3).map(|k| axes[i][k] * offset[k]).sum::<f64>();
+            let extent = (0..3).map(|k| axes[i][k].abs() * half[k]).sum::<f64>();
+            let arc = if i == 1 && self.upright() {
+                0.
+            } else {
+                radius * chord
+            };
+            let margin = 64. * f64::EPSILON * (1. + start.abs() + end.abs() + radius);
+            let low = start.min(end) + center - extent - arc - margin;
+            let high = start.max(end) + center + extent + arc + margin;
+            if low.is_finite() && high.is_finite() {
+                (low, high)
+            } else {
+                (f64::NEG_INFINITY, f64::INFINITY)
+            }
+        })
+    }
+
     /// A point moving along a segment, for visibility and path queries.
     pub fn segment(from: Vector, to: Vector) -> Self {
         let pose = |pivot| Pose {
@@ -231,26 +291,40 @@ impl Projection {
         } else {
             self.distance.clone()
         };
+        // A rotating edge can change sign even when every corner stays
+        // outside the wall. Check both signs for those support terms.
+        let mut uncertain = Vec::new();
         for term in &self.support {
             match term.unit_sign() {
                 Some(std::cmp::Ordering::Less) => gap = gap.add(term),
                 Some(_) => gap = gap.sub(term),
-                None => return false,
+                None => uncertain.push(term),
             }
         }
-        gap.unit_sign().is_some_and(|s| !s.is_lt())
+        fn clear(gap: &Poly, remaining: &[&Poly]) -> bool {
+            if let Some((term, rest)) = remaining.split_first() {
+                clear(&gap.add(term), rest) && clear(&gap.sub(term), rest)
+            } else {
+                gap.unit_sign().is_some_and(|s| !s.is_lt())
+            }
+        }
+        clear(&gap, &uncertain)
     }
     fn bound(&self) -> std::cmp::Ordering {
-        let (min, max) = if self.distance.is_zero() {
-            (0.into(), 0.into())
-        } else {
-            self.distance.unit_abs_bounds()
-        };
+        // All binomial coefficients divide the factorial of the largest
+        // degree. Scale every bound together to keep dyadic inputs dyadic.
+        let degree = std::iter::once(&self.distance)
+            .chain(&self.support)
+            .map(Poly::degree)
+            .max()
+            .unwrap();
+        let scale = (1..=degree as i64).product();
+        let (min, max) = self.distance.unit_abs_bounds(scale);
         let (lo, hi) = self
             .support
             .iter()
             .fold((Scalar::from(0), Scalar::from(0)), |(a, b), p| {
-                let (l, h) = p.unit_abs_bounds();
+                let (l, h) = p.unit_abs_bounds(scale);
                 (&a + &l, &b + &h)
             });
         if min > hi {
@@ -263,12 +337,29 @@ impl Projection {
     }
 
     fn gap_sign(&self, time: &Time) -> std::cmp::Ordering {
+        if time.is_start() {
+            let support = self.support.iter().fold(Scalar::from(0), |sum, term| {
+                &sum + &term.constant_term().abs()
+            });
+            return self.distance.constant_term().abs().cmp(&support);
+        }
         let gap = self.gap(|p| time.sign(p));
         time.sign(&gap)
     }
 
     fn penetration(&self, time: &Time) -> bool {
         self.gap_sign(time).is_lt() || self.axis.iter().all(|p| time.sign(p).is_eq())
+    }
+
+    fn enters_at_start(&self, start: &Time) -> bool {
+        match self.gap_sign(start) {
+            std::cmp::Ordering::Less => true,
+            std::cmp::Ordering::Greater => false,
+            std::cmp::Ordering::Equal => {
+                self.axis.iter().all(Poly::is_zero)
+                    || self.gap(Poly::initial_sign).initial_sign().is_lt()
+            }
+        }
     }
 
     // Orient the separating axis toward the obstacle. A vanishing edge
@@ -309,7 +400,11 @@ impl Projection {
         // are fixed. Solve the resulting polynomial, including tangencies.
         let mut cuts = vec![Time::at(0.into()), Time::at(1.into())];
         for term in std::iter::once(&self.distance).chain(&self.support) {
-            cuts.extend(Time::roots(term));
+            // A weak sign on the whole interval excludes interior roots
+            // unless the term vanishes identically.
+            if term.unit_sign().is_none() {
+                cuts.extend(Time::roots(term));
+            }
         }
         cuts.sort();
         cuts.dedup();
@@ -346,6 +441,9 @@ fn projections(a: &Motion, b: &Motion, returning: bool) -> Option<Vec<Projection
     // rotation. Project the other box directly in that frame. This cancels
     // the quaternion norm algebraically, without polynomial division.
     let norm = first.denominator.mul(&second.denominator);
+    // Both face tests and all nine edge tests use these same nine products.
+    let products: [[Poly; 3]; 3] =
+        array::from_fn(|i| array::from_fn(|j| dot(&first.axes[i], &second.axes[j])));
     for (shape, motion, other, other_motion, wall_face) in [
         (&second, b, &first, a, true),
         (&first, a, &second, b, false),
@@ -360,8 +458,13 @@ fn projections(a: &Motion, b: &Motion, returning: bool) -> Option<Vec<Projection
             }
             let distance = dot(&relative, axis).sub(&norm.scale(&motion.offset[i]));
             let mut support = vec![norm.scale(&motion.half[i])];
-            for (column, half) in other.axes.iter().zip(&other_motion.half) {
-                let term = dot(axis, column).scale(half);
+            for (j, half) in other_motion.half.iter().enumerate() {
+                let product = if wall_face {
+                    &products[j][i]
+                } else {
+                    &products[i][j]
+                };
+                let term = product.scale(half);
                 if !term.is_zero() {
                     support.push(term);
                 }
@@ -384,31 +487,43 @@ fn projections(a: &Motion, b: &Motion, returning: bool) -> Option<Vec<Projection
     // is parallel to an existing face normal, including at a graze.
     if !upright {
         let delta = array::from_fn(|i| {
-            second.center[i]
-                .mul(&first.denominator)
-                .sub(&first.center[i].mul(&second.denominator))
+            Poly::linear(&b.start.pivot[i], &b.end.pivot[i])
+                .sub(&Poly::linear(&a.start.pivot[i], &a.end.pivot[i]))
         });
-        for x in &first.axes {
-            for y in &second.axes {
+        for (i, x) in first.axes.iter().enumerate() {
+            for (j, y) in second.axes.iter().enumerate() {
                 let axis = cross(x, y);
                 if axis.iter().all(Poly::is_zero) {
                     continue;
                 }
-                let mut support = Vec::with_capacity(6);
-                for (shape, half, other) in [
-                    (&first, &a.half, &second.denominator),
-                    (&second, &b.half, &first.denominator),
+                let mut distance = dot(&delta, &axis);
+                let mut support = Vec::with_capacity(4);
+                // A rotation's columns have a common scale d. Crossing two
+                // consecutive columns gives d times the third. Cancel d in
+                // the offset and support projections before isolating roots.
+                for (motion, index, product) in [
+                    (a, i, [&products[0][j], &products[1][j], &products[2][j]]),
+                    (b, j, [&products[i][0], &products[i][1], &products[i][2]]),
                 ] {
-                    for (column, extent) in shape.axes.iter().zip(half) {
-                        let term = dot(&axis, column).mul(other).scale(extent);
+                    let next = (index + 1) % 3;
+                    let last = (index + 2) % 3;
+                    let positive = product[last];
+                    let negative = product[next];
+                    distance = distance
+                        .add(&positive.scale(&motion.offset[next]))
+                        .sub(&negative.scale(&motion.offset[last]));
+                    for (term, extent) in [
+                        (positive, &motion.half[next]),
+                        (negative, &motion.half[last]),
+                    ] {
                         if !term.is_zero() {
-                            support.push(term);
+                            support.push(term.scale(extent));
                         }
                     }
                 }
                 if !consider(
                     Projection {
-                        distance: dot(&delta, &axis),
+                        distance,
                         axis,
                         support,
                     },
@@ -511,21 +626,25 @@ pub(crate) fn wall_hit(
     let Some(axes) = projections(body, wall, !outward) else {
         return Ok(None);
     };
-    if outward {
-        let Some(time) = first_touch(&axes) else {
-            return Ok(None);
-        };
-        // A fresh hit ends the slash even on a graze. An initial touch
-        // still needs the interval checks to distinguish sliding from entry.
-        if time > Time::at(0.into()) {
-            return Ok(Some(impact(&axes, time)));
+    let Some(first) = first_touch(&axes) else {
+        return Ok(None);
+    };
+    let inside = |t: &Time| axes.iter().all(|axis| axis.penetration(t));
+    if first.is_start() {
+        if inside(&first) {
+            return Err("weapon starts inside terrain");
         }
+        // A contact can already be blocking at the start of a return.
+        // Inspect the signs immediately to the right of zero before
+        // isolating every possible contact for the rest of the segment.
+        if axes.iter().all(|axis| axis.enters_at_start(&first)) {
+            return Ok(Some(impact(&axes, first)));
+        }
+    } else if outward {
+        // A fresh hit ends the slash even on a graze.
+        return Ok(Some(impact(&axes, first)));
     }
     let times = candidates(&axes);
-    let inside = |t: &Time| axes.iter().all(|axis| axis.penetration(t));
-    if inside(&times[0]) {
-        return Err("weapon starts inside terrain");
-    }
     let touches = |t: &Time| axes.iter().all(|axis| !axis.gap_sign(t).is_gt());
     for (i, time) in times.iter().enumerate() {
         if !touches(time) {

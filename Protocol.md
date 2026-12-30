@@ -1,4 +1,4 @@
-# Heavens Protocol v7
+# Heavens Protocol v8
 
 [Architecture](architecture.md) · [Server](server.md) · [Client](client.md)
 
@@ -8,8 +8,8 @@ Each portal serves a single world. `GET /portal` returns the world alias, entry 
 
 Send one JSON object per WebSocket text message. The server limits messages to 4096 bytes and allows 10 seconds for each handshake step.
 
-1. Send `{"type":"hello","version":7,"role":"player"}`. The roles `observer` and `superuser` require a matching `token` configured on the server.
-2. Receive `{"type":"welcome","version":7,"role":"player","tick_hz":10}`.
+1. Send `{"type":"hello","version":8,"role":"player"}`. The roles `observer` and `superuser` require a matching `token` configured on the server.
+2. Receive `{"type":"welcome","version":8,"role":"player","tick_hz":10}`.
 3. Send `{"type":"join_instance"}` to enter the default instance. Superusers and observers may specify `instance_id` within this world.
 4. Receive `{"type":"joined","instance_id":"village","npc_id":9}`. Observers receive a null ID and have read-only access.
 5. The server sends the latest snapshot and streams updates from the selected instance. Walking through a passage or reviving in town after a sewer defeat sends another `joined` on the same socket with the same NPC ID. Reset the snapshot revision and load the map named by the next snapshot. Revisions and ticks belong to each instance.
@@ -20,7 +20,7 @@ Each command uses the [same syntax as the terminal](server.md#commands-and-start
 
 ```json
 {"type":"command","line":"/aim {\"angle\":0.5}"}
-{"type":"command","line":"/draw {\"angle\":0.5,\"alias\":\"novice-9\"}"}
+{"type":"command","line":"/draw {\"angle\":0.5,\"strength\":0.4,\"offset\":0,\"pitch\":0.1}"}
 {"type":"command","line":"/move {\"forward\":1,\"strafe\":0}"}
 {"type":"command","line":"/attack {\"kind\":\"melee\"}"}
 {"type":"command","line":"/attack {\"kind\":\"melee\",\"slash\":{\"yaw\":0.5,\"height\":1.2}}"}
@@ -30,13 +30,14 @@ Each command uses the [same syntax as the terminal](server.md#commands-and-start
 {"type":"command","line":"/spend {\"attribute\":\"vitality\"}"}
 {"type":"command","line":"/class {\"class\":\"archer\"}"}
 {"type":"command","line":"/equip {\"item\":\"bow\",\"equip\":true}"}
+{"type":"command","line":"/draw {\"angle\":0.5,\"strength\":1,\"offset\":0,\"pitch\":0.1}"}
 {"type":"command","line":"/attack {\"kind\":\"ranged\",\"data\":{\"strength\":1,\"offset\":0,\"pitch\":0.1}}"}
 {"type":"command","line":"/attack {\"kind\":\"bolt\",\"data\":{\"pitch\":0,\"draw_started_at_ms\":1700000000000,\"draw_ms\":400}}"}
 ```
 
 A successful command returns `{"type":"command_result","result":{"queued":4}}` for gameplay input or a result specific to the command. The ID identifies the actor. A later incompatible order from that actor can replace the queued input before the next tick. An invalid command returns an `error` with a code and message. A failed handshake closes the connection.
 
-The browser sends `/draw` with the current yaw when a gesture begins. This replaces any pending shot. The client recognizes the gesture locally and sends `/attack` on release. Superusers use `/control` with `args` set to `take` or `release` and exactly one of `id` or `alias`.
+The browser sends `/draw` with the current yaw when a gesture begins. A bow draw updates `strength` in [0, 1], `offset` in [−π, π] and `pitch` in [−1.5, 1.5] as the gesture changes. These fields default to zero. Set `cancel` to true to end the draw. A draw expires after three seconds of simulation time and ends when control changes. A ranged attack or Double Shot requires a draw and consumes it on release. A draw and release may arrive in the same tick, in that order. Superusers use `/control` with `args` set to `take` or `release` and exactly one of `id` or `alias`.
 
 Forward and strafe accept values from −1 to 1. Angles are radians around Y in [−2π, 2π]. At yaw zero, forward means −Z and right means +X. The client recognizes strokes and sends the attack kind. Ranged attacks supply strength from 0.1 to 1, horizontal offset in radians and pitch from −1.5 to 1.5 radians. Double Shot supplies strength and pitch. Bolt and Fire Bolt supply pitch, draw_started_at_ms and draw_ms. Mend and Greater Mend supply the two draw timing fields. Melee and Heavy Strike take no data. Spell draw durations must be at most 3000 ms. Wait for `character.change` to become null before drawing. The server resolves [movement and combat](server.md#combat-and-gestures).
 
@@ -51,6 +52,14 @@ Each entity has a `resistances` object with a percentage per damage type. Advent
 Players receive `physics` with the current terrain, body and weapon boxes. Observers and superusers receive the same data in `debug.physics`. The weapon frame includes `min_height` in metres and the shoulder, elbow and grip coordinates. A melee or Heavy Strike command can include `slash` with the locked yaw and height. For commands without `slash`, the server chooses the height using the current facing.
 
 Each entity supplies `body_height`, `control_radius` in metres, `hostile_zones` with the IDs of opposing zone owners and `slowed` for current overlap. The optional `attack` records the tick, kind, yaw and strike height for animation. The snapshot's `hits` list retains individual damage results for ten ticks. Each entry gives the tick, source and target IDs, amount and critical flag.
+
+Each entity's `motion` gives cumulative ground travel in metres (`distance`), speed in metres per second (`speed`), the current bow `draw` or null, and signed equipment progress (`gear`). A negative value represents stowing and a positive value represents drawing the replacement. Zero represents rest or the start of a phase. The client uses this state and the weapon frame to evaluate the same skeleton pose as the server.
+
+The physics `outgoing` list names the actors whose outward sweeps succeeded this tick, including actors defeated later in the tick. Each nonempty list produces one diagnostic batch. The worker processes batches in order using the captured motion. A paused instance can publish new revisions as results arrive without advancing the simulation clock.
+
+The physics `comparison` object reports the latest completed source `tick` and cumulative `submitted`, `completed` and `failed` batch counts. `pending` includes queued and running batches. `skipped` stays zero. `sweeps` counts completed comparisons, `candidates` counts possible targets and `evaluations` counts skeleton poses evaluated. `revisions` counts early reversals and newly blocked returns for the current tick.
+
+`disagreements` counts sweeps with different earliest contacts or contact times. `causes` gives totals by cause and `differences` holds the latest 128 disagreements in chronological order. Each record gives the source `tick`, `attacker`, the single `live` contact or null and the `shadow` list of tied earliest contacts. Contacts identify the actor and part, blade or wall. `live_time` and `shadow_time` are fractions of the tick or null on a miss. `relation` compares the diagnostic time with live combat using exact contact ordering. The diagnostic result leaves combat unchanged.
 
 Snapshots include active projectiles with IDs, positions and velocities. Each `projectile_impacts` entry supplies the position, velocity, result and damage. A false `contact` indicates flight expiration in open air. For a body impact, `attached` gives the contact point in the target's local coordinates. The server retains arrow contacts for 310 ticks and magic contacts for 50 ticks. See [combat rules](combat.md) for the timing.
 

@@ -5,9 +5,13 @@ use super::{
     shape::{dot, forward, right, sub},
     Instance, Map, TICK_HZ,
 };
-use heavens_physics::{Arm, Motion, Pose, Scalar, Time, Vector, WeaponMotion, WeaponPose};
+use crate::protocol::EntityKind;
+use heavens_physics::{
+    first_contact, skeleton, Arm, Motion, Pose, Scalar, Time, Vector, WeaponMotion, WeaponPose,
+};
 use serde::{Deserialize, Serialize};
-use std::sync::LazyLock;
+use std::collections::{BTreeMap, VecDeque};
+use std::sync::{mpsc, Arc, LazyLock, OnceLock};
 use std::time::Instant;
 
 const SHOULDER: f32 = 1.36;
@@ -87,6 +91,143 @@ struct ActorDebug {
 pub struct PhysicsDebug {
     walls: Vec<Hitbox>,
     actors: Vec<ActorDebug>,
+    outgoing: Vec<u32>,
+    comparison: Comparison,
+}
+
+#[derive(Clone, Debug, Serialize)]
+struct Difference {
+    tick: u64,
+    attacker: u32,
+    live: Option<String>,
+    shadow: Vec<String>,
+    live_time: Option<f64>,
+    shadow_time: Option<f64>,
+    relation: &'static str,
+    cause: &'static str,
+}
+
+#[derive(Clone, Default, Debug, Serialize)]
+pub(super) struct Comparison {
+    tick: u64,
+    submitted: u64,
+    pending: u64,
+    completed: u64,
+    failed: u64,
+    sweeps: u64,
+    skipped: u32,
+    candidates: u64,
+    evaluations: u64,
+    disagreements: u64,
+    revisions: u32,
+    causes: BTreeMap<&'static str, u64>,
+    differences: VecDeque<Difference>,
+}
+
+impl Comparison {
+    fn add(&mut self, other: Self) {
+        self.sweeps += other.sweeps;
+        self.candidates += other.candidates;
+        self.evaluations += other.evaluations;
+        self.disagreements += other.disagreements;
+        for (cause, count) in other.causes {
+            *self.causes.entry(cause).or_default() += count;
+        }
+        self.differences.extend(other.differences);
+        const HISTORY: usize = 128;
+        if self.differences.len() > HISTORY {
+            self.differences.drain(..self.differences.len() - HISTORY);
+        }
+    }
+}
+
+struct ComparisonWorker {
+    submit: mpsc::Sender<ComparisonBatch>,
+    results: mpsc::Receiver<(u64, Option<Comparison>)>,
+}
+
+impl ComparisonWorker {
+    fn start() -> std::io::Result<Self> {
+        let (submit, queue) = mpsc::channel::<ComparisonBatch>();
+        let (output, results) = mpsc::channel();
+        std::thread::Builder::new()
+            .name("skeleton-comparison".into())
+            .spawn(move || {
+                for batch in queue {
+                    let tick = batch.tick;
+                    let result = std::panic::catch_unwind(|| batch.compare()).ok();
+                    if output.send((tick, result)).is_err() {
+                        break;
+                    }
+                }
+            })?;
+        Ok(Self { submit, results })
+    }
+}
+
+/// One FIFO per instance. A busy worker retains incoming immutable snapshots;
+/// the simulation only observes finished results, in source-tick order.
+#[derive(Default)]
+pub(super) struct Comparisons {
+    counts: Comparison,
+    outgoing: Vec<u32>,
+    worker: Option<ComparisonWorker>,
+}
+
+impl Comparisons {
+    pub(super) fn pending(&self) -> bool {
+        self.counts.pending != 0
+    }
+
+    pub(super) fn collect(&mut self) -> bool {
+        let before = self.counts.pending;
+        let Some(worker) = &self.worker else {
+            return false;
+        };
+        loop {
+            match worker.results.try_recv() {
+                Ok((tick, Some(result))) => {
+                    self.counts.pending -= 1;
+                    self.counts.tick = tick;
+                    self.counts.completed += 1;
+                    self.counts.add(result);
+                }
+                Ok((_, None)) => {
+                    self.counts.pending -= 1;
+                    self.counts.failed += 1;
+                }
+                Err(mpsc::TryRecvError::Empty) => break,
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    self.counts.failed += self.counts.pending;
+                    self.counts.pending = 0;
+                    self.worker = None;
+                    break;
+                }
+            }
+        }
+        self.counts.pending != before
+    }
+
+    fn submit(&mut self, tick: u64, walls: Vec<Hitbox>, jobs: Vec<ComparisonJob>) {
+        if jobs.is_empty() {
+            return;
+        }
+        self.outgoing.extend(jobs.iter().map(|job| job.attacker));
+        self.counts.submitted += 1;
+        if self.worker.is_none() {
+            self.worker = ComparisonWorker::start().ok();
+        }
+        let batch = ComparisonBatch { tick, walls, jobs };
+        if self
+            .worker
+            .as_ref()
+            .is_some_and(|worker| worker.submit.send(batch).is_ok())
+        {
+            self.counts.pending += 1;
+        } else {
+            self.counts.failed += 1;
+        }
+    }
 }
 
 #[derive(Default)]
@@ -96,6 +237,7 @@ pub(super) struct WeaponState {
     contact: Option<String>,
     fraction: Option<f64>,
     solve_ms: Option<f64>,
+    held: bool,
 }
 
 struct Stroke {
@@ -112,14 +254,20 @@ impl WeaponState {
         self.stroke.is_some()
     }
 
-    fn prepare_sweep(&mut self, tick: u64, position: [f32; 2], map: &Map) -> Option<Stroke> {
+    fn prepare_sweep(
+        &mut self,
+        tick: u64,
+        position: [f32; 2],
+        map: &Map,
+        comparison: &mut Comparison,
+    ) -> Option<Stroke> {
         let stroke = self.stroke.as_mut()?;
         if stroke.started + 1 == tick {
             stroke.origin = position;
             return None;
         }
         if stroke.returning.is_some() {
-            self.advance_return(position, map);
+            self.advance_return(position, map, comparison);
             return None;
         }
         self.stroke.take()
@@ -131,17 +279,22 @@ impl WeaponState {
         })
     }
 
-    fn advance_return(&mut self, position: [f32; 2], map: &Map) {
+    fn advance_return(&mut self, position: [f32; 2], map: &Map, comparison: &mut Comparison) {
         let stroke = self.stroke.as_mut().unwrap();
         let step = stroke.next_step(position);
         if !step.clear_of_walls(map) {
             // Rotation alone can be blocked. Hold the last clear pose until
             // the actor moves away and the next part of the arc fits again.
             if let Some(frame) = &mut self.frame {
+                if !self.held {
+                    comparison.revisions += 1;
+                }
+                self.held = true;
                 frame.phase = "Return";
             }
             return;
         }
+        self.held = false;
         if stroke.piece == 0 {
             self.stroke = None;
             self.frame = None;
@@ -206,21 +359,69 @@ fn slash_rotation(yaw: f32, side: i64) -> [Scalar; 4] {
     ]
 }
 
-fn ready_pose(body: &Body) -> Option<Frame> {
-    let equipment = body.character.as_ref()?.equipment;
-    if equipment.bow().is_some() {
-        return None;
-    }
-    let profile = sweep(equipment.melee());
-    let pivot = shoulder(body.position, body.yaw);
-    let angle = body.yaw as f64 - std::f64::consts::FRAC_PI_3;
+fn ready_weapon(position: [f32; 2], yaw: f32) -> ([f64; 3], WeaponPose) {
+    let pivot = shoulder(position, yaw);
+    let angle = yaw as f64 - std::f64::consts::FRAC_PI_3;
     let (sin, cos) = angle.sin_cos();
     let (s, c) = (angle / 2.).sin_cos();
     let pose = WeaponPose {
         grip: [pivot[0] - GRIP * sin, 1.2, pivot[2] - GRIP * cos],
         rotation: [c, 0., s, 0.],
     };
+    (pivot, pose)
+}
+
+fn ready_pose(body: &Body) -> Option<Frame> {
+    let character = body.character.as_ref()?;
+    if character.change.is_some() || character.equipment.bow().is_some() {
+        return None;
+    }
+    let profile = sweep(character.equipment.melee());
+    let (pivot, pose) = ready_weapon(body.position, body.yaw);
     profile.frame("Ready", 0., pivot, pose).ok()
+}
+
+impl Body {
+    // Capture only the action state here. Resolve the joints on demand after
+    // the swept bounds have selected an actor for a precise check.
+    pub(super) fn skeleton_input(&self) -> skeleton::Input {
+        let motion = self.motion();
+        skeleton::Input {
+            root: [self.position[0] as f64, 0., self.position[1] as f64],
+            yaw: self.yaw as f64,
+            distance: motion.distance,
+            speed: motion.speed,
+            gear: motion.gear,
+            draw: motion
+                .draw
+                .map_or([0.; 3], |d| [d.strength, d.offset, d.pitch]),
+            bow: self
+                .character
+                .as_ref()
+                .is_some_and(|c| c.equipment.bow().is_some()),
+            weapon: self.combat.weapon.frame.as_ref().map(|frame| {
+                (
+                    frame.shoulder,
+                    frame.elbow,
+                    frame.grip,
+                    frame.blade.rotation,
+                )
+            }),
+        }
+    }
+}
+
+fn resolve_ready_arm(mut input: skeleton::Input) -> skeleton::Input {
+    if !input.bow && input.gear == 0. && input.weapon.is_none() {
+        let (pivot, pose) = ready_weapon(
+            [input.root[0] as f32, input.root[2] as f32],
+            input.yaw as f32,
+        );
+        if let Ok(arm) = ARM.solve(pivot, &pose) {
+            input.weapon = Some((pivot, arm.elbow, pose.grip, pose.rotation));
+        }
+    }
+    input
 }
 
 impl Sweep {
@@ -346,6 +547,130 @@ struct SlashStep {
     to: Pose,
 }
 
+struct SweepTarget {
+    id: u32,
+    body: Hitbox,
+    kind: Option<skeleton::Kind>,
+    start: skeleton::Input,
+    end: skeleton::Input,
+    blade: Option<Arc<WeaponMotion>>,
+    boxes: OnceLock<Vec<Motion>>,
+}
+
+impl SweepTarget {
+    fn new(id: u32, kind: EntityKind, body: &Body, blade: Option<Arc<WeaponMotion>>) -> Self {
+        let end = body.skeleton_input();
+        Self {
+            id,
+            body: actor_box(body),
+            kind: match kind {
+                EntityKind::Adventurer => Some(skeleton::Kind::Adventurer),
+                EntityKind::Cockroach => Some(skeleton::Kind::Cockroach),
+                _ => None,
+            },
+            start: body.motion_start.unwrap_or(end),
+            end,
+            blade,
+            boxes: OnceLock::new(),
+        }
+    }
+
+    fn overlaps(&self, min: [f64; 2], max: [f64; 2]) -> bool {
+        let radius = self.kind.map_or_else(
+            || self.body.half[0].hypot(self.body.half[2]),
+            skeleton::radius,
+        );
+        (0..2).all(|axis| {
+            let a = self.start.root[axis * 2];
+            let b = self.end.root[axis * 2];
+            a.min(b) - radius <= max[axis] && a.max(b) + radius >= min[axis]
+        })
+    }
+
+    fn moving_body(&self) -> Motion {
+        let pose = |input: skeleton::Input| {
+            let (sin, cos) = (input.yaw / 2.).sin_cos();
+            Pose {
+                pivot: vector([input.root[0], self.body.center[1], input.root[2]]),
+                rotation: [cos, 0., sin, 0.].map(|x| Scalar::from_sample(x).unwrap()),
+            }
+        };
+        let mut start = pose(self.start);
+        let end = pose(self.end);
+        if (0.5 * (self.start.yaw - self.end.yaw)).cos() < 0. {
+            start.rotation = start.rotation.map(|v| -&v);
+        }
+        Motion::new(vector(self.body.half), vector([0.; 3]), start, end).unwrap()
+    }
+
+    fn boxes(&self) -> &[Motion] {
+        self.boxes.get_or_init(|| self.evaluate_boxes())
+    }
+
+    fn evaluate_boxes(&self) -> Vec<Motion> {
+        if let Some(kind) = self.kind {
+            let (mut start, mut end) = (self.start, self.end);
+            if matches!(kind, skeleton::Kind::Adventurer) {
+                if let Some(blade) = &self.blade {
+                    // Use the proposed sweep for both ends, regardless of which
+                    // attacker's job runs first. No outcome has been applied yet.
+                    for (input, fraction) in [(&mut start, 0), (&mut end, 1)] {
+                        if let Ok((pivot, pose)) = blade.sample_world(&Time::at(fraction.into())) {
+                            let shoulder = pivot.map(|v| v.sample());
+                            if let Ok(arm) = ARM.solve(shoulder, &pose) {
+                                input.weapon =
+                                    Some((shoulder, arm.elbow, pose.grip, pose.rotation));
+                            }
+                        }
+                    }
+                } else {
+                    start = resolve_ready_arm(start);
+                    end = resolve_ready_arm(end);
+                }
+            }
+            return skeleton::boxes(kind, start, end);
+        }
+        // A Poring and a practice target retain a single solid box.
+        vec![self.moving_body()]
+    }
+}
+
+#[derive(Default)]
+struct Earliest {
+    time: Option<Time>,
+    pairs: Vec<ContactPair>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum ContactPair {
+    Wall(usize),
+    Body(u32, usize),
+    Blade(u32),
+}
+
+impl Earliest {
+    fn check(&mut self, blade: &Motion, target: &Motion, pair: ContactPair) {
+        if blade.may_overlap(target) {
+            if let Some(time) = first_contact(blade, target) {
+                self.include(time, pair);
+            }
+        }
+    }
+
+    fn include(&mut self, time: Time, pair: ContactPair) {
+        if let Some(first) = &self.time {
+            if time > *first {
+                return;
+            }
+            if time < *first {
+                self.pairs.clear();
+            }
+        }
+        self.time = Some(time);
+        self.pairs.push(pair);
+    }
+}
+
 impl SlashStep {
     // Rotate the precomputed bounds into world space. For a pitched blade,
     // search the full horizontal reach around the shoulder instead.
@@ -383,7 +708,7 @@ impl SlashStep {
     fn nearby_objects<'a>(
         &self,
         walls: &'a [Hitbox],
-        targets: &'a [(u32, Hitbox)],
+        targets: &'a [Arc<SweepTarget>],
     ) -> impl Iterator<Item = (Option<u32>, &'a Hitbox)> + 'a {
         let (min, max) = self.swept_bounds();
         let height = f64::from(self.aim.height);
@@ -393,7 +718,7 @@ impl SlashStep {
         walls
             .iter()
             .map(|wall| (None, wall))
-            .chain(targets.iter().map(|(id, body)| (Some(*id), body)))
+            .chain(targets.iter().map(|target| (Some(target.id), &target.body)))
             .filter(move |(_, object)| {
                 let within_height = if low {
                     object.center[1] + object.half[1] >= height - half_height
@@ -508,6 +833,7 @@ impl Sweep {
     }
 }
 
+#[derive(Clone)]
 struct Contact {
     time: Time,
     target: Option<u32>,
@@ -525,7 +851,9 @@ struct SweepJob {
     attacker: u32,
     position: [f32; 2],
     stroke: Stroke,
-    targets: Vec<(u32, Hitbox)>,
+    step: SlashStep,
+    weapon: Result<Arc<WeaponMotion>, &'static str>,
+    targets: Vec<Arc<SweepTarget>>,
 }
 
 struct SolvedSweep {
@@ -533,16 +861,260 @@ struct SolvedSweep {
     stroke: Stroke,
     result: Result<(Frame, Option<Contact>), &'static str>,
     solve_ms: f64,
+    comparison: Option<ComparisonJob>,
+}
+
+struct ComparisonJob {
+    attacker: u32,
+    weapon: Arc<WeaponMotion>,
+    bounds: ([f64; 2], [f64; 2]),
+    targets: Vec<Arc<SweepTarget>>,
+    contact: Option<Contact>,
+}
+
+struct ComparisonBatch {
+    tick: u64,
+    walls: Vec<Hitbox>,
+    jobs: Vec<ComparisonJob>,
+}
+
+type BladeContacts = BTreeMap<(u32, u32), OnceLock<Option<Time>>>;
+
+fn blade_pair(a: u32, b: u32) -> (u32, u32) {
+    (a.min(b), a.max(b))
+}
+
+impl ComparisonBatch {
+    fn compare(self) -> Comparison {
+        let walls: Vec<_> = self.walls.iter().map(Hitbox::motion).collect();
+        let mut blades = BladeContacts::new();
+        for job in &self.jobs {
+            for target in &job.targets {
+                if target.blade.is_some() {
+                    blades
+                        .entry(blade_pair(job.attacker, target.id))
+                        .or_default();
+                }
+            }
+        }
+        let mut result = Comparison::default();
+        let workers = std::thread::available_parallelism().map_or(1, |n| (n.get() / 2).max(1));
+        let chunk = self.jobs.len().div_ceil(workers);
+        std::thread::scope(|scope| {
+            let mut chunks = self.jobs.chunks(chunk);
+            let mut tasks = Vec::new();
+            let run = |jobs: &[ComparisonJob]| {
+                let mut counts = Comparison::default();
+                for job in jobs {
+                    job.compare(self.tick, &walls, &blades, &mut counts);
+                }
+                counts
+            };
+            let first = chunks.next().unwrap();
+            for jobs in chunks {
+                tasks.push(scope.spawn(move || run(jobs)));
+            }
+            result.add(run(first));
+            for task in tasks {
+                result.add(task.join().unwrap());
+            }
+        });
+        let evaluated: std::collections::BTreeSet<_> = self
+            .jobs
+            .iter()
+            .flat_map(|job| &job.targets)
+            .filter(|target| target.kind.is_some() && target.boxes.get().is_some())
+            .map(|target| target.id)
+            .collect();
+        result.evaluations = 2 * evaluated.len() as u64;
+        result
+    }
+}
+
+impl ComparisonJob {
+    fn compare(
+        &self,
+        tick: u64,
+        walls: &[Motion],
+        blades: &BladeContacts,
+        counts: &mut Comparison,
+    ) {
+        let blade = self.weapon.body();
+        let mut first = Earliest::default();
+        for (index, wall) in walls.iter().enumerate() {
+            first.check(blade, wall, ContactPair::Wall(index));
+        }
+        for target in &self.targets {
+            if let Some(other) = &target.blade {
+                let pair = blade_pair(self.attacker, target.id);
+                let contact = blades[&pair].get_or_init(|| {
+                    blade
+                        .may_overlap(other.body())
+                        .then(|| first_contact(blade, other.body()))
+                        .flatten()
+                });
+                if let Some(time) = contact {
+                    first.include(time.clone(), ContactPair::Blade(target.id));
+                }
+            }
+            if !target.overlaps(self.bounds.0, self.bounds.1) {
+                continue;
+            }
+            counts.candidates += 1;
+            for (index, part) in target.boxes().iter().enumerate() {
+                first.check(blade, part, ContactPair::Body(target.id, index));
+            }
+        }
+        counts.sweeps += 1;
+        if first.agrees(self.contact.as_ref()) {
+            return;
+        }
+        let cause = self.cause(&first, walls);
+        let live = self.contact.as_ref();
+        let relation = match (live, &first.time) {
+            (None, _) => "shadow_only",
+            (_, None) => "live_only",
+            (Some(hit), Some(time)) => match time.cmp(&hit.time) {
+                std::cmp::Ordering::Less => "earlier",
+                std::cmp::Ordering::Equal => "equal",
+                std::cmp::Ordering::Greater => "later",
+            },
+        };
+        counts.disagreements += 1;
+        *counts.causes.entry(cause).or_default() += 1;
+        counts.differences.push_back(Difference {
+            tick,
+            attacker: self.attacker,
+            live: live.map(|hit| {
+                hit.target.map_or_else(
+                    || format!("wall:{}", hit.label.trim_start_matches("Wall ")),
+                    |id| format!("actor:{id}/body"),
+                )
+            }),
+            shadow: first.pairs.iter().map(|pair| self.describe(pair)).collect(),
+            live_time: live.map(|hit| hit.time.exact_value().sample()),
+            shadow_time: first.time.map(|time| time.exact_value().sample()),
+            relation,
+            cause,
+        });
+    }
+
+    fn describe(&self, pair: &ContactPair) -> String {
+        match *pair {
+            ContactPair::Wall(index) => format!("wall:{}", index + 1),
+            ContactPair::Blade(id) => format!("blade:{id}"),
+            ContactPair::Body(id, index) => {
+                let target = self.targets.iter().find(|target| target.id == id).unwrap();
+                let (name, box_index) = target
+                    .kind
+                    .map_or(("body", 0), |kind| skeleton::hitbox_name(kind, index));
+                format!("actor:{id}/{name}[{box_index}]")
+            }
+        }
+    }
+
+    fn cause(&self, first: &Earliest, walls: &[Motion]) -> &'static str {
+        if let [ContactPair::Body(actor, _), rest @ ..] = first.pairs.as_slice() {
+            if !rest.is_empty()
+                && rest
+                    .iter()
+                    .all(|pair| matches!(pair, ContactPair::Body(id, _) if id == actor))
+            {
+                return "same_actor_tie";
+            }
+        }
+        if first.pairs.len() > 1 {
+            return "tie";
+        }
+        if matches!(first.pairs.first(), Some(ContactPair::Blade(_))) {
+            return "blade";
+        }
+        if matches!(first.pairs.first(), Some(ContactPair::Wall(_)))
+            && self
+                .contact
+                .as_ref()
+                .is_some_and(|hit| hit.target.is_none())
+        {
+            return "terrain";
+        }
+        // Isolate translation/turning by replaying the same sweep with
+        // whole-body boxes moving from the captured start to end pose.
+        let mut moving = Earliest::default();
+        for (index, wall) in walls.iter().enumerate() {
+            moving.check(self.weapon.body(), wall, ContactPair::Wall(index));
+        }
+        for target in self
+            .targets
+            .iter()
+            .filter(|target| target.overlaps(self.bounds.0, self.bounds.1))
+        {
+            moving.check(
+                self.weapon.body(),
+                &target.moving_body(),
+                ContactPair::Body(target.id, 0),
+            );
+        }
+        if moving.agrees(self.contact.as_ref()) {
+            "body_part"
+        } else if moving.time == first.time
+            && moving.pairs.len() == first.pairs.len()
+            && moving
+                .pairs
+                .iter()
+                .zip(&first.pairs)
+                .all(|(a, b)| match (a, b) {
+                    (ContactPair::Body(left, _), ContactPair::Body(right, _)) => left == right,
+                    _ => a == b,
+                })
+        {
+            "moving_body"
+        } else {
+            "moving_body_and_part"
+        }
+    }
+}
+
+impl Earliest {
+    fn agrees(&self, live: Option<&Contact>) -> bool {
+        match (live, &self.time, self.pairs.as_slice()) {
+            (None, None, []) => true,
+            (Some(hit), Some(time), [pair]) if hit.time == *time => match pair {
+                ContactPair::Wall(index) => {
+                    hit.target.is_none() && hit.label == format!("Wall {}", index + 1)
+                }
+                ContactPair::Body(actor, _) => hit.target == Some(*actor),
+                ContactPair::Blade(_) => false,
+            },
+            _ => false,
+        }
+    }
 }
 
 impl SweepJob {
     fn solve(mut self, walls: &[Hitbox]) -> SolvedSweep {
         let start = Instant::now();
-        let result = self.stroke.advance(self.position, walls, &self.targets);
+        let mut comparison = None;
+        let result = self.weapon.and_then(|weapon| {
+            let result =
+                self.stroke
+                    .advance(self.position, &self.step, &weapon, walls, &self.targets)?;
+            let bounds = self.step.swept_bounds();
+            self.targets
+                .retain(|target| target.blade.is_some() || target.overlaps(bounds.0, bounds.1));
+            comparison = Some(ComparisonJob {
+                attacker: self.attacker,
+                bounds,
+                weapon,
+                targets: self.targets,
+                contact: result.1.clone(),
+            });
+            Ok(result)
+        });
         SolvedSweep {
             attacker: self.attacker,
             stroke: self.stroke,
             result,
+            comparison,
             solve_ms: start.elapsed().as_secs_f64() * 1000.,
         }
     }
@@ -597,12 +1169,12 @@ impl Stroke {
     fn advance(
         &mut self,
         position: [f32; 2],
+        step: &SlashStep,
+        weapon: &WeaponMotion,
         walls: &[Hitbox],
-        targets: &[(u32, Hitbox)],
+        targets: &[Arc<SweepTarget>],
     ) -> Result<(Frame, Option<Contact>), &'static str> {
-        let step = self.next_step(position);
         let objects = step.nearby_objects(walls, targets);
-        let weapon = step.compute_hitbox()?;
         let contact = super::physics::first_box_contact(
             weapon.body(),
             objects.map(|(id, object)| ((id, object), object.motion())),
@@ -618,7 +1190,7 @@ impl Stroke {
         let time = contact.as_ref().map_or(&end, |hit| &hit.time);
         // Convert the fraction of this tick to progress along the whole arc.
         let progress = step.begin + (step.piece.end - step.begin) * time.exact_value().sample();
-        let frame = step.sample_frame(&weapon, time, phase, progress)?;
+        let frame = step.sample_frame(weapon, time, phase, progress)?;
         self.origin = position;
         if returning {
             self.returning = Some(weapon.body().pose(&time.exact_value()));
@@ -714,11 +1286,20 @@ impl Instance {
     }
 
     pub(super) fn advance_weapons(&mut self) {
+        self.comparison.outgoing.clear();
+        self.comparison.counts.revisions = 0;
+        self.comparison.collect();
         let jobs = self.prepare_sweeps();
         if jobs.is_empty() {
             return;
         }
-        let results = solve_sweeps(jobs, &self.walls());
+        let walls = self.walls();
+        let mut results = solve_sweeps(jobs, &walls);
+        let comparisons = results
+            .iter_mut()
+            .filter_map(|sweep| sweep.comparison.take())
+            .collect();
+        self.comparison.submit(self.tick, walls, comparisons);
         let mut hits: Vec<_> = results
             .into_iter()
             .filter_map(|sweep| self.apply_sweep(sweep))
@@ -736,27 +1317,45 @@ impl Instance {
             .filter_map(|(&id, entity)| entity.body().combat.weapon.active().then_some(id))
             .collect();
         let mut jobs = Vec::new();
+        let mut blades = BTreeMap::new();
         for attacker in active {
             let body = self.entities.get_mut(&attacker).unwrap().body_mut();
             let position = body.position;
-            let Some(stroke) = body
-                .combat
-                .weapon
-                .prepare_sweep(self.tick, position, &self.map)
-            else {
+            let Some(stroke) = body.combat.weapon.prepare_sweep(
+                self.tick,
+                position,
+                &self.map,
+                &mut self.comparison.counts,
+            ) else {
                 continue;
             };
+            let step = stroke.next_step(position);
+            let weapon = step.compute_hitbox().map(Arc::new);
+            if let Ok(weapon) = &weapon {
+                blades.insert(attacker, Arc::clone(weapon));
+            }
             jobs.push(SweepJob {
                 attacker,
                 position,
                 stroke,
-                targets: self.melee_targets(attacker),
+                step,
+                weapon,
+                targets: Vec::new(),
             });
+        }
+        let mut targets = BTreeMap::new();
+        for job in &mut jobs {
+            job.targets = self.melee_targets(job.attacker, &blades, &mut targets);
         }
         jobs
     }
 
-    fn melee_targets(&self, id: u32) -> Vec<(u32, Hitbox)> {
+    fn melee_targets(
+        &self,
+        id: u32,
+        blades: &BTreeMap<u32, Arc<WeaponMotion>>,
+        targets: &mut BTreeMap<u32, Arc<SweepTarget>>,
+    ) -> Vec<Arc<SweepTarget>> {
         let attacker = &self.entities[&id];
         self.entities
             .iter()
@@ -767,7 +1366,19 @@ impl Instance {
                     && attacker.can_target(entity.as_ref())
                     && attacker.body().in_pasture(&self.map, body.position)
             })
-            .map(|(&other, entity)| (other, actor_box(entity.body())))
+            .map(|(&other, entity)| {
+                targets
+                    .entry(other)
+                    .or_insert_with(|| {
+                        Arc::new(SweepTarget::new(
+                            other,
+                            entity.kind(),
+                            entity.body(),
+                            blades.get(&other).cloned(),
+                        ))
+                    })
+                    .clone()
+            })
             .collect()
     }
 
@@ -777,7 +1388,11 @@ impl Instance {
             stroke,
             result,
             solve_ms,
+            comparison: _,
         } = sweep;
+        if matches!(&result, Ok((_, Some(contact))) if contact.time < Time::at(1.into())) {
+            self.comparison.counts.revisions += 1;
+        }
         let combat = &mut self.entities.get_mut(&attacker).unwrap().body_mut().combat;
         let strike = stroke.strike;
         let Ok((frame, contact)) = result else {
@@ -889,6 +1504,8 @@ impl Instance {
     pub(super) fn physics_debug(&self) -> PhysicsDebug {
         PhysicsDebug {
             walls: self.walls(),
+            comparison: self.comparison.counts.clone(),
+            outgoing: self.comparison.outgoing.clone(),
             actors: self
                 .entities
                 .iter()
@@ -919,6 +1536,148 @@ mod tests {
     use super::*;
     use crate::world::Input;
     use heavens_physics::first_entry;
+    use std::time::Duration;
+
+    fn diagnostic_job(attacker: u32, targets: Vec<Arc<SweepTarget>>) -> ComparisonJob {
+        let point = vector([0., 1., 0.]);
+        let weapon = WeaponMotion::new(Motion::segment(point.clone(), point), vector([0.; 3]));
+        ComparisonJob {
+            attacker,
+            weapon: Arc::new(weapon),
+            bounds: ([0.; 2], [0.; 2]),
+            targets,
+            contact: None,
+        }
+    }
+
+    #[test]
+    fn busy_queue_drains_in_tick_order_without_advancing_gameplay() {
+        let mut comparisons = Comparisons::default();
+        comparisons.counts.revisions = 3;
+        for tick in 1..=16 {
+            comparisons.outgoing.clear();
+            comparisons.submit(tick, vec![], vec![diagnostic_job(7, vec![])]);
+        }
+        assert_eq!(comparisons.counts.pending, 16);
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while comparisons.pending() {
+            assert!(Instant::now() < deadline, "pending comparisons stalled");
+            if !comparisons.collect() {
+                std::thread::yield_now();
+            }
+        }
+        let counts = &comparisons.counts;
+        assert_eq!(counts.tick, 16);
+        assert_eq!(counts.submitted, counts.completed);
+        assert_eq!(counts.sweeps, 16);
+        assert_eq!(counts.skipped, 0);
+        assert_eq!(counts.failed, 0);
+        assert_eq!(counts.revisions, 3);
+        assert_eq!(comparisons.outgoing, [7]);
+        assert!(!comparisons.collect());
+    }
+
+    #[test]
+    fn a_moving_body_can_cross_a_blade_before_the_live_end_pose() {
+        let target = Arc::new(SweepTarget {
+            id: 8,
+            blade: None,
+            boxes: OnceLock::new(),
+            body: Hitbox::block([1., 1., 0.], [0.25, 1., 0.25], "actor".into()),
+            kind: None,
+            start: skeleton::Input {
+                root: [-1., 0., 0.],
+                ..Default::default()
+            },
+            end: skeleton::Input {
+                root: [1., 0., 0.],
+                ..Default::default()
+            },
+        });
+        let batch = ComparisonBatch {
+            tick: 20,
+            walls: vec![],
+            jobs: vec![diagnostic_job(7, vec![target])],
+        };
+        let result = batch.compare();
+        assert_eq!(result.disagreements, 1);
+        let difference = &result.differences[0];
+        assert_eq!(difference.tick, 20);
+        assert_eq!(difference.attacker, 7);
+        assert_eq!(difference.live, None);
+        assert_eq!(difference.shadow, ["actor:8/body[0]"]);
+        assert_eq!(difference.shadow_time, Some(0.375));
+        assert_eq!(difference.relation, "shadow_only");
+        assert_eq!(difference.cause, "moving_body");
+    }
+
+    #[test]
+    fn comparison_reuses_skeleton_poses_across_attacking_actors() {
+        let target = Arc::new(SweepTarget {
+            id: 8,
+            blade: None,
+            boxes: OnceLock::new(),
+            body: Hitbox::block([0., 0.89, 0.], [0.29, 0.89, 0.29], "actor".into()),
+            kind: Some(skeleton::Kind::Adventurer),
+            start: Default::default(),
+            end: Default::default(),
+        });
+        let batch = ComparisonBatch {
+            tick: 21,
+            walls: vec![],
+            jobs: vec![
+                diagnostic_job(1, vec![target.clone()]),
+                diagnostic_job(2, vec![target]),
+            ],
+        };
+        let result = batch.compare();
+        assert_eq!(result.candidates, 2);
+        assert_eq!(result.evaluations, 2);
+        assert_eq!(result.sweeps, 2);
+        assert_eq!(result.disagreements, 2);
+        assert_eq!(result.differences[0].shadow, ["actor:8/torso[0]"]);
+        assert_eq!(result.differences[1].attacker, 2);
+    }
+
+    #[test]
+    fn shadow_contacts_preserve_earliest_ties_and_reject_distant_actors() {
+        let blade = Motion::segment(vector([0., 0., 0.]), vector([4., 0., 0.]));
+        let wall = Hitbox::block([2., 0., 0.], [0.5; 3], "wall".into()).motion();
+        let mut group = Earliest::default();
+        group.check(&blade, &wall, ContactPair::Wall(0));
+        group.check(&blade, &wall, ContactPair::Body(7, 3));
+        group.check(&blade, &wall, ContactPair::Body(7, 4));
+        group.check(&blade, &wall, ContactPair::Blade(7));
+        assert_eq!(
+            group.pairs,
+            [
+                ContactPair::Wall(0),
+                ContactPair::Body(7, 3),
+                ContactPair::Body(7, 4),
+                ContactPair::Blade(7)
+            ]
+        );
+        assert_eq!(group.time.unwrap().exact_value().sample(), 0.375);
+
+        let mut target = SweepTarget {
+            id: 7,
+            blade: None,
+            boxes: OnceLock::new(),
+            body: Hitbox::block([9., 0., 0.], [0.3; 3], "actor".into()),
+            kind: Some(skeleton::Kind::Adventurer),
+            start: skeleton::Input {
+                root: [9., 0., 0.],
+                ..Default::default()
+            },
+            end: skeleton::Input {
+                root: [10., 0., 0.],
+                ..Default::default()
+            },
+        };
+        assert!(!target.overlaps([0., -1.], [4., 1.]));
+        target.start.root[0] = 4.;
+        assert!(target.overlaps([0., -1.], [4., 1.]));
+    }
 
     #[test]
     fn walking_during_return_keeps_the_blade_out_of_terrain() {

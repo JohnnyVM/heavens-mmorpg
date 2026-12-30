@@ -34,6 +34,36 @@ An individual object or entity in an instance. An element can come from the init
 **Collider**:
 The space an element occupies for movement. Living actors have solid colliders that cannot overlap, including on arrival and revival. Defeated actors are passable.
 
+**Skeleton**:
+The connected parts of an actor that move together during an action. During an attack, the weapon's grip determines the wrist position and the arm bends to reach it.
+
+**Pose**:
+The position and orientation of every part of a skeleton at one instant.
+
+**Skeleton part**:
+A functional part of a skeleton with its own maximum HP and zero-HP response, both configurable per part. An adventurer's arm is one part with separate hitboxes for the upper arm, forearm and hand.
+
+**Zero-HP response**:
+The change that takes effect when a skeleton part loses its last HP. A disabled part stays attached and solid until healed, while a removed part loses its hitboxes until revival.
+
+**Hitbox**:
+The volume of a skeleton part or weapon surface used to determine contact. Each skeleton part has its own hitbox.
+
+**Actor HP**:
+The health of the actor as a whole, independent of the health of its skeleton parts. A stroke damages the actor once, even when it hits several parts.
+
+**Part HP**:
+The health of one skeleton part. A stroke applies its resolved damage once to each part it hits, and a part can reach zero HP while its actor remains alive.
+
+**Part healing**:
+A healing spell restores Actor HP and heals one attached part, prioritizing disabled parts and then the lowest remaining HP percentage. Revival restores every part.
+
+**Broad phase**:
+The initial check for actors and objects that could touch during a time interval. It uses bounds that cover their possible motion throughout the interval.
+
+**Narrow phase**:
+The precise check of the candidate hitboxes to determine which parts touch and when.
+
 **Entity**:
 An actor in an instance that can receive gameplay commands. Its abilities depend on its type, and its controller can be a user, a script or autonomous behavior.
 
@@ -50,7 +80,10 @@ The choices and scripted replies presented to the NPC that starts a conversation
 An entity that guards a location or patrols a route when acting autonomously.
 
 **Poring**:
-A slime monster found in the Village pasture.
+A slime monster found in the Village pasture. It has a single body hitbox and no skeleton.
+
+**Cockroach**:
+A monster whose skeleton consists of a body and six legs, each with its own hitbox.
 
 **Pasture**:
 A fenced zone that confines its Porings. NPCs can enter through the opening to fight them.
@@ -79,6 +112,9 @@ A combat action of a particular kind, including healing. Bow shots, Bolt and Fir
 **Projectile**:
 An independent object that travels until it strikes a surface or a living actor's collider, or reaches its flight limit. Arrows launch at 20 metres per second and magical projectiles at 8 metres per second, both from eye height along the chosen aim. Gravity pulls arrows down while magical projectiles travel straight.
 
+**Projectile origin**:
+The launch point in the planned skeleton-based combat rules. An arrow leaves the bow from its position at release and a magical projectile starts at the equipped crystal.
+
 **Friendly fire**:
 Damage dealt when a melee attack or projectile hits a friendly NPC, including a party member.
 
@@ -86,7 +122,7 @@ Damage dealt when a melee attack or projectile hits a friendly NPC, including a 
 An ability unlocked on choosing an advanced class and activated by dragging with the right mouse button held. Warriors use Heavy Strike, Archers use Double Shot, Mages use Fire Bolt and Clerics use Greater Mend.
 
 **Bow draw**:
-A line drawn with the right mouse button held that sets the shot's horizontal direction relative to the adventurer's facing. The client recognizes the draw and its length determines the arrow's damage and flight limit, up to 0.7 seconds at full draw.
+A line drawn with the right mouse button held that sets the shot's horizontal direction relative to the adventurer's facing. Its length determines the pull on the bowstring, the arrow's damage and its flight limit, up to 0.7 seconds at full draw. A bow shot requires a valid draw at release, even when the draw starts and ends in one tick.
 
 **Spell gesture**:
 An image drawn while stationary with the right mouse button held that determines which spell the adventurer attempts to cast. Each spell draw has a start time and a duration from press to release.
@@ -134,7 +170,7 @@ A gem that lets an adventurer channel magic when equipped. The small crystal in 
 An item containing a crystal and examples of spell gestures. The Novice's book illustrates Bolt and Mend without limiting which spells the adventurer can cast.
 
 **Equipment change**:
-An action that allows movement and aiming while blocking attacks and spells. Putting away the current gear takes two seconds for both hands together, and equipping its replacement takes another two seconds.
+An action that allows movement and aiming while blocking attacks and spells. Stowing and drawing gear each take two seconds of hand motion, paused while an obstacle blocks the gear.
 
 **Attribute point**:
 A point an adventurer can save or spend to raise one attribute by one. Each level gained grants three points.

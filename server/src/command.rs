@@ -212,7 +212,9 @@ commands! {
         #[serde(flatten)] pub scope: Scope, pub alias: Option<String>, pub angle: f32
     }
     "/draw" => Draw(DrawArgs, Guest) {
-        #[serde(flatten)] pub scope: Scope, pub alias: Option<String>, pub angle: f32
+        #[serde(flatten)] pub scope: Scope, pub alias: Option<String>, pub angle: f32,
+        #[serde(default)] pub strength: f64, #[serde(default)] pub offset: f64,
+        #[serde(default)] pub pitch: f64, #[serde(default)] pub cancel: bool
     }
     "/talk" => Talk(TalkArgs, Guest) {
         #[serde(flatten)] pub scope: Scope, pub alias: Option<String>

@@ -4,6 +4,7 @@ COPY Cargo.* ./
 COPY server/ ./server/
 COPY world-display/ ./world-display/
 COPY physics/ ./physics/
+COPY resources/skeletons/ ./resources/skeletons/
 RUN cargo build --release --locked -p heavens-server
 
 FROM rust:1-bookworm AS wasm
@@ -13,6 +14,7 @@ COPY Cargo.* ./
 COPY server/ ./server/
 COPY world-display/ ./world-display/
 COPY physics/ ./physics/
+COPY resources/skeletons/ ./resources/skeletons/
 RUN cargo build --locked --release --target wasm32-unknown-unknown -p heavens-world-display
 
 FROM node:22-bookworm-slim AS client

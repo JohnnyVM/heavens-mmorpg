@@ -1,8 +1,9 @@
-import { VERSION, type ClientMessage, type CombatInput, type Role, type ServerMessage } from './protocol';
+import { VERSION, type BowDraw, type ClientMessage, type CombatInput, type Role, type ServerMessage } from './protocol';
 
 export class Connection {
     private readonly socket: WebSocket;
     private moving = false;
+    private draw?: BowDraw;
     private angle = 0;
     private actor: string | null = null;
     private joined = false;
@@ -67,6 +68,7 @@ export class Connection {
         this.actor = actor;
         this.angle = angle;
         this.moving = false;
+        this.draw = undefined;
     }
 
     command(line: string): void {
@@ -86,9 +88,16 @@ export class Connection {
         }
     }
 
-    move(forward: number, strafe: number, yaw: number): void {
+    move(forward: number, strafe: number, yaw: number, draw: BowDraw | null = null): void {
         if (!this.joined || this.actor === null) return;
-        this.aim(yaw);
+        if (draw) {
+            if (yaw !== this.angle || draw.strength !== this.draw?.strength ||
+                draw.offset !== this.draw.offset || draw.pitch !== this.draw.pitch) {
+                this.act({ type: 'draw', yaw, draw });
+            }
+        } else {
+            this.aim(yaw);
+        }
         const moving = !!(forward || strafe);
         if (moving || this.moving) this.gameplay('/move', { forward, strafe });
         this.moving = moving;
@@ -97,10 +106,12 @@ export class Connection {
     act(input: CombatInput, slashHeight?: number): void {
         if (!this.joined || this.actor === null) return;
         if (input.type === 'draw') {
-            this.gameplay('/draw', { angle: input.yaw });
+            this.gameplay('/draw', { angle: input.yaw, ...input.draw, cancel: input.cancel });
+            this.draw = input.draw;
             this.angle = input.yaw;
             return;
         }
+        this.draw = undefined;
         this.aim(input.yaw);
         if (input.type !== 'attack') {
             this.gameplay('/talk', {});

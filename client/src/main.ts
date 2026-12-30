@@ -633,7 +633,9 @@ async function main(): Promise<void> {
             positionInfo.textContent = 'XYZ ' + position.map(value => value.toFixed(2)).join('  ');
         }
         aimGuide.hidden = !input.drawing || cameras.mode !== 'first_person';
-        world.update(dt, control.viewedId, cameras.mode === 'first_person', input.drawing && input.bow);
+        world.update(dt, control.viewedId, cameras.mode === 'first_person', {
+            forward: input.forward, strafe: input.strafe, yaw: input.yaw, draw: input.bowDraw,
+        });
         cameras.update(dt, world.position(control.viewedId));
         try {
             world.renderDamage(cameras.camera);
@@ -657,7 +659,9 @@ async function main(): Promise<void> {
         } else if (notice.textContent === 'Waiting for live server snapshots…') notice.hidden = true;
     });
     window.setInterval(() => {
-        if (joined && dialogue.hidden && snapshot?.controlled_id != null) connection?.move(input.forward, input.strafe, input.yaw);
+        if (joined && dialogue.hidden && snapshot?.controlled_id != null) {
+            connection?.move(input.forward, input.strafe, input.yaw, input.bowDraw);
+        }
     }, 50);
     status.textContent = 'WebGPU ready. Choose a session.';
     playerButton.disabled = observerButton.disabled = superuserButton.disabled = false;

@@ -134,6 +134,7 @@ impl Instance {
                 );
                 let body = self.entities.get_mut(&id).unwrap().body_mut();
                 body.movement = None;
+                body.draw = None;
                 "started"
             }
         };

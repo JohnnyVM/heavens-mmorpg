@@ -67,6 +67,9 @@ fn earliest(
         if !wall.stationary() {
             return Err("terrain must be stationary");
         }
+        if !body.may_overlap(wall) {
+            continue;
+        }
         let Some(hit) = wall_hit(body, wall, outward)? else {
             continue;
         };

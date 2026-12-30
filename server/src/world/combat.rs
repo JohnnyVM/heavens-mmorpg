@@ -302,6 +302,11 @@ impl Body {
 impl Npc {
     pub fn adventurer_action(&mut self, action: Input, map: &Map, tick: u64) -> Option<Strike> {
         let moving = self.body.moving(tick);
+        let drawn = if matches!(action, Input::Attack(..) | Input::Equip(..)) {
+            self.body.draw.take().map(|(_, draw)| draw)
+        } else {
+            None
+        };
         let derived = self.body.derived().unwrap();
         let character = self.body.character.as_mut().unwrap();
         let combat = &mut self.body.combat;
@@ -396,6 +401,11 @@ impl Npc {
             Some("crystal_required")
         } else if matches!(ability, Ability::Arrow { .. }) && bow.is_none() {
             Some("bow_required")
+        } else if matches!(ability, Ability::Arrow { strength, offset, .. }
+            if !drawn.is_some_and(|pull| pull.strength as f32 == strength
+                && pull.offset as f32 == offset && pull.pitch as f32 == pitch))
+        {
+            Some("draw_required")
         } else if matches!(ability, Ability::HeavyStrike) && equipment.melee().is_none() {
             Some("weapon_required")
         } else if bow.is_some() && matches!(ability, Ability::Melee) {
@@ -650,11 +660,16 @@ impl Instance {
         let Some(input) = input.validated() else {
             return;
         };
-        if let Input::Aim(yaw) = input {
+        if let Input::Aim(yaw) | Input::Draw(yaw, Some(_)) = input {
             let mut entity = self.entities.remove(&id).unwrap();
             let body = entity.body_mut();
-            if body.combat.health.hp > 0 && !body.combat.in_lunge(self.tick) {
+            let turning = body.combat.health.hp > 0 && !body.combat.in_lunge(self.tick);
+            let drawing = matches!(input, Input::Draw(..));
+            if turning && (!drawing || !body.combat.weapon.active()) {
                 body.turn(&self.map, &self.entities, yaw);
+                if drawing {
+                    entity.receive_command(input, &self.map, self.tick, id);
+                }
             }
             self.entities.insert(id, entity);
             return;
@@ -665,7 +680,7 @@ impl Instance {
         };
         let entity = self.entities.get_mut(&id).unwrap();
         if entity.body().combat.weapon.active()
-            && !matches!(input, Input::Move(..) | Input::Draw(_))
+            && !matches!(input, Input::Move(..) | Input::Draw(_, None))
         {
             return;
         }
@@ -785,7 +800,7 @@ impl Instance {
         let delta = scale(direction, distance / length);
         let mut entity = self.entities.remove(&id).unwrap();
         let body = entity.body_mut();
-        body.position = body.sweep(&self.map, &self.entities, delta).0;
+        body.move_to(body.sweep(&self.map, &self.entities, delta).0);
         body.combat.pushed_until = self.tick + PUSH_DELAY;
         entity.on_pushed();
         self.entities.insert(id, entity);
@@ -830,7 +845,7 @@ impl Instance {
                 -LUNGE * 0.5
             };
             let (position, hit) = body.sweep(&self.map, &self.entities, scale(direction, distance));
-            body.position = position;
+            body.move_to(position);
             if phase >= 3 {
                 body.combat.lunge = None;
             }

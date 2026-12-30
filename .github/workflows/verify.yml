@@ -67,6 +67,7 @@ jobs:
           portal=http://127.0.0.1:3000
           run_browser_checks normal smoke multiplayer
           run_browser_checks encounter combat
+          run_browser_checks encounter prediction
 
   docker:
     runs-on: ubuntu-latest

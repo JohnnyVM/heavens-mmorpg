@@ -7,6 +7,7 @@ mod arm;
 mod geometry;
 mod polynomial;
 mod scalar;
+pub mod skeleton;
 mod time;
 mod wall;
 mod weapon;

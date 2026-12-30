@@ -100,9 +100,13 @@ impl Runtime {
             loop {
                 let request = tokio::select! {
                     biased;
-                    _ = clock.tick(), if !state.paused => {
-                        state.step();
-                        state.publish(&publisher);
+                    _ = clock.tick(), if !state.paused || state.instance.has_pending_comparisons() => {
+                        if !state.paused {
+                            state.step();
+                            state.publish(&publisher);
+                        } else if state.instance.collect_comparisons() {
+                            state.publish(&publisher);
+                        }
                         continue;
                     }
                     request = rx.recv() => request,
