@@ -76,6 +76,13 @@
         <button id="resume">Resume</button>
         <button id="disconnect">Disconnect</button>
     </section>
+    <aside id="body-status" class="panel" aria-label="Character status" hidden>
+        <div id="body-health" role="img"></div>
+        <div>
+            <div id="held-weapon"></div>
+            <div id="worn-armor"></div>
+        </div>
+    </aside>
     <section id="combat" hidden>
         <p id="feedback" role="status"></p>
         <div id="swap" hidden>Changing equipment <progress id="swap-progress"></progress></div>
@@ -115,6 +122,8 @@
         <pre id="output" role="log"></pre>
         <input id="command" aria-label="Command" placeholder="/help" autocomplete="off" spellcheck="false">
     </form>
+    <div id="damage-flash" aria-hidden="true"></div>
+    <div id="rear-hit" aria-hidden="true"></div>
     <div id="aim-guide" hidden></div>
     <div id="attack-effect" aria-hidden="true"></div>
     <div id="slowed" hidden>Slowed</div>

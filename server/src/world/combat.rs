@@ -566,6 +566,7 @@ impl Instance {
             surface: (target_id.is_some() && result != "healed").then_some(ImpactSurface::Entity),
             amount: 0,
             critical: false,
+            from_behind: false,
             killed: target.is_some_and(|entity| entity.body().combat.health.hp == 0),
         });
         self.next_combat_event_id += 1;
@@ -635,11 +636,11 @@ impl Instance {
             amount: 0,
             critical: false,
         };
-        if let Some(hit) = contact {
-            if let Some(target) = hit.target {
-                self.resolve_projectile_hit(&projectile, target, &hit.parts, &mut impact);
-            }
-        }
+        let from_behind = contact.is_some_and(|hit| {
+            hit.target.is_some_and(|target| {
+                self.resolve_projectile_hit(&projectile, target, &hit.parts, &mut impact)
+            })
+        });
         let event = self.record_event(
             projectile.source,
             projectile.strike,
@@ -653,6 +654,7 @@ impl Instance {
         event.surface = Some(surface);
         event.amount = impact.amount;
         event.critical = impact.critical;
+        event.from_behind = from_behind;
         if let Some(target) = impact.target_id {
             if impact.amount > 0 && projectile.strike.push > 0. {
                 let direction = [projectile.velocity[0], projectile.velocity[2]];
@@ -674,7 +676,7 @@ impl Instance {
         id: u32,
         parts: &[usize],
         impact: &mut ProjectileImpact,
-    ) {
+    ) -> bool {
         let target = &self.entities[&id];
         let body = target.body();
         // Attach the mark in the target's local coordinates before knockback moves it.
@@ -686,11 +688,12 @@ impl Instance {
         ]);
         if !target.kind().practice() && (projectile.practice_only || self.map.safe(body.position)) {
             impact.result = "protected";
-            return;
+            return false;
         }
         let direction = [projectile.velocity[0], projectile.velocity[2]];
+        let from_behind = dot(direction, forward(body.yaw)) > 0.;
         impact.result = "hit";
-        impact.critical = projectile.critical || dot(direction, forward(body.yaw)) > 0.;
+        impact.critical = projectile.critical || from_behind;
         impact.amount = self.resolve_part_hit(
             projectile.source,
             id,
@@ -699,6 +702,7 @@ impl Instance {
             projectile.strike.hits,
             parts,
         );
+        from_behind
     }
 
     fn report_projectile_result(&mut self, projectile: &Projectile, impact: &ProjectileImpact) {
@@ -966,17 +970,19 @@ impl Instance {
             {
                 continue;
             }
-            let critical = dot(direction, forward(victim.body().yaw)) > 0.;
+            let from_behind = dot(direction, forward(victim.body().yaw)) > 0.;
             let strength = self.entities[&id]
                 .body()
                 .stats
                 .strength
                 .saturating_sub(victim.body().stats.strength);
             let strike = Strike::monster_melee();
-            let dealt = self.resolve_part_hit(id, target, strike.damage, critical, 1, &hit.parts);
+            let dealt =
+                self.resolve_part_hit(id, target, strike.damage, from_behind, 1, &hit.parts);
             let event = self.record_event(id, strike, self.tick, "hit", Some(target));
             event.amount = dealt;
-            event.critical = critical;
+            event.critical = from_behind;
+            event.from_behind = from_behind;
             if dealt > 0 {
                 self.knockback(target, direction, f32::from(strength) * PUSH_PER_STRENGTH);
             }

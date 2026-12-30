@@ -1603,17 +1603,20 @@ impl Instance {
             .iter()
             .filter_map(|hit| {
                 self.check_melee_hit(hit)
-                    .map(|(direction, critical)| (hit, direction, critical))
+                    .map(|(direction, critical, from_behind)| {
+                        (hit, direction, critical, from_behind)
+                    })
             })
             .collect();
         let mut pushes = Vec::new();
-        for (hit, direction, critical) in eligible {
+        for (hit, direction, critical, from_behind) in eligible {
             let (attacker, target, strike) = (hit.attacker, hit.target, hit.strike);
             let amount =
                 self.resolve_part_hit(attacker, target, strike.damage, critical, 1, &hit.parts);
             let event = self.record_event(attacker, strike, self.tick, "hit", Some(target));
             event.amount = amount;
             event.critical = critical;
+            event.from_behind = from_behind;
             event.killed &= amount > 0;
             if amount > 0 {
                 pushes.push((target, direction, strike.push));
@@ -1628,7 +1631,7 @@ impl Instance {
         pushes
     }
 
-    fn check_melee_hit(&mut self, hit: &MeleeHit) -> Option<([f32; 2], bool)> {
+    fn check_melee_hit(&mut self, hit: &MeleeHit) -> Option<([f32; 2], bool, bool)> {
         let MeleeHit {
             attacker,
             target,
@@ -1658,10 +1661,11 @@ impl Instance {
         }
 
         let direction = sub(victim.position, source.position);
-        let critical = dot(direction, forward(victim.yaw)) > 0.
+        let from_behind = dot(direction, forward(victim.yaw)) > 0.;
+        let critical = from_behind
             || rand::random_range(0..100)
                 < source.derived().map_or(0, |stats| stats.critical_percent);
-        Some((direction, critical))
+        Some((direction, critical, from_behind))
     }
 
     pub(super) fn physics_debug(&self) -> PhysicsDebug {

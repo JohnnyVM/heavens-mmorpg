@@ -5,7 +5,7 @@ import { CameraManager } from './camera';
 import { Control } from './control';
 import { Input } from './input';
 import { Connection } from './network';
-import { RpgMenu, attributes } from './rpg';
+import { RpgMenu, attributes, gearNames } from './rpg';
 import type { Choice, Dialogue, EntityState, Role, ServerMessage, Snapshot } from './protocol';
 import { WorldRenderer } from './rendering';
 import { slashHeight } from './physics';
@@ -53,6 +53,12 @@ async function main(): Promise<void> {
     const entities = element('entities');
     const notice = element('notice');
     const combat = element('combat');
+    const bodyStatus = element('body-status');
+    const bodyHealth = element('body-health');
+    const heldWeapon = element('held-weapon');
+    const wornArmor = element('worn-armor');
+    const damageFlash = element('damage-flash');
+    const rearHit = element('rear-hit');
     const dialogue = element('dialogue');
     const ask = element<HTMLButtonElement>('ask');
     const resume = element('resume');
@@ -236,8 +242,32 @@ async function main(): Promise<void> {
         connection?.gameplay('/choose', { choice: option });
     }
 
+    function updateDamage(frame: Snapshot): void {
+        if (!snapshot || frame.controlled_id === null || frame.controlled_id !== snapshot.controlled_id) return;
+        const previousTick = snapshot.tick;
+        const hits = frame.combat_events.filter(event => event.result === 'hit' && event.amount > 0 &&
+            event.target_id === frame.controlled_id && event.tick > previousTick && (!frame.paused || event.tick === frame.tick));
+        if (!hits.length) return;
+        cameras.shake(true);
+        damageFlash.getAnimations().forEach(animation => animation.cancel());
+        damageFlash.animate([{ opacity: .8 }, { opacity: 0 }], { duration: 450, easing: 'ease-out' });
+        if (hits.some(hit => hit.from_behind)) {
+            rearHit.getAnimations().forEach(animation => animation.cancel());
+            rearHit.animate([{ opacity: 1 }, { opacity: 1, offset: .45 }, { opacity: 0 }], 850);
+        }
+    }
+
     function updateCombat(player: EntityState, controlled: boolean, frame: Snapshot): void {
         const status = player.adventurer;
+        const equipment = controlled ? player.character?.equipment : undefined;
+        bodyStatus.hidden = !equipment;
+        if (equipment) {
+            const weapon = equipment.right ?? equipment.left;
+            heldWeapon.textContent = weapon ? gearNames[weapon] : 'Unarmed';
+            wornArmor.textContent = equipment.armor ? gearNames[equipment.armor] : 'No armor';
+            bodyHealth.style.setProperty('--hp', 100 * player.hp / player.max_hp + '%');
+            bodyHealth.setAttribute('aria-label', player.hp + ' of ' + player.max_hp + ' HP');
+        }
         input.setCombatState(
             controlled && player.hp > 0 && !player.character?.change,
             controlled && (player.character?.equipment.left === 'bow' || player.character?.equipment.left === 'longbow'),
@@ -322,6 +352,9 @@ async function main(): Promise<void> {
         output.scrollTop = output.scrollHeight;
     }
     function resetControl(actor: string | null, angle: number): void {
+        bodyStatus.hidden = true;
+        cameras.shake(false);
+        for (const effect of [damageFlash, rearHit]) effect.getAnimations().forEach(animation => animation.cancel());
         input.reset(angle);
         input.setCombatState(false);
         connection?.resetInput(actor, angle);
@@ -419,6 +452,7 @@ async function main(): Promise<void> {
                 input.reset(input.yaw, -0.19);
                 input.focus();
             }
+            updateDamage(message);
             snapshot = message;
             if (physics && role === 'observer') {
                 observerStats.hidden = false;
