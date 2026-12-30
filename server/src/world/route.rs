@@ -84,7 +84,7 @@ impl Route {
     }
 
     pub fn patrol(&mut self, body: &mut Body, map: &Map, others: &Entities) {
-        if body.immobilized {
+        if body.immobilized || body.parts.movement_scale() == 0. {
             return;
         }
         // A blocked leg can have a clear exit toward the next waypoint.
@@ -109,6 +109,7 @@ impl Guide {
 
     pub fn advance(&mut self, body: &mut Body, map: &Map, others: &Entities, tick: u64) {
         if body.immobilized
+            || body.parts.movement_scale() == 0.
             || body.combat.health.hp == 0
             || tick < self.pause_until
             || body

@@ -4,7 +4,9 @@ use super::{
     AreaKind, Map, Rect,
 };
 use crate::protocol::ImpactSurface;
-use heavens_physics::{first_contact, first_entry, slide, Motion, Pose, Scalar, Time, Vector};
+use heavens_physics::{
+    clear_path, first_contact, first_entry, slide, Motion, Pose, Scalar, Time, Vector,
+};
 
 fn vector(values: [f64; 3]) -> Vector {
     values.map(|value| Scalar::from_sample(value).expect("finite world coordinate"))
@@ -52,6 +54,60 @@ pub(super) fn obstacle_motion(obstacle: &super::Obstacle) -> Motion {
         rotation: [1.into(), 0.into(), 0.into(), 0.into()],
     };
     Motion::new(vector(half), vector([0.; 3]), pose.clone(), pose).expect("valid terrain box")
+}
+
+/// A returning weapon checks only solid map geometry. A face touch is
+/// allowed while sliding or retreating. The broad phase is conservative.
+pub(super) fn clear_terrain(moving: &Motion, map: &Map) -> bool {
+    let bounds = moving.bounds();
+    for wall in &map.obstacles {
+        if bounds[1].0 > f64::from(wall.height)
+            || (0..2).any(|axis| {
+                let (lo, hi) = bounds[2 * axis];
+                hi < f64::from(wall.rect.min[axis]) || lo > f64::from(wall.rect.max[axis])
+            })
+        {
+            continue;
+        }
+        if !clear_path(moving, &obstacle_motion(wall)) {
+            return false;
+        }
+    }
+
+    if bounds[1].0 >= 0.
+        && (0..2).all(|axis| {
+            bounds[2 * axis].0 >= f64::from(map.bounds.min[axis])
+                && bounds[2 * axis].1 <= f64::from(map.bounds.max[axis])
+        })
+    {
+        return true;
+    }
+    weapon_limits(map)
+        .iter()
+        .all(|wall| !moving.may_overlap(wall) || clear_path(moving, wall))
+}
+
+// The same floor and perimeter constrain both directions of the stroke.
+// Extend past the playable area by more than the maximum blade reach.
+pub(super) fn weapon_limits(map: &Map) -> [Motion; 5] {
+    let [x, z] = map.bounds.min.map(f64::from);
+    let [a, b] = map.bounds.max.map(f64::from);
+    let center = [(x + a) / 2., (z + b) / 2.];
+    let half = [(a - x) / 2. + 2., (b - z) / 2. + 2.];
+    let slab = |pivot: [f64; 3], extents: [f64; 3]| {
+        let pose = Pose {
+            pivot: vector(pivot),
+            rotation: [1.into(), 0.into(), 0.into(), 0.into()],
+        };
+        Motion::new(vector(extents), vector([0.; 3]), pose.clone(), pose).unwrap()
+    };
+    [
+        slab([center[0], -1., center[1]], [half[0], 1., half[1]]),
+        slab([x - 1., 2., center[1]], [1., 2., half[1]]),
+        slab([a + 1., 2., center[1]], [1., 2., half[1]]),
+        slab([center[0], 2., z - 1.], [half[0], 2., 1.]),
+        slab([center[0], 2., b + 1.], [half[0], 2., 1.]),
+    ]
 }
 
 pub(super) fn terrain_contact(
@@ -240,7 +296,9 @@ impl GroundBox {
     }
 }
 
-pub(super) fn clear_step(
+// The outer interval proves separation for the entire translation. Near
+// contact, the caller still needs the exact motion and any slide normals.
+fn ground_clear(
     shape: Shape,
     yaw: f32,
     from: Point,
@@ -248,7 +306,7 @@ pub(super) fn clear_step(
     map: &Map,
     entities: &Entities,
     ignore: Option<u32>,
-) -> bool {
+) -> Option<bool> {
     let body = GroundBox::actor(shape, from, yaw);
     let walls = map.obstacles.iter().map(|wall| GroundBox::wall(&wall.rect));
     let actors = entities.iter().filter_map(|(&id, entity)| {
@@ -259,13 +317,25 @@ pub(super) fn clear_step(
     let mut uncertain = false;
     for other in walls.chain(actors) {
         match body.clear_path(to, &other) {
-            Some(false) => return false,
+            Some(false) => return Some(false),
             Some(true) => {}
             None => uncertain = true,
         }
     }
-    if !uncertain {
-        return true;
+    (!uncertain).then_some(true)
+}
+
+pub(super) fn clear_step(
+    shape: Shape,
+    yaw: f32,
+    from: Point,
+    to: Point,
+    map: &Map,
+    entities: &Entities,
+    ignore: Option<u32>,
+) -> bool {
+    if let Some(clear) = ground_clear(shape, yaw, from, to, map, entities, ignore) {
+        return clear;
     }
     let reach = shape.turn_radius() + 0.001;
     let obstacles = local_obstacles(map, from, to, reach)
@@ -295,6 +365,9 @@ pub(super) fn move_body(body: &Body, map: &Map, entities: &Entities, delta: Poin
         || !body.in_pasture(map, end)
     {
         return start;
+    }
+    if ground_clear(body.shape, body.yaw, start, end, map, entities, None) == Some(true) {
+        return end;
     }
     let reach = body.shape.turn_radius() + 0.001;
     let mut obstacles = local_obstacles(map, start, end, reach);
@@ -374,7 +447,11 @@ pub(super) fn within_lunge(body: &Body, target: &Body) -> bool {
     let delta = super::shape::sub(target.position, start);
     let distance = delta[0].hypot(delta[1]);
     let reach = super::combat::LUNGE + 0.00001;
-    if distance > reach + body.shape.turn_radius() + target.shape.turn_radius() {
+    let radius = target.parts.kind().map_or_else(
+        || f64::from(target.shape.turn_radius()),
+        heavens_physics::skeleton::radius,
+    );
+    if f64::from(distance) > f64::from(reach + body.shape.turn_radius()) + radius {
         return false;
     }
     let yaw = (-delta[0]).atan2(-delta[1]);
@@ -382,17 +459,7 @@ pub(super) fn within_lunge(body: &Body, target: &Body) -> bool {
         start,
         super::shape::scale(super::shape::forward(yaw), reach),
     );
-    first_contact(
-        &motion(body.shape, start, yaw, end, yaw),
-        &motion(
-            target.shape,
-            target.position,
-            target.yaw,
-            target.position,
-            target.yaw,
-        ),
-    )
-    .is_some()
+    super::weapons::attack_contact(&motion(body.shape, start, yaw, end, yaw), target).is_some()
 }
 
 // Intersect the segment with both slabs, including a graze at a corner.
@@ -457,15 +524,39 @@ pub(super) fn sweep_body(
     delta: Point,
 ) -> (Point, Option<u32>) {
     let destination = forced_destination(body, map, super::shape::add(body.position, delta));
+    if ground_clear(
+        body.shape,
+        body.yaw,
+        body.position,
+        destination,
+        map,
+        entities,
+        body.owner,
+    ) == Some(true)
+    {
+        return (destination, None);
+    }
     let moving = motion(body.shape, body.position, body.yaw, destination, body.yaw);
+    let (time, id) = body_limit(body, map, entities, destination, &moving);
+    let pivot = moving.pose(&time.exact_value()).pivot;
+    (contact_position(body.position, &pivot), id)
+}
+
+fn body_limit(
+    body: &Body,
+    map: &Map,
+    entities: &Entities,
+    destination: Point,
+    moving: &Motion,
+) -> (Time, Option<u32>) {
     let mut first: Option<(Time, Option<u32>)> = None;
     let start = body.position;
     let reach = body.shape.turn_radius();
     for (id, other) in nearby_objects(map, entities, body.owner, start, destination, reach) {
-        let time = match first_entry(&moving, &other) {
+        let time = match first_entry(moving, &other) {
             Ok(Some(time)) => time,
             Ok(None) => {
-                let Some(t) = first_contact(&moving, &other) else {
+                let Some(t) = first_contact(moving, &other) else {
                     continue;
                 };
                 if t == Time::at(0.into()) {
@@ -473,16 +564,13 @@ pub(super) fn sweep_body(
                 }
                 t
             }
-            Err(_) => return (body.position, None),
+            Err(_) => return (Time::at(0.into()), None),
         };
         if first.as_ref().is_none_or(|(current, _)| time < *current) {
             first = Some((time, id));
         }
     }
-    first.map_or((destination, None), |(time, id)| {
-        let pivot = moving.pose(&time.exact_value()).pivot;
-        (contact_position(body.position, &pivot), id)
-    })
+    first.unwrap_or_else(|| (Time::at(1.into()), None))
 }
 
 // Search in XZ first. Walls precede actors so they win ties at the same time.
@@ -500,15 +588,71 @@ fn nearby_objects<'a>(
         .chain(nearby(entities, ignore, start, end, reach).map(|(id, actor)| (Some(id), actor)))
 }
 
-// Compare exact times across the whole tick. min_by keeps the first object on a tie.
-pub(super) fn first_box_contact<T>(
+pub(super) struct LungeHit {
+    pub target: u32,
+    pub parts: Vec<usize>,
+}
+
+// The collision hull limits displacement. Only a hit on an attached part
+// can deal damage, including a limb protruding beyond that hull.
+pub(super) fn lunge(
+    body: &Body,
+    map: &Map,
+    entities: &Entities,
+    delta: Point,
+) -> (Point, Option<LungeHit>) {
+    let destination = forced_destination(body, map, super::shape::add(body.position, delta));
+    let moving = motion(body.shape, body.position, body.yaw, destination, body.yaw);
+    let (limit, blocker) = body_limit(body, map, entities, destination, &moving);
+    let position = contact_position(body.position, &moving.pose(&limit.exact_value()).pivot);
+    let Some((time, Some(hit))) = attack_contact(map, entities, body.owner, &moving) else {
+        return (position, None);
+    };
+    if time <= limit {
+        return (
+            contact_position(body.position, &moving.pose(&time.exact_value()).pivot),
+            Some(hit),
+        );
+    }
+    // The first blocking actor can have a gap between its movement hull
+    // and its nearest part. The strike can reach that part without moving
+    // the attacker through the hull or striking a second actor behind it.
+    (position, (blocker == Some(hit.target)).then_some(hit))
+}
+
+// A wall wins an exact tie. Actor order only resolves ties between separate
+// targets of a single projectile or lunge. Tied parts of one actor all count.
+fn attack_contact(
+    map: &Map,
+    entities: &Entities,
+    ignore: Option<u32>,
     moving: &Motion,
-    objects: impl Iterator<Item = (T, Motion)>,
-) -> Option<(Time, T)> {
-    objects
-        .filter(|(_, hitbox)| moving.may_overlap(hitbox))
-        .filter_map(|(object, hitbox)| first_contact(moving, &hitbox).map(|time| (time, object)))
-        .min_by(|a, b| a.0.cmp(&b.0))
+) -> Option<(Time, Option<LungeHit>)> {
+    let mut first = map
+        .obstacles
+        .iter()
+        .filter_map(|wall| {
+            let wall = obstacle_motion(wall);
+            moving
+                .may_overlap(&wall)
+                .then(|| first_contact(moving, &wall))
+                .flatten()
+        })
+        .min()
+        .map(|time| (time, None));
+    for (&target, entity) in entities {
+        let body = entity.body();
+        if Some(target) == ignore || body.combat.health.hp == 0 {
+            continue;
+        }
+        let Some((time, parts)) = super::weapons::attack_contact(moving, body) else {
+            continue;
+        };
+        if first.as_ref().is_none_or(|(earliest, _)| time < *earliest) {
+            first = Some((time, Some(LungeHit { target, parts })));
+        }
+    }
+    first
 }
 
 const PROJECTILE_HALF_SIZE: f64 = 0.01;
@@ -531,6 +675,7 @@ fn projectile_hitbox(from: [f32; 3], to: [f32; 3]) -> Motion {
 pub(super) struct ProjectileContact {
     pub fraction: f32,
     pub target: Option<u32>,
+    pub parts: Vec<usize>,
     pub surface: ImpactSurface,
 }
 
@@ -539,6 +684,7 @@ fn boundary_contact(map: &Map, from: [f32; 3], to: [f32; 3]) -> Option<Projectil
     let mut first = (to[1] <= 0. && from[1] > 0.).then(|| ProjectileContact {
         fraction: from[1] / (from[1] - to[1]),
         target: None,
+        parts: Vec::new(),
         surface: ImpactSurface::Ground,
     });
     for axis in [0, 2] {
@@ -556,6 +702,7 @@ fn boundary_contact(map: &Map, from: [f32; 3], to: [f32; 3]) -> Option<Projectil
             first = Some(ProjectileContact {
                 fraction,
                 target: None,
+                parts: Vec::new(),
                 surface: ImpactSurface::Edge,
             });
         }
@@ -571,30 +718,23 @@ pub(super) fn projectile_contact(
     from: [f32; 3],
     to: [f32; 3],
 ) -> Option<ProjectileContact> {
-    let objects = nearby_objects(
-        map,
-        entities,
-        Some(source),
-        [from[0], from[2]],
-        [to[0], to[2]],
-        PROJECTILE_HALF_SIZE as f32,
-    );
     let hitbox = projectile_hitbox(from, to);
     let boundary = boundary_contact(map, from, to);
-    if let Some((time, target)) = first_box_contact(&hitbox, objects) {
+    if let Some((time, hit)) = attack_contact(map, entities, Some(source), &hitbox) {
         let fraction = time.exact_value().sample() as f32;
         if boundary
             .as_ref()
             .is_none_or(|edge| fraction < edge.fraction)
         {
+            let (target, parts, surface) = hit
+                .map_or((None, Vec::new(), ImpactSurface::Obstacle), |hit| {
+                    (Some(hit.target), hit.parts, ImpactSurface::Entity)
+                });
             return Some(ProjectileContact {
                 fraction,
                 target,
-                surface: if target.is_some() {
-                    ImpactSurface::Entity
-                } else {
-                    ImpactSurface::Obstacle
-                },
+                parts,
+                surface,
             });
         }
     }

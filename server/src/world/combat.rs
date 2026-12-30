@@ -396,6 +396,8 @@ impl Npc {
             .is_some_and(|required| character.class != required)
         {
             Some("class_required")
+        } else if !healing && !self.body.parts.can_attack() {
+            Some("blocked")
         } else if spell && moving {
             Some("moving")
         } else if spell && !equipment.has(Gear::Book) && !equipment.has(Gear::Wand) {
@@ -628,13 +630,15 @@ impl Instance {
             attached: None,
             position: std::array::from_fn(|i| from[i] + (to[i] - from[i]) * fraction),
             tick: self.tick,
-            target_id: contact.and_then(|hit| hit.target),
+            target_id: contact.as_ref().and_then(|hit| hit.target),
             result: "miss",
             amount: 0,
             critical: false,
         };
-        if let Some(target) = impact.target_id {
-            self.resolve_projectile_hit(&projectile, target, &mut impact);
+        if let Some(hit) = contact {
+            if let Some(target) = hit.target {
+                self.resolve_projectile_hit(&projectile, target, &hit.parts, &mut impact);
+            }
         }
         let event = self.record_event(
             projectile.source,
@@ -668,6 +672,7 @@ impl Instance {
         &mut self,
         projectile: &Projectile,
         id: u32,
+        parts: &[usize],
         impact: &mut ProjectileImpact,
     ) {
         let target = &self.entities[&id];
@@ -686,12 +691,13 @@ impl Instance {
         let direction = [projectile.velocity[0], projectile.velocity[2]];
         impact.result = "hit";
         impact.critical = projectile.critical || dot(direction, forward(body.yaw)) > 0.;
-        impact.amount = self.resolve_hit(
+        impact.amount = self.resolve_part_hit(
             projectile.source,
             id,
             projectile.strike.damage,
             impact.critical,
             projectile.strike.hits,
+            parts,
         );
     }
 
@@ -834,8 +840,10 @@ impl Instance {
             let target = self.entities.get_mut(&other).unwrap().body_mut();
             let max_hp = target.derived().unwrap().max_hp;
             let hp = &mut target.combat.health.hp;
-            let restored = (max_hp - *hp).min(strike.damage.power as u32);
+            let power = strike.damage.power as u32;
+            let restored = (max_hp - *hp).min(power);
             *hp += restored;
+            target.parts.heal(max_hp, power);
             self.record_event(id, strike, animation.tick, "healed", Some(other))
                 .amount = restored;
             self.entities
@@ -858,6 +866,16 @@ impl Instance {
     }
 
     pub(super) fn knockback(&mut self, id: u32, direction: Point, distance: f32) {
+        self.knockback_with(id, direction, distance, |_, _| true);
+    }
+
+    pub(super) fn knockback_with(
+        &mut self,
+        id: u32,
+        direction: Point,
+        distance: f32,
+        allows_push: impl FnOnce(&Map, Point) -> bool,
+    ) {
         let length = direction[0].hypot(direction[1]);
         let target = &self.entities[&id];
         let body = target.body();
@@ -865,6 +883,7 @@ impl Instance {
             || distance <= 0.
             || target.kind().practice()
             || body.immobilized
+            || body.parts.movement_scale() == 0.
             || body.combat.health.hp == 0
         {
             return;
@@ -872,7 +891,13 @@ impl Instance {
         let delta = scale(direction, distance / length);
         let mut entity = self.entities.remove(&id).unwrap();
         let body = entity.body_mut();
-        body.move_to(body.sweep(&self.map, &self.entities, delta).0);
+        let position = body.sweep(&self.map, &self.entities, delta).0;
+        if position != body.position
+            && allows_push(&self.map, position)
+            && body.combat.weapon.shift_after_push(position, &self.map)
+        {
+            body.move_to(position);
+        }
         body.combat.pushed_until = self.tick + PUSH_DELAY;
         entity.on_pushed();
         self.entities.insert(id, entity);
@@ -917,7 +942,12 @@ impl Instance {
             } else {
                 -LUNGE * 0.5
             };
-            let (position, hit) = body.sweep(&self.map, &self.entities, scale(direction, distance));
+            let delta = scale(direction, distance);
+            let (position, hit) = if phase == 0 {
+                super::physics::lunge(body, &self.map, &self.entities, delta)
+            } else {
+                (body.sweep(&self.map, &self.entities, delta).0, None)
+            };
             body.move_to(position);
             if phase >= 3 {
                 body.combat.lunge = None;
@@ -926,9 +956,10 @@ impl Instance {
             if phase != 0 {
                 continue;
             }
-            let Some(target) = hit else {
+            let Some(hit) = hit else {
                 continue;
             };
+            let target = hit.target;
             let victim = &self.entities[&target];
             if !self.entities[&id].can_target(victim.as_ref())
                 || self.map.safe(victim.body().position)
@@ -942,7 +973,7 @@ impl Instance {
                 .strength
                 .saturating_sub(victim.body().stats.strength);
             let strike = Strike::monster_melee();
-            let dealt = self.resolve_hit(id, target, strike.damage, critical, 1);
+            let dealt = self.resolve_part_hit(id, target, strike.damage, critical, 1, &hit.parts);
             let event = self.record_event(id, strike, self.tick, "hit", Some(target));
             event.amount = dealt;
             event.critical = critical;
@@ -952,13 +983,14 @@ impl Instance {
         }
     }
 
-    pub(super) fn resolve_hit(
+    pub(super) fn resolve_part_hit(
         &mut self,
         source: u32,
         target: u32,
         damage: Damage,
         critical: bool,
         multiplier: u8,
+        parts: &[usize],
     ) -> u32 {
         let body = self.entities[&target].body();
         if self.map.safe(body.position) && !self.entities[&target].kind().practice() {
@@ -967,17 +999,29 @@ impl Instance {
         let amount = damage
             .resolve(body.derived(), body.resistances, critical)
             .saturating_mul(u32::from(multiplier));
-        let dealt = self
-            .entities
-            .get_mut(&target)
-            .unwrap()
-            .damage(source, amount, self.tick);
+        let entity = self.entities.get_mut(&target).unwrap();
+        let body = entity.body_mut();
+        let alive = body.combat.health.hp > 0;
+        let parts = body.parts.damage(parts, amount);
+        if body.parts.movement_scale() == 0. {
+            body.movement = None;
+        }
+        if !body.parts.can_attack() {
+            body.combat.cancel_attack();
+            body.draw = None;
+        }
+        let dealt = if alive {
+            entity.damage(source, amount, self.tick)
+        } else {
+            0
+        };
         self.hits.push_back(CombatHit {
             tick: self.tick,
             source_id: source,
             target_id: target,
             amount: dealt,
             critical,
+            parts,
         });
         if dealt > 0
             && self.entities[&source].kind() == EntityKind::Adventurer
@@ -994,7 +1038,7 @@ impl Instance {
                     .insert(other, self.tick + 100);
             }
         }
-        if self.entities[&target].body().combat.health.hp == 0 {
+        if alive && self.entities[&target].body().combat.health.hp == 0 {
             self.end_conversation(target);
             if matches!(
                 self.entities[&target].kind(),
@@ -1039,5 +1083,132 @@ impl Instance {
             character.gold +=
                 u64::from(gold / count + if member == killer { gold % count } else { 0 });
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn encounter() -> (Instance, u32) {
+        let definition =
+            serde_json::from_str(include_str!("../../../resources/instances/encounter.json"))
+                .unwrap();
+        let mut world = Instance::new(
+            definition,
+            include_bytes!("../../../resources/maps/test_world/test_world.json"),
+        )
+        .unwrap();
+        let id = world.login().unwrap();
+        world.entities.get_mut(&id).unwrap().body_mut().position = [-20., -4.3];
+        (world, id)
+    }
+
+    #[test]
+    fn one_hit_damages_actor_once_and_each_part_once() {
+        let (mut world, id) = encounter();
+        let damage = Damage {
+            kind: DamageType::Blunt,
+            power: 20.,
+        };
+        let dealt = world.resolve_part_hit(2, id, damage, false, 2, &[2, 2, 4]);
+        let body = world.entities[&id].body();
+        assert_eq!(dealt, 40);
+        assert_eq!(body.combat.health.hp, 60);
+        assert_eq!(world.hits.len(), 1);
+        assert_eq!(world.hits[0].parts, ["left_arm", "left_leg"]);
+        assert!(!body.parts.can_attack());
+        assert_eq!(body.parts.movement_scale(), 0.5);
+        world.act(id, Input::Attack(Attack::Melee(None)));
+        let body = world.entities[&id].body();
+        assert_eq!(body.combat.stamina, 100);
+        assert!(!body.combat.weapon.active());
+    }
+
+    #[test]
+    fn mend_works_at_full_actor_hp_and_revival_restores_all_parts() {
+        let (mut world, id) = encounter();
+        let body = world.entities.get_mut(&id).unwrap().body_mut();
+        body.parts.damage(&[2, 4], 40);
+        world.act(
+            id,
+            Input::Attack(Attack::Spell {
+                kind: AttackKind::Mend,
+                pitch: 0.,
+                started_at_ms: 1,
+                duration_ms: 100,
+            }),
+        );
+        let body = world.entities.get_mut(&id).unwrap().body_mut();
+        assert_eq!(body.combat.health.hp, 100);
+        assert_eq!(body.parts.snapshot(100)[2].hp, 30);
+        assert_eq!(body.parts.snapshot(100)[4].hp, 0);
+        body.revive();
+        assert!(body
+            .parts
+            .snapshot(100)
+            .iter()
+            .all(|part| part.hp == part.max_hp));
+    }
+
+    #[test]
+    fn a_guard_reaches_a_stationary_leg_without_entering_the_movement_collider() {
+        let (mut world, id) = encounter();
+        world.entities.get_mut(&2).unwrap().body_mut().yaw = std::f32::consts::PI;
+        world.begin_lunge(2, Strike::monster_melee());
+        world.advance_lunges();
+        assert_eq!(world.hits[0].target_id, id);
+        assert!(!world.hits[0].parts.is_empty());
+        let guard = world.entities[&2].body();
+        let victim = world.entities[&id].body();
+        assert!(super::super::entity::distance(guard.position, victim.position) >= 0.64);
+    }
+
+    #[test]
+    fn projectile_and_lunge_damage_the_contacted_parts() {
+        let (mut world, id) = encounter();
+        world.advance_projectile(Projectile {
+            id: 1,
+            source: 2,
+            strike: Strike {
+                name: "ranged",
+                damage: Damage {
+                    kind: DamageType::Piercing,
+                    power: 10.,
+                },
+                hits: 2,
+                projectile: true,
+                ..Strike::monster_melee()
+            },
+            origin: [-20., 1.65, -5.],
+            position: [-20., 1.65, -5.],
+            velocity: [0., 0., 20.],
+            remaining: 0.1,
+            critical: false,
+            practice_only: false,
+            launched: 0,
+        });
+        assert_eq!(world.hits[0].parts, ["head"]);
+        let impact = world.combat_events.back().unwrap();
+        assert!(matches!(impact.surface, Some(ImpactSurface::Entity)));
+        assert_eq!(impact.projectile_id, Some(1));
+        assert_eq!(impact.amount, world.hits[0].amount);
+        let body = world.entities[&id].body();
+        assert_eq!(body.parts.snapshot(100)[1].hp, 50 - world.hits[0].amount);
+        // A running foot reaches beyond the movement collider.
+        let body = world.entities.get_mut(&id).unwrap().body_mut();
+        body.yaw = std::f32::consts::PI;
+        body.travel = std::f64::consts::PI / 5.;
+        body.travel_speed = 3.;
+        world.entities.get_mut(&2).unwrap().body_mut().yaw = std::f32::consts::PI;
+        world.begin_lunge(2, Strike::monster_melee());
+        world.advance_lunges();
+        assert_eq!(world.hits[1].target_id, id);
+        assert_eq!(world.hits[1].parts, ["left_leg"]);
+        let body = world.entities[&id].body();
+        assert_eq!(
+            body.combat.health.hp,
+            100 - world.hits[0].amount - world.hits[1].amount
+        );
     }
 }

@@ -4,7 +4,7 @@ use crate::world::{
 };
 use serde::{Deserialize, Serialize};
 
-pub const VERSION: u32 = 8;
+pub const VERSION: u32 = 10;
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -221,6 +221,14 @@ pub struct BowDraw {
 }
 
 #[derive(Clone, Debug, Serialize)]
+pub struct PartState {
+    pub name: &'static str,
+    pub hp: u32,
+    pub max_hp: u32,
+    pub on_zero: heavens_physics::skeleton::Response,
+}
+
+#[derive(Clone, Debug, Serialize)]
 pub struct EntityState {
     pub id: u32,
     pub alias: String,
@@ -240,6 +248,9 @@ pub struct EntityState {
     pub safe_zone: bool,
     pub hp: u32,
     pub max_hp: u32,
+    pub parts: Vec<PartState>,
+    pub movement_scale: f32,
+    pub can_attack: bool,
     pub respawn_ticks: u64,
     pub last_hit_tick: Option<u64>,
     pub body_height: f32,
@@ -317,6 +328,7 @@ pub struct CombatHit {
     pub target_id: u32,
     pub amount: u32,
     pub critical: bool,
+    pub parts: Vec<&'static str>,
 }
 
 #[derive(Clone, Debug, Serialize)]

@@ -2,6 +2,7 @@ use super::{
     combat::{Combat, Strike, PLAYER_HP},
     control::ControlZone,
     damage::Resistances,
+    parts::Parts,
     physics,
     rpg::{Character, Derived},
     shape::{Footprint, Shape},
@@ -100,9 +101,11 @@ pub(super) trait Entity: Send {
         match input {
             Input::Draw(_, draw) => {
                 if let Some(draw) = draw {
-                    if body.character.as_ref().is_some_and(|character| {
-                        character.change.is_none() && character.equipment.bow().is_some()
-                    }) {
+                    if body.parts.can_attack()
+                        && body.character.as_ref().is_some_and(|character| {
+                            character.change.is_none() && character.equipment.bow().is_some()
+                        })
+                    {
                         let started = body.draw.map_or(tick, |(started, _)| started);
                         body.draw = Some((started, draw));
                     }
@@ -111,7 +114,7 @@ pub(super) trait Entity: Send {
                 }
             }
             Input::Move(forward, strafe) => {
-                if !body.immobilized {
+                if !body.immobilized && body.parts.movement_scale() > 0. {
                     body.movement = Some((forward, strafe, tick));
                 }
             }
@@ -193,6 +196,7 @@ pub(super) struct Body {
     pub spawn: [f32; 2],
     pub yaw: f32,
     pub combat: Combat,
+    pub parts: Parts,
     pub immobilized: bool,
     pub movement: Option<(f32, f32, u64)>,
     pub(super) draw: Option<(u64, BowDraw)>,
@@ -226,7 +230,7 @@ impl Body {
         }
         let length = forward.hypot(strafe).max(1.0);
         let (sin, cos) = self.yaw.sin_cos();
-        let scale = self.speed * DT / length;
+        let scale = self.speed * self.parts.movement_scale() * DT / length;
         [
             (-sin * forward + cos * strafe) * scale,
             (-cos * forward - sin * strafe) * scale,
@@ -263,6 +267,7 @@ impl Body {
             position: placement.position,
             spawn: placement.position,
             yaw: placement.angle,
+            parts: Parts::new(placement.item, combat.health.hp),
             combat,
             immobilized: false,
             movement: None,
@@ -284,6 +289,7 @@ impl Body {
         self.travel_speed = 0.;
         self.draw = None;
         self.combat = Combat::new(self.max_hp());
+        self.parts.restore(self.combat.health.hp);
         if let Some(stats) = self.derived() {
             self.combat.stamina = stats.max_stamina;
             self.combat.mana = stats.max_mana;
@@ -293,6 +299,7 @@ impl Body {
     pub fn clamp_resources(&mut self) {
         if let Some(stats) = self.derived() {
             self.combat.health.hp = self.combat.health.hp.min(stats.max_hp);
+            self.parts.clamp(stats.max_hp);
             self.combat.stamina = self.combat.stamina.min(stats.max_stamina);
             self.combat.mana = self.combat.mana.min(stats.max_mana);
         }
@@ -383,19 +390,14 @@ impl Body {
 
     // Forced movement stops at contact and never slides along a wall.
     pub fn sweep(&self, map: &Map, others: &Entities, delta: [f32; 2]) -> ([f32; 2], Option<u32>) {
-        let (position, hit) = physics::sweep_body(self, map, others, delta);
-        if self.combat.weapon.allows_movement(map, position) {
-            (position, hit)
-        } else {
-            (self.position, None)
+        if self.parts.movement_scale() == 0. {
+            return (self.position, None);
         }
+        physics::sweep_body(self, map, others, delta)
     }
 
     fn walk(&self, map: &Map, others: &mut Entities, delta: [f32; 2]) -> [f32; 2] {
         let destination = super::shape::add(self.position, delta);
-        if !self.combat.weapon.allows_movement(map, destination) {
-            return self.position;
-        }
         if self.stats.strength == 0 || !self.can_occupy(map, destination) {
             return self.move_by(map, others, delta);
         }
@@ -410,7 +412,7 @@ impl Body {
                 }
                 let target = others[&id].body();
                 strength = strength.min(self.stats.strength.saturating_sub(target.stats.strength));
-                if strength == 0 || target.immobilized {
+                if strength == 0 || target.immobilized || target.parts.movement_scale() == 0. {
                     return self.move_by(map, others, delta);
                 }
                 let ratio = f32::from(strength) / (1. + f32::from(strength));
@@ -420,6 +422,10 @@ impl Body {
         }
         if group.is_empty() {
             return self.move_by(map, others, delta);
+        }
+        let destination = super::shape::add(self.position, step);
+        if !self.combat.weapon.allows_movement(map, destination) {
+            return self.position;
         }
         for id in &group {
             let target = others[id].body();
@@ -445,11 +451,16 @@ impl Body {
             target.move_to(super::shape::add(target.position, step));
             entity.on_pushed();
         }
-        super::shape::add(self.position, step)
+        destination
     }
 
     pub fn move_by(&self, map: &Map, others: &Entities, delta: [f32; 2]) -> [f32; 2] {
-        physics::move_body(self, map, others, delta)
+        let destination = physics::move_body(self, map, others, delta);
+        if self.combat.weapon.allows_movement(map, destination) {
+            destination
+        } else {
+            self.position
+        }
     }
 
     pub fn spawn_position(&self, map: &Map, others: &Entities) -> Option<[f32; 2]> {
@@ -602,6 +613,9 @@ impl Body {
             safe_zone: map.safe(self.position),
             hp: health.hp,
             max_hp: self.max_hp(),
+            parts: self.parts.snapshot(self.max_hp()),
+            movement_scale: self.parts.movement_scale(),
+            can_attack: health.hp > 0 && self.parts.can_attack(),
             resistances: self.resistances,
             character: self
                 .character

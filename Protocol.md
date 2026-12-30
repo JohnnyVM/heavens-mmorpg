@@ -1,4 +1,4 @@
-# Heavens Protocol v8
+# Heavens Protocol v10
 
 [Architecture](architecture.md) · [Server](server.md) · [Client](client.md)
 
@@ -8,8 +8,8 @@ Each portal serves a single world. `GET /portal` returns the world alias, entry 
 
 Send one JSON object per WebSocket text message. The server limits messages to 4096 bytes and allows 10 seconds for each handshake step.
 
-1. Send `{"type":"hello","version":8,"role":"player"}`. The roles `observer` and `superuser` require a matching `token` configured on the server.
-2. Receive `{"type":"welcome","version":8,"role":"player","tick_hz":10}`.
+1. Send `{"type":"hello","version":10,"role":"player"}`. The roles `observer` and `superuser` require a matching `token` configured on the server.
+2. Receive `{"type":"welcome","version":10,"role":"player","tick_hz":10}`.
 3. Send `{"type":"join_instance"}` to enter the default instance. Superusers and observers may specify `instance_id` within this world.
 4. Receive `{"type":"joined","instance_id":"village","npc_id":9}`. Observers receive a null ID and have read-only access.
 5. The server sends the latest snapshot and streams updates from the selected instance. Walking through a passage or reviving in town after a sewer defeat sends another `joined` on the same socket with the same NPC ID. Reset the snapshot revision and load the map named by the next snapshot. Revisions and ticks belong to each instance.
@@ -55,11 +55,11 @@ Each entity supplies `body_height`, `control_radius` in metres, `hostile_zones` 
 
 Each entity's `motion` gives cumulative ground travel in metres (`distance`), speed in metres per second (`speed`), the current bow `draw` or null, and signed equipment progress (`gear`). A negative value represents stowing and a positive value represents drawing the replacement. Zero represents rest or the start of a phase. The client uses this state and the weapon frame to evaluate the same skeleton pose as the server.
 
-The physics `outgoing` list names the actors whose outward sweeps succeeded this tick, including actors defeated later in the tick. Each nonempty list produces one diagnostic batch. The worker processes batches in order using the captured motion. A paused instance can publish new revisions as results arrive without advancing the simulation clock.
+Each entity's `parts` array lists the skeleton parts in definition order. Each part gives its `name`, independent `hp`, `max_hp` and configured `on_zero` response. Single-body actors have an empty array. A zero-HP part with `remove` disappears until revival. `movement_scale` is the server's injury multiplier for walking, before control-zone slowing. It is 0 for a stopped actor, 0.5 for one or more injured legs with `halve_speed` and 1 otherwise. `can_attack` indicates whether life and part health allow attacks before equipment, resources and cooldown checks.
 
-The physics `comparison` object reports the latest completed source `tick` and cumulative `submitted`, `completed` and `failed` batch counts. `pending` includes queued and running batches. `skipped` stays zero. `sweeps` counts completed comparisons, `candidates` counts possible targets and `evaluations` counts skeleton poses evaluated. `revisions` counts early reversals and newly blocked returns for the current tick.
+Each hit lists the distinct part names in `parts`. A single stroke applies the resolved damage once to the actor and once to each struck part, including on simultaneous contacts. The hit's `amount` is the actor HP lost, or the reported damage on a practice target. Single-body hits list no parts.
 
-`disagreements` counts sweeps with different earliest contacts or contact times. `causes` gives totals by cause and `differences` holds the latest 128 disagreements in chronological order. Each record gives the source `tick`, `attacker`, the single `live` contact or null and the `shadow` list of tied earliest contacts. Contacts identify the actor and part, blade or wall. `live_time` and `shadow_time` are fractions of the tick or null on a miss. `relation` compares the diagnostic time with live combat using exact contact ordering. The diagnostic result leaves combat unchanged.
+The physics `outgoing` list names the actors whose outward sweeps ran this tick, including actors defeated later in the tick. The `contacts` object gives per-tick counts of `sweeps`, possible actor `candidates`, evaluated skeleton poses (`evaluations`), early reversals and newly blocked returns (`revisions`) and opposing blade pairs (`clashes`). An actor can have a null weapon frame when a zero-HP response prevents attacks.
 
 The snapshot's `combat_events` list covers the current tick and the previous two ticks. Each entry has an instance-local `id`, a `tick`, the attack `kind`, `source_id`, `source_type`, `origin`, `position`, nullable `weapon` and arrow `strength`. Accepted melee attacks and lunges produce a `swing` event at animation start. Their contacts produce separate results when resolved. Rejected attacks produce no events.
 

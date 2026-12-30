@@ -13,7 +13,10 @@ mod wall;
 mod weapon;
 
 pub use arm::{Arm, ArmPose};
-pub use geometry::{contacts, first_contact, Contact, Motion, Pose, Quaternion, Vector};
+pub use geometry::{
+    clear_path, contacts, first_contact, first_contact_from, Contact, Motion, Pose, Quaternion,
+    Vector,
+};
 pub use scalar::Scalar;
 pub use time::Time;
 pub use wall::{first_entry, slide, ResolvedReturn, SlideResult, WallResponse};

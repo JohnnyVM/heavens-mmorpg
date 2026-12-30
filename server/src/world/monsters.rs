@@ -59,7 +59,10 @@ impl Monster {
     }
 
     fn melee(&mut self, tick: u64) -> Option<Strike> {
-        if self.body.combat.ready_at > tick || self.body.immobilized {
+        if self.body.combat.ready_at > tick
+            || self.body.immobilized
+            || !self.body.parts.can_attack()
+        {
             return None;
         }
         let agility = u64::from(self.body.stats.agility.saturating_sub(1));
@@ -68,7 +71,7 @@ impl Monster {
     }
 
     fn walk(&mut self, map: &Map, others: &Entities, destination: [f32; 2], speed: f32) {
-        if self.body.immobilized {
+        if self.body.immobilized || self.body.parts.movement_scale() == 0. {
             return;
         }
         let dx = destination[0] - self.body.position[0];

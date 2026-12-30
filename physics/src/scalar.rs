@@ -146,11 +146,8 @@ impl Scalar {
             Value::AtRoot { root, value } => return root.sign(value),
         };
         if b.is_zero() || a.is_zero() || a.is_positive() == b.is_positive() {
-            return if a.is_zero() {
-                b.cmp(&BigRational::zero())
-            } else {
-                a.cmp(&BigRational::zero())
-            };
+            let numerator = if a.is_zero() { b.numer() } else { a.numer() };
+            return numerator.sign().cmp(&num_bigint::Sign::NoSign);
         }
         // Only the ordering of a² and 3b² matters. Squaring the cross
         // products avoids reducing two large rational numbers.
@@ -176,12 +173,25 @@ impl Scalar {
 
 impl From<i64> for Scalar {
     fn from(value: i64) -> Self {
-        Self::ratio(value, 1)
+        Self(Value::Quadratic(
+            BigRational::from_integer(value.into()),
+            BigRational::zero(),
+        ))
     }
 }
 
 impl Ord for Scalar {
     fn cmp(&self, other: &Self) -> Ordering {
+        // Most projection bounds are ordinary rationals. Compare their
+        // numerators directly when possible, without reducing a difference.
+        if let (Value::Quadratic(a, b), Value::Quadratic(c, d)) = (&self.0, &other.0) {
+            if b.is_zero() && d.is_zero() {
+                if a.denom() == c.denom() {
+                    return a.numer().cmp(c.numer());
+                }
+                return (a.numer() * c.denom()).cmp(&(c.numer() * a.denom()));
+            }
+        }
         (self - other).sign()
     }
 }

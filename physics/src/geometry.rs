@@ -1,6 +1,7 @@
 use crate::polynomial::Poly;
 use crate::{Scalar, Time};
 use std::array;
+use std::sync::Arc;
 
 pub type Vector = [Scalar; 3];
 pub type Quaternion = [Scalar; 4];
@@ -21,6 +22,17 @@ pub struct Motion {
     offset: Vector,
     start: Pose,
     end: Pose,
+    // The endpoints describe the physical suffix, even if it starts
+    // partway through the tick. Bounds must never include extrapolation.
+    revision: Option<Arc<Revision>>,
+}
+
+#[derive(Clone, Debug)]
+struct Revision {
+    at: Time,
+    // Keep the unsampled trajectory for the shared boundary. Using its
+    // original SAT polynomials avoids introducing algebraic coefficients.
+    previous: Motion,
 }
 
 impl Motion {
@@ -34,7 +46,7 @@ impl Motion {
         (0..3).all(|axis| a[axis].0 <= b[axis].1 && b[axis].0 <= a[axis].1)
     }
 
-    fn bounds(&self) -> [(f64, f64); 3] {
+    pub fn bounds(&self) -> [(f64, f64); 3] {
         let normalize = |q: [f64; 4]| {
             let norm = q.into_iter().fold(0_f64, f64::hypot);
             q.map(|v| v / norm)
@@ -95,6 +107,111 @@ impl Motion {
             offset: std::array::from_fn(|_| 0.into()),
             start: pose(from),
             end: pose(to),
+            revision: None,
+        }
+    }
+
+    /// Translate the whole path, preserving its start on the tick clock.
+    pub fn translated(&self, displacement: &Vector) -> Self {
+        let mut shifted = self.clone();
+        for pose in [&mut shifted.start, &mut shifted.end] {
+            for (p, d) in pose.pivot.iter_mut().zip(displacement) {
+                *p = &*p + d;
+            }
+        }
+        if let Some(revision) = &mut shifted.revision {
+            let revision = Arc::make_mut(revision);
+            revision.previous = revision.previous.translated(displacement);
+        }
+        shifted
+    }
+
+    /// Start a replacement path at the current pose, aiming at the new
+    /// endpoint over the remaining fraction of this tick.
+    pub fn retarget(&self, at: &Time, end: &Motion) -> Self {
+        let mut end = end.end.clone();
+        if self.end.pivot == end.pivot
+            && (self.end.rotation == end.rotation
+                || self
+                    .end
+                    .rotation
+                    .iter()
+                    .zip(&end.rotation)
+                    .all(|(a, b)| *a == -b))
+        {
+            return self.clone();
+        }
+        let start = self.sample_pose(at);
+        if *at == Time::at(1.into()) {
+            end = start.clone();
+        } else if start
+            .rotation
+            .iter()
+            .zip(&end.rotation)
+            .fold(Scalar::from(0), |sum, (a, b)| &sum + &(a * b))
+            .sign()
+            .is_lt()
+        {
+            end.rotation = end.rotation.map(|q| -&q);
+        }
+        Self {
+            start,
+            end,
+            revision: Some(Arc::new(Revision {
+                at: at.clone(),
+                previous: self.before(at).clone(),
+            })),
+            ..self.clone()
+        }
+    }
+
+    fn origin(&self) -> Option<&Time> {
+        self.revision.as_ref().map(|revision| &revision.at)
+    }
+
+    /// Whether the current trajectory starts with a revision at this instant.
+    pub fn revised_at(&self, time: &Time) -> bool {
+        self.origin() == Some(time)
+    }
+
+    fn before(&self, at: &Time) -> &Self {
+        match &self.revision {
+            Some(revision) if revision.at == *at => &revision.previous,
+            _ => self,
+        }
+    }
+
+    fn local_time(&self, t: &Scalar) -> Scalar {
+        let Some(origin) = self.origin() else {
+            return t.clone();
+        };
+        let start = origin.exact_value();
+        if t <= &start {
+            0.into()
+        } else if *t == Scalar::from(1) {
+            1.into()
+        } else {
+            &(t - &start) / &(&Scalar::from(1) - &start)
+        }
+    }
+
+    // A replacement path starts from a sampled joint pose. Its origin
+    // and all contacts still use the exact tick clock.
+    fn sample_pose(&self, at: &Time) -> Pose {
+        if self.stationary() || self.origin() == Some(at) || at.is_start() {
+            return self.start.clone();
+        }
+        if *at == Time::at(1.into()) {
+            return self.end.clone();
+        }
+        self.interpolate(&at.pose_fraction(self.origin()))
+    }
+
+    fn suffix(&self, start: &Time) -> Self {
+        Self {
+            start: self.sample_pose(start),
+            revision: None,
+            ..self.clone()
         }
     }
 
@@ -179,12 +296,18 @@ impl Motion {
             offset,
             start,
             end,
+            revision: None,
         })
     }
 
     /// Evaluate an exact pose in the coefficient field. A root outside
     /// that field must remain symbolic rather than being rounded here.
     pub fn pose(&self, t: &Scalar) -> Pose {
+        let t = self.local_time(t);
+        self.interpolate(&t)
+    }
+
+    fn interpolate(&self, t: &Scalar) -> Pose {
         let lerp = |a: &Scalar, b: &Scalar| a + &(&(b - a) * t);
         Pose {
             pivot: array::from_fn(|i| lerp(&self.start.pivot[i], &self.end.pivot[i])),
@@ -197,9 +320,10 @@ impl Motion {
     }
 
     pub(crate) fn point(&self, offset: &Vector, t: &Scalar) -> Vector {
+        let t = self.local_time(t);
         let shape = Shape::at_offset(self, offset);
-        let denominator = shape.denominator.value(t);
-        shape.center.map(|p| &p.value(t) / &denominator)
+        let denominator = shape.denominator.value(&t);
+        shape.center.map(|p| &p.value(&t) / &denominator)
     }
 }
 
@@ -343,6 +467,13 @@ impl Projection {
             });
             return self.distance.constant_term().abs().cmp(&support);
         }
+        if let Some(t) = time.explicit() {
+            let support = self
+                .support
+                .iter()
+                .fold(Scalar::from(0), |sum, term| &sum + &term.value(t).abs());
+            return self.distance.value(t).abs().cmp(&support);
+        }
         let gap = self.gap(|p| time.sign(p));
         time.sign(&gap)
     }
@@ -395,19 +526,24 @@ impl Projection {
             .fold(absolute(&self.distance), |d, p| d.sub(&absolute(p)))
     }
 
-    fn candidates(&self, times: &mut Vec<Time>) {
-        // Between consecutive zeros of the projected terms their signs
-        // are fixed. Solve the resulting polynomial, including tangencies.
-        let mut cuts = vec![Time::at(0.into()), Time::at(1.into())];
+    fn term_cuts(&self, start: Time) -> Vec<Time> {
+        let mut cuts = vec![start.clone(), Time::at(1.into())];
         for term in std::iter::once(&self.distance).chain(&self.support) {
             // A weak sign on the whole interval excludes interior roots
             // unless the term vanishes identically.
             if term.unit_sign().is_none() {
-                cuts.extend(Time::roots(term));
+                cuts.extend(Time::roots(term).into_iter().filter(|t| t > &start));
             }
         }
         cuts.sort();
         cuts.dedup();
+        cuts
+    }
+
+    fn candidates(&self, times: &mut Vec<Time>) {
+        // Between consecutive zeros of the projected terms their signs
+        // are fixed. Solve the resulting polynomial, including tangencies.
+        let cuts = self.term_cuts(Time::at(0.into()));
         for pair in cuts.windows(2) {
             let sample = pair[0].between(&pair[1]);
             let gap = self.gap(|p| p.value(&sample).sign());
@@ -419,9 +555,36 @@ impl Projection {
         }
         times.extend(cuts);
     }
+
+    fn next_touch(&self, after: &Time) -> Option<Time> {
+        // Between consecutive term zeros the signed gap is a polynomial.
+        // Its first zero is contact, including a tangency or a zero at
+        // the interval endpoint. No other roots need to be tested there.
+        let cuts = self.term_cuts(after.clone());
+        for pair in cuts.windows(2) {
+            let sample = pair[0].between(&pair[1]);
+            let gap = self.gap(|p| p.value(&sample).sign());
+            if let Some(hit) = Time::roots(&gap)
+                .into_iter()
+                .find(|t| pair[0] < *t && *t <= pair[1])
+            {
+                return Some(hit);
+            }
+        }
+        None
+    }
 }
 
 fn projections(a: &Motion, b: &Motion, returning: bool) -> Option<Vec<Projection>> {
+    project(a, b, returning, |_| true)
+}
+
+fn project(
+    a: &Motion,
+    b: &Motion,
+    returning: bool,
+    mut accept: impl FnMut(&Projection) -> bool,
+) -> Option<Vec<Projection>> {
     let first = Shape::at_offset(a, &a.offset);
     let second = Shape::at_offset(b, &b.offset);
     let upright = a.upright() && b.upright();
@@ -433,7 +596,12 @@ fn projections(a: &Motion, b: &Motion, returning: bool) -> Option<Vec<Projection
         match projection.bound() {
             std::cmp::Ordering::Greater => return false,
             std::cmp::Ordering::Less => (),
-            std::cmp::Ordering::Equal => result.push(projection),
+            std::cmp::Ordering::Equal => {
+                if !accept(&projection) {
+                    return false;
+                }
+                result.push(projection);
+            }
         }
         true
     };
@@ -556,28 +724,95 @@ fn candidates(axes: &[Projection]) -> Vec<Time> {
 
 /// Find the first intersection without solving the entire overlap interval.
 pub fn first_contact(a: &Motion, b: &Motion) -> Option<Time> {
-    let axes = projections(a, b, false)?;
-    first_touch(&axes)
+    first_contact_from(a, b, &Time::at(0.into()))
 }
 
-fn first_touch(axes: &[Projection]) -> Option<Time> {
-    let mut time = Time::at(0.into());
-    // A separating axis excludes all earlier contacts up to its next
-    // zero. Check the other axes there, isolating their roots only if
-    // they still separate the boxes.
-    let mut cuts = vec![None; axes.len()];
-    while let Some(i) = axes.iter().position(|axis| axis.gap_sign(&time).is_gt()) {
-        let times = cuts[i].get_or_insert_with(|| {
-            let mut times = Vec::new();
-            axes[i].candidates(&mut times);
-            times.sort();
-            times.dedup();
-            times
-        });
-        time = times
-            .iter()
-            .find(|t| **t > time && !axes[i].gap_sign(t).is_gt())?
-            .clone();
+/// Find the first intersection in the closed interval [start, 1] on the
+/// original motion timeline. Existing overlap counts as contact at start.
+pub fn first_contact_from(a: &Motion, b: &Motion, start: &Time) -> Option<Time> {
+    if start < &Time::at(0.into()) || start > &Time::at(1.into()) {
+        return None;
+    }
+    if let Some(origin) = a.origin().into_iter().chain(b.origin()).max() {
+        if start <= origin && touches_at_change(a.before(origin), b.before(origin), origin) {
+            return Some(origin.clone());
+        }
+        let a = a.suffix(origin);
+        let b = b.suffix(origin);
+        let local = start.within_suffix(origin);
+        let contact = first_touch(&a, &b, local.clone())?;
+        if contact == local {
+            return Some(start.max(origin).clone());
+        }
+        return Some(contact.on_suffix(origin));
+    }
+    first_touch(a, b, start.clone())
+}
+
+fn touches_at_change(a: &Motion, b: &Motion, at: &Time) -> bool {
+    let touches = |a: &Motion, b: &Motion, time: &Time| {
+        project(a, b, false, |axis| !axis.gap_sign(time).is_gt()).is_some()
+    };
+    // A previous suffix hit was solved on a common physical segment.
+    // Reuse exactly those coefficients and the isolated local root.
+    if let Some(origin) = a.origin().into_iter().chain(b.origin()).max() {
+        if let Some(local) = at.local_contact(origin) {
+            return touches(&a.suffix(origin), &b.suffix(origin), local);
+        }
+    }
+    match (a.origin(), b.origin()) {
+        (None, None) => touches(a, b, at),
+        (Some(t), Some(u)) if t == u => touches(a, b, &at.within_suffix(t)),
+        _ => {
+            // Different clocks: hold the later segment at its exact pose
+            // while evaluating the other trajectory on its own clock.
+            let (moving, fixed) = if a.origin() < b.origin() {
+                (a, b)
+            } else {
+                (b, a)
+            };
+            let mut fixed = fixed.clone();
+            fixed.start = fixed.pose(&at.exact_value());
+            fixed.end = fixed.start.clone();
+            let time = moving
+                .origin()
+                .map_or_else(|| at.clone(), |t| at.within_suffix(t));
+            touches(moving, &fixed, &time)
+        }
+    }
+}
+
+fn first_touch(a: &Motion, b: &Motion, mut time: Time) -> Option<Time> {
+    // A separating axis excludes contact from the current time until its
+    // next zero. Only isolate roots for axes that still separate the boxes.
+    let mut last = None;
+    let mut count = 0;
+    let axes = project(a, b, false, |axis| {
+        if axis.gap_sign(&time).is_gt() {
+            let Some(hit) = axis.next_touch(&time) else {
+                return false;
+            };
+            time = hit;
+            last = Some(count);
+        }
+        count += 1;
+        true
+    })?;
+    // Axes after the last advance were already checked at this time.
+    let Some(touching) = last else {
+        return Some(time);
+    };
+    finish_touch(&axes, time, Some(touching))
+}
+
+fn finish_touch(axes: &[Projection], mut time: Time, mut touching: Option<usize>) -> Option<Time> {
+    let mut limit = touching.unwrap_or(axes.len());
+    while let Some(i) =
+        (0..limit).find(|i| Some(*i) != touching && axes[*i].gap_sign(&time).is_gt())
+    {
+        time = axes[i].next_touch(&time)?;
+        touching = Some(i);
+        limit = axes.len();
     }
     Some(time)
 }
@@ -615,6 +850,19 @@ pub(crate) struct WallHit {
     pub normals: Vec<Vector>,
 }
 
+/// Test a return or translation without computing the impact time or normal
+/// when the final pose already proves that the path enters the obstacle.
+pub fn clear_path(body: &Motion, wall: &Motion) -> bool {
+    let Some(axes) = projections(body, wall, true) else {
+        return true;
+    };
+    let end = Time::at(1.into());
+    if axes.iter().all(|axis| axis.penetration(&end)) {
+        return false;
+    }
+    matches!(wall_entry(&axes, false), Ok(None))
+}
+
 /// A slash stops at first touch, including a graze. During return only
 /// entry into the interior blocks movement. Persistent face contact and
 /// separation are legal, even if a segment starts on the wall.
@@ -626,7 +874,11 @@ pub(crate) fn wall_hit(
     let Some(axes) = projections(body, wall, !outward) else {
         return Ok(None);
     };
-    let Some(first) = first_touch(&axes) else {
+    Ok(wall_entry(&axes, outward)?.map(|time| impact(&axes, time)))
+}
+
+fn wall_entry(axes: &[Projection], outward: bool) -> Result<Option<Time>, &'static str> {
+    let Some(first) = finish_touch(axes, Time::at(0.into()), None) else {
         return Ok(None);
     };
     let inside = |t: &Time| axes.iter().all(|axis| axis.penetration(t));
@@ -638,13 +890,13 @@ pub(crate) fn wall_hit(
         // Inspect the signs immediately to the right of zero before
         // isolating every possible contact for the rest of the segment.
         if axes.iter().all(|axis| axis.enters_at_start(&first)) {
-            return Ok(Some(impact(&axes, first)));
+            return Ok(Some(first));
         }
     } else if outward {
         // A fresh hit ends the slash even on a graze.
-        return Ok(Some(impact(&axes, first)));
+        return Ok(Some(first));
     }
-    let times = candidates(&axes);
+    let times = candidates(axes);
     let touches = |t: &Time| axes.iter().all(|axis| !axis.gap_sign(t).is_gt());
     for (i, time) in times.iter().enumerate() {
         if !touches(time) {
@@ -657,7 +909,7 @@ pub(crate) fn wall_hit(
         if !(entering || fresh) {
             continue;
         }
-        return Ok(Some(impact(&axes, time.clone())));
+        return Ok(Some(time.clone()));
     }
     Ok(None)
 }

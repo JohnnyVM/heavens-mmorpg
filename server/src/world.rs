@@ -5,6 +5,7 @@ pub mod damage;
 mod entity;
 mod monsters;
 mod orders;
+mod parts;
 mod party;
 mod physics;
 mod route;
@@ -256,7 +257,8 @@ pub struct Instance {
     combat_events: VecDeque<CombatEvent>,
     next_combat_event_id: u64,
     next_projectile_id: u64,
-    comparison: weapons::Comparisons,
+    contacts: weapons::ContactStats,
+    outgoing: Vec<u32>,
 }
 
 impl Instance {
@@ -290,7 +292,8 @@ impl Instance {
             combat_events: VecDeque::new(),
             next_combat_event_id: 1,
             next_projectile_id: 1,
-            comparison: weapons::Comparisons::default(),
+            contacts: weapons::ContactStats::default(),
+            outgoing: Vec::new(),
         };
         for placement in definition.elements {
             instance.create(placement, false)?;
@@ -710,22 +713,10 @@ impl Instance {
         Ok((json!({"queued":id}), false))
     }
 
-    pub(crate) fn has_pending_comparisons(&self) -> bool {
-        self.comparison.pending()
-    }
-
-    pub(crate) fn collect_comparisons(&mut self) -> bool {
-        self.comparison.collect()
-    }
-
     pub fn step(&mut self) {
-        let sweeping = self
-            .entities
-            .values()
-            .any(|e| e.body().combat.weapon.active());
         for entity in self.entities.values_mut() {
             let body = entity.body_mut();
-            body.motion_start = sweeping.then(|| body.skeleton_input());
+            body.motion_start = Some(body.skeleton_input());
             body.travel_speed = 0.;
         }
         for (id, input) in self.pending.take() {
@@ -1411,7 +1402,7 @@ mod tests {
     }
 
     #[test]
-    fn simultaneous_lethal_slashes_defeat_both_adventurers() {
+    fn earlier_lethal_contact_cancels_the_other_swing() {
         let (mut world, first) = encounter([-20., -1.]);
         world.entities.retain(|&id, _| id == first);
         let second = world.login().unwrap();
@@ -1431,9 +1422,14 @@ mod tests {
 
         advance(&mut world, 7);
         let frame = world.snapshot("test", true, 1);
-        assert_eq!(frame.hits.len(), 2);
-        assert_eq!(frame.hits[0].tick, frame.hits[1].tick);
-        assert!(frame.entities.iter().all(|actor| actor.hp == 0));
+        // The two strokes start together, but the arm poses give them
+        // different contact times. The defeated actor cannot hit later.
+        assert_eq!(frame.hits.len(), 1);
+        assert_eq!(
+            frame.entities.iter().filter(|actor| actor.hp == 0).count(),
+            1
+        );
+        assert_eq!(frame.hits[0].amount, 1);
     }
 
     #[test]

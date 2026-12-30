@@ -99,10 +99,10 @@ Physics reports every contact, including non-damaging surfaces and contacts with
 
 | Contact | Game engine response |
 | --- | --- |
-| Terrain | Always stops the weapon. Cancel preparation or immediately return from an outward swing. If an enemy is touched at the same instant, weapon rules determine damage. |
+| Terrain | Always stops the weapon. Cancel preparation or immediately return from an outward swing. For current weapons, simultaneous terrain contact prevents body damage. |
 | Sword guard against an enemy | Stop the outward swing and return without damage. Other weapons can define different responses for their surfaces. |
 | Outward hit on a body part | Continue through the part only if the weapon is a dash weapon **and** the hit kills that part. Otherwise stop and return. Terrain still blocks continuation. |
-| Weapon against weapon | Resolve both weapons together using both surfaces and all simultaneous contacts. During preparation either attack can continue or be canceled. |
+| Weapon against weapon | When two outward blades touch, both return. Neither deals damage at that instant. Preparation rules remain weapon-specific. |
 | Wielder or another actor | Decide the response from the weapon and phase, including during return. The grip attachment is allowed. |
 
 ```mermaid
@@ -121,7 +121,7 @@ flowchart TD
     Other --> Update
 ```
 
-The diagram shows the constraints on each weapon after the game engine considers the entire contact group. A clash can change both weapons' paths. A simultaneous terrain contact always blocks the affected weapon, even if the enemy takes damage.
+The diagram shows the constraints on each weapon after the game engine considers the entire contact group. A clash can change both weapons' paths. For current weapons a wall or opposing blade takes priority over a simultaneous body contact.
 
 ### Damage by part
 
@@ -149,7 +149,7 @@ The solver represents the return's starting pose with polynomials evaluated at t
 
 For a new path, the prototype samples the grip and orientation at contact as floating-point values. It uses those values as the new starting pose and solves the next path's contacts exactly from that input. The [two-segment arm solver](../physics/src/arm.rs) calculates the elbow and wrist from each sampled pose and reports unreachable grips.
 
-Every instance uses the box solver for movement, projectiles, lunges and [weapon sweeps](../server/src/world/weapons.rs). Each tick checks one piece of the outward arc against current actor and terrain boxes. The return retraces the recorded poses relative to the moving shoulder. The arena accepts a numeric `team` on scripted placements. A teammate stops the weapon without taking damage.
+Every instance uses the box solver for movement, projectiles, lunges and [weapon sweeps](../server/src/world/weapons.rs). Each tick checks one piece of the outward arc against moving skeleton parts, single-body targets, other outward blades and terrain. A stopped blade cannot clash later in the same tick. The return retraces the recorded poses relative to the moving shoulder. The arena accepts a numeric `team` on scripted placements. A teammate stops the weapon without taking damage.
 
 Run the same cases natively and in WebAssembly from the repository root with the [README toolchain](../README.md#start-natively-on-windows).
 

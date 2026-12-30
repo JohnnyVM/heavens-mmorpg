@@ -428,7 +428,8 @@ async function main(): Promise<void> {
                     timing('step', message.debug!.tick_ms);
                     const solves = physics.actors.flatMap(a => a.solve_ms === null ? [] : [a.solve_ms]);
                     if (solves.length) timing('solve', Math.max(...solves));
-                    pendingFrame = received;
+                    // Measure the oldest snapshot waiting for this frame.
+                    pendingFrame ??= received;
                 }
                 updateDebug();
             } else if (physics) {
@@ -646,7 +647,9 @@ async function main(): Promise<void> {
             forward: input.forward, strafe: input.strafe, yaw: input.yaw, draw,
         });
         cameras.update(dt, world.position(control.viewedId));
-        audio.update(cameras.camera, snapshot, lastSnapshotTime, draw?.strength ?? 0);
+        const drawing = draw && snapshot?.entities.some(entity =>
+            entity.id === snapshot?.controlled_id && entity.can_attack);
+        audio.update(cameras.camera, snapshot, lastSnapshotTime, drawing ? draw.strength : 0);
         try {
             world.renderDamage(cameras.camera);
             world.renderer.render(world.scene, cameras.camera);

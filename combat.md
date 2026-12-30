@@ -4,7 +4,7 @@ The Heavens server simulates combat at 10 ticks per second. One tick is 100 ms. 
 
 ## Bodies and movement
 
-Living actors use the same body dimensions for movement, melee, projectiles and lunges. The server represents each body as a solid box that turns with the actor. Weapons, antennae, thin legs and cosmetic animation lie outside the body. Defeated actors become passable. Practice targets stay fixed.
+Living actors use the dimensions below for movement. A melee weapon, projectile or lunge tests the attached hitboxes of a moving skeleton for damage. Adventurers and cockroaches have skeletons. Slimes and practice targets have a single body box. Defeated actors become passable. Practice targets stay fixed.
 
 | Actor | Width | Length | Height |
 | --- | ---: | ---: | ---: |
@@ -36,9 +36,11 @@ The player sees a ground arc for hostile zones and a Slowed indicator during ove
 
 ## Melee
 
-An accepted attack spends stamina and starts the cooldown. The slash locks its height and direction at input. The first tick prepares the weapon. The outward stroke covers 120° in six ticks and stops at the first contact with an actor or terrain. The return retraces the traveled arc. A new stroke requires both the cooldown and the return to finish.
+An accepted attack spends stamina and starts the cooldown. The slash locks its height and direction at input. The first tick prepares the weapon. The outward stroke covers 120° in six ticks and stops at the first contact with a part, another outward blade or terrain. Two touching blades both return. A wall or another blade blocks damage to a part touched at the same instant. The return retraces the traveled arc. A new stroke requires both the cooldown and the return to finish.
 
 The client aims at the torso of the enemy closest to the view center and clamps the height to the equipped weapon's reach. For low targets the blade pitches downward while the grip stays within arm reach. A wall stops the weapon. Heavy Strike uses the same sweep and multiplies damage by 1.75.
+
+The return starts at contact and uses the rest of that tick. It follows the moving shoulder and checks only solid map geometry. A returning weapon deals no damage and cannot clash. If terrain blocks the return, the weapon holds its last clear pose until the path opens.
 
 ## Knockback
 
@@ -52,11 +54,11 @@ A damaging physical hit pushes a surviving target **10 cm per point of effective
 | Longbow | 10 × draw fraction | 1 m at full draw |
 | Monster | Monster Strength minus target Strength, minimum 0 | 20 cm at a difference of 2 |
 
-Double Shot pushes once. A pushed monster delays ordinary pursuit for 300 ms. A strike during an attack moves the monster from its current position. It completes the remaining attack motion from there. Player hits resolve before monster lunges on the same tick.
+Double Shot pushes once. A pushed monster delays ordinary pursuit for 300 ms. After simultaneous melee contacts resolve, the server recalculates the remaining outward contacts for each displaced actor or changed arm. A reversal can create or prevent a later hit even when the wielder stands still. The actual displacement moves the actor's hitboxes and any active blade. A blocked push alone leaves the path unchanged. Player hits resolve before monster lunges on the same tick.
 
 ## Monster attack cycle
 
-Slimes and cockroaches attack without a warning. A monster locks its direction at the start. The lunge sweeps its entire body forward up to 50 cm and stops at first solid contact. It hits the first eligible opponent touched once. Equal or higher target Strength prevents the push. A sidestep or knockback can make the lunge miss.
+Slimes and cockroaches attack without a warning. A monster locks its direction at the start. The lunge sweeps its body forward up to 50 cm. The movement collider limits displacement. The strike can reach a part inside the first blocking actor's collider, within the full 50 cm reach. It hits the first eligible opponent touched once. Equal or higher target Strength prevents the push. A sidestep or knockback can make the lunge miss.
 
 | Phase | Duration | Movement |
 | --- | ---: | --- |
@@ -108,6 +110,10 @@ Weapon scaling uses attribute points above 1. Intelligence adds 1 damage per poi
 A hit from the rear half of a target guarantees a critical hit. Melee uses the attacker's relative position. Projectiles and lunges use the incoming direction at contact. Other hits use Luck as a percentage, limited to 1–100% for adventurers. A critical hit multiplies damage by 1.5 before defense.
 
 Physical defense is 0.5 per Vitality point above 1, plus 2 for a Warrior and 2 for armor. Magical defense is 0.5 per Intelligence point above 1. Subtract defense, apply the target's resistance percentage and round down. Damage can reach zero.
+
+One hit damages the actor once and applies the same resolved damage to each distinct part touched. Part HP is independent of actor HP. The [adventurer](resources/skeletons/adventurer.json) and [cockroach](resources/skeletons/cockroach.json) files specify maximum HP as a percentage of maximum actor HP, rounded up, and the response for each part.
+
+At zero HP, `stop` prevents movement and attacks. `block_attacks` and either disabled arm prevent weapon attacks. One or more legs with `halve_speed` halve walking speed once. A removed leg loses its hitbox until revival. Healing spells restore actor HP and one attached part, prioritizing disabled parts and then the lowest remaining HP percentage. Revival restores every part.
 
 Practice targets report damage without losing HP or awarding XP. Defeated adventurers revive after 5 seconds and monsters after 10 seconds. The last hit awards XP and gold. Living party members in the instance within 20 m share the reward, with the remainder going to the killer.
 
