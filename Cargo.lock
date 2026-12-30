@@ -210,11 +210,13 @@ dependencies = [
  "num-bigint",
  "num-rational",
  "num-traits",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
 name = "heavens-server"
-version = "0.0.0-beta5"
+version = "0.0.0-beta6"
 dependencies = [
  "axum",
  "heavens-physics",
@@ -227,6 +229,9 @@ dependencies = [
 [[package]]
 name = "heavens-world-display"
 version = "0.1.0"
+dependencies = [
+ "heavens-physics",
+]
 
 [[package]]
 name = "http"

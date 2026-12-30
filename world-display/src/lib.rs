@@ -1,5 +1,66 @@
-//! Presentation-only interpolation of authoritative entity transforms.
+//! Presentation of authoritative entity transforms and shared skeleton poses.
 //! The server remains the sole owner of gameplay state.
+
+use heavens_physics::skeleton::{self, Input, Kind};
+use std::cell::RefCell;
+
+thread_local! {
+    static BUFFER: RefCell<[f64; 128]> = const { RefCell::new([0.; 128]) };
+}
+
+/// Scratch storage owned by this WebAssembly instance. The caller writes
+/// root XYZ, yaw, shoulder, elbow, grip and blade WXYZ before each call.
+#[no_mangle]
+pub extern "C" fn pose_buffer() -> *mut f64 {
+    BUFFER.with(|buffer| buffer.borrow_mut().as_mut_ptr())
+}
+
+#[no_mangle]
+pub extern "C" fn pose(
+    kind: u32,
+    distance: f64,
+    speed: f64,
+    gear: f64,
+    strength: f64,
+    offset: f64,
+    pitch: f64,
+    bow: u32,
+    armed: u32,
+) {
+    BUFFER.with(|buffer| {
+        let mut values = buffer.borrow_mut();
+        let point = |index: usize| [values[index], values[index + 1], values[index + 2]];
+        let input = Input {
+            root: point(0),
+            yaw: values[3],
+            distance,
+            speed,
+            gear,
+            draw: [strength, offset, pitch],
+            bow: bow != 0,
+            weapon: (armed != 0).then(|| {
+                (
+                    point(4),
+                    point(7),
+                    point(10),
+                    values[13..17].try_into().unwrap(),
+                )
+            }),
+        };
+        let kind = if kind == 0 {
+            Kind::Adventurer
+        } else {
+            Kind::Cockroach
+        };
+        for (joint, output) in skeleton::pose(kind, input)
+            .iter()
+            .zip(values.chunks_exact_mut(7))
+        {
+            output[..3].copy_from_slice(&joint.position);
+            output[3..].copy_from_slice(&joint.rotation);
+        }
+    });
+}
 
 #[no_mangle]
 pub extern "C" fn display_blend(dt_seconds: f64) -> f64 {

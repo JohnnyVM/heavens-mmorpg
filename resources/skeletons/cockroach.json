@@ -1,0 +1,32 @@
+{
+  "parts": [
+    {
+      "name": "body", "max_hp_percent": 100, "on_zero": "stop",
+      "boxes": [{ "joint": 6, "offset": [0, 0.16, 0], "half": [0.21, 0.16, 0.38] }]
+    },
+    {
+      "name": "left_front", "max_hp_percent": 25, "on_zero": "remove",
+      "boxes": [{ "joint": 0, "offset": [-0.12, -0.08, -0.035], "half": [0.12, 0.08, 0.04] }]
+    },
+    {
+      "name": "left_middle", "max_hp_percent": 25, "on_zero": "remove",
+      "boxes": [{ "joint": 1, "offset": [-0.12, -0.08, 0], "half": [0.12, 0.08, 0.04] }]
+    },
+    {
+      "name": "left_back", "max_hp_percent": 25, "on_zero": "remove",
+      "boxes": [{ "joint": 2, "offset": [-0.12, -0.08, 0.035], "half": [0.12, 0.08, 0.04] }]
+    },
+    {
+      "name": "right_front", "max_hp_percent": 25, "on_zero": "remove",
+      "boxes": [{ "joint": 3, "offset": [0.12, -0.08, -0.035], "half": [0.12, 0.08, 0.04] }]
+    },
+    {
+      "name": "right_middle", "max_hp_percent": 25, "on_zero": "remove",
+      "boxes": [{ "joint": 4, "offset": [0.12, -0.08, 0], "half": [0.12, 0.08, 0.04] }]
+    },
+    {
+      "name": "right_back", "max_hp_percent": 25, "on_zero": "remove",
+      "boxes": [{ "joint": 5, "offset": [0.12, -0.08, 0.035], "half": [0.12, 0.08, 0.04] }]
+    }
+  ]
+}
