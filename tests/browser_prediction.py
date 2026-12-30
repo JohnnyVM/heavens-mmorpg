@@ -8,12 +8,6 @@ def run(page, url):
     messages, actor = start(page, url)
     canvas = page.locator("#viewport canvas")
     canvas.focus()
-    page.wait_for_function("document.querySelector('#metrics').textContent.includes('Position')")
-    page.mouse.move(500, 300)
-    page.mouse.down()
-    page.mouse.move(500, 550, steps=20)
-    page.mouse.up()
-    canvas.focus()
 
     def position():
         return entity(messages, actor)["position"]
@@ -28,6 +22,11 @@ def run(page, url):
         page.keyboard.up("w")
     wait_for(page, lambda: entity(messages, actor)["motion"]["speed"] == 0)
     assert 10 < position()[2] < 14
+    # Keep the look drag active until the strafe ends. Releasing it triggers
+    # a pointer-lock request, which resets held keys when the browser grants it.
+    page.mouse.move(500, 300)
+    page.mouse.down()
+    page.mouse.move(500, 550, steps=20)
     page.evaluate("performance.clearMarks('heavens:pose-correction')")
     page.keyboard.down("a")
     try:
@@ -42,6 +41,7 @@ def run(page, url):
         print(f"PASS: {len(corrections)} visible corrections while strafing into the wall.")
     finally:
         page.keyboard.up("a")
+        page.mouse.up()
 
 
 if __name__ == "__main__":
