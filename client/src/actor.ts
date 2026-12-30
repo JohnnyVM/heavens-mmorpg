@@ -1,6 +1,6 @@
 import * as THREE from 'three/webgpu';
 import type { EntityState, Equipment, PhysicsFrame } from './protocol';
-import { adventurerModel, hands, cockroachModel, slimeModel, dummyModel, bullseyeModel } from './models';
+import { armLength, createAdventurer, cockroachModel, slimeModel, dummyModel, bullseyeModel } from './models';
 
 const shadow = new THREE.MeshBasicMaterial({
     color: 0x1e2b27, transparent: true, opacity: 0.26, depthWrite: false,
@@ -9,6 +9,17 @@ const circle = new THREE.CircleGeometry(1, 32);
 const sides = [-1, 1];
 const down = new THREE.Vector3(0, -1, 0);
 const bladeAxis = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), -Math.PI / 2);
+
+// Joint positions are relative to the torso. Each segment points down in the bind pose.
+function poseLimb(shoulder: THREE.Object3D, elbow: THREE.Object3D, wrist: THREE.Object3D,
+    joint: THREE.Vector3, grip: THREE.Vector3) {
+    const upper = joint.clone().sub(shoulder.position);
+    elbow.position.set(0, -upper.length(), 0);
+    shoulder.quaternion.setFromUnitVectors(down, upper.normalize());
+    const lower = grip.clone().sub(joint).applyQuaternion(shoulder.quaternion.clone().invert());
+    wrist.position.set(0, -lower.length(), 0);
+    elbow.quaternion.setFromUnitVectors(down, lower.normalize());
+}
 
 function fitWeapon(hand: THREE.Object3D, frame: PhysicsFrame) {
     const [width, thickness, length] = frame.blade.half;
@@ -20,14 +31,12 @@ function fitWeapon(hand: THREE.Object3D, frame: PhysicsFrame) {
     // The model's long axis is +Y. The server's blade points along -Z.
     surface.scale.set(2 * width / x, 2 * length / y, 2 * thickness / z);
     const center = new THREE.Vector3().fromArray(surface.userData.center).multiply(surface.scale);
+    // Keep the guard at the grip and fit only the striking surface to the box.
+    surface.position.copy(center).negate();
+    surface.position.y += length;
     if (weapon) {
-        // The guard sits at the grip. Only the striking surface spans the box.
-        weapon.position.set(-center.x, length - center.y - surface.position.y, -center.z);
         fingers.position.set(0, 0, 0);
         fingers.scale.setScalar(1);
-    } else {
-        fingers.position.copy(center).negate();
-        fingers.position.y += length;
     }
 }
 
@@ -37,7 +46,10 @@ export class Actor {
     yaw: number;
     readonly body: THREE.Group;
     private readonly shade = new THREE.Mesh(circle, shadow);
+    private readonly skeleton?: THREE.Skeleton;
     private readonly torso?: THREE.Object3D;
+    private readonly bodySurface?: THREE.Object3D;
+    private readonly armor?: THREE.Object3D;
     private readonly arms: THREE.Object3D[] = [];
     private readonly elbows: THREE.Object3D[] = [];
     private readonly knees: THREE.Object3D[] = [];
@@ -64,8 +76,14 @@ export class Actor {
         this.root.position.copy(this.target);
         this.root.rotation.y = this.yaw = state.yaw;
         const model = state.type === 'dummy' ? dummyModel : state.type === 'bullseye' ? bullseyeModel
-            : state.type === 'cockroach' ? cockroachModel : state.mob ? slimeModel : adventurerModel;
-        this.body = model.clone();
+            : state.type === 'cockroach' ? cockroachModel : state.mob ? slimeModel : null;
+        if (model) {
+            this.body = model.clone();
+        } else {
+            const adventurer = createAdventurer();
+            this.body = adventurer.model;
+            this.skeleton = adventurer.skeleton;
+        }
         this.body.traverse(part => {
             if (part instanceof THREE.Mesh) {
                 part.castShadow = !state.mob;
@@ -87,8 +105,10 @@ export class Actor {
             this.gel.material = this.gel.material.clone();
             this.core = this.body.getObjectByName('core')!;
             this.stride = state.id * 2.4;
-        } else if (state.adventurer) {
+        } else if (this.skeleton) {
             this.torso = this.body.getObjectByName('torso')!;
+            this.bodySurface = this.body.getObjectByName('body')!;
+            this.armor = this.body.getObjectByName('armor')!;
             this.arms = sides.map(side => this.torso!.getObjectByName('arm' + side)!);
             this.legs = sides.map(side => this.body.getObjectByName('leg' + side)!);
             this.elbows = this.arms.map(arm => arm.getObjectByName('elbow')!);
@@ -103,13 +123,14 @@ export class Actor {
         this.yaw = state.yaw;
         this.root.visible = state.hp > 0;
         this.equipment = state.character?.equipment;
-        this.pose = pose;
         if (pose) {
             this.root.position.copy(this.target);
             this.root.rotation.y = this.yaw;
             this.poseArm(pose);
+        } else if (this.pose) {
+            this.resetArm();
         }
-        else if (this.torso && this.arms[1].parent !== this.torso) this.resetArm();
+        this.pose = pose;
         this.chasing = !!state.mob?.target_id;
         this.attacking = !!state.mob && !!state.attack && tick - state.attack.tick < 4;
         if (state.last_hit_tick !== null && this.hitTick !== state.last_hit_tick) {
@@ -131,37 +152,56 @@ export class Actor {
         const shoulder = this.arms[1];
         const elbow = this.elbows[1];
         const hand = elbow.getObjectByName('hand')!;
-        // Keep the posed arm visible when the first-person camera hides the torso.
-        if (shoulder.parent !== this.body) this.body.add(shoulder);
-        shoulder.position.copy(this.body.worldToLocal(new THREE.Vector3(...frame.shoulder)));
-        this.torso!.rotation.y = Math.atan2(-shoulder.position.z, shoulder.position.x);
-        const upper = shoulder.worldToLocal(new THREE.Vector3(...frame.elbow));
-        shoulder.quaternion.multiply(new THREE.Quaternion().setFromUnitVectors(down, upper.clone().normalize()));
-        elbow.position.y = -upper.length();
-        shoulder.getObjectByName('upper')!.scale.y = upper.length() / 0.29;
-        const lower = elbow.worldToLocal(new THREE.Vector3(...frame.grip));
-        elbow.quaternion.multiply(new THREE.Quaternion().setFromUnitVectors(down, lower.clone().normalize()));
-        hand.position.y = -lower.length();
-        elbow.getObjectByName('lower')!.scale.y = lower.length() / 0.29;
+        const torso = this.torso!;
+        torso.position.y = 0.92;
+        const pivot = this.body.worldToLocal(new THREE.Vector3(...frame.shoulder));
+        torso.rotation.y = Math.atan2(-pivot.z, pivot.x);
+        shoulder.position.copy(torso.worldToLocal(new THREE.Vector3(...frame.shoulder)));
+        poseLimb(shoulder, elbow, hand, torso.worldToLocal(new THREE.Vector3(...frame.elbow)),
+            torso.worldToLocal(new THREE.Vector3(...frame.grip)));
         const [w, x, y, z] = frame.blade.rotation;
         elbow.getWorldQuaternion(hand.quaternion).invert().multiply(new THREE.Quaternion(x, y, z, w)).multiply(bladeAxis);
         fitWeapon(hand, frame);
     }
 
     private resetArm() {
-        const shoulder = this.arms[1];
-        const elbow = this.elbows[1];
-        const hand = elbow.getObjectByName('hand')!;
-        this.torso!.add(shoulder);
-        shoulder.position.set(0.215, 0.423, 0);
-        shoulder.getObjectByName('upper')!.scale.y = 1;
-        elbow.getObjectByName('lower')!.scale.y = 1;
-        elbow.position.y = hand.position.y = -0.29;
-        hand.rotation.set(-Math.PI / 2, 0, 0);
+        this.skeleton!.pose();
+        const hand = this.elbows[1].getObjectByName('hand')!;
         for (const part of hand.children) {
             part.position.set(0, 0, 0);
             part.scale.setScalar(1);
-            part.getObjectByName('striking')?.scale.setScalar(1);
+            const surface = part.getObjectByName('striking');
+            if (surface) {
+                surface.position.set(0, 0, 0);
+                surface.scale.setScalar(1);
+            }
+        }
+    }
+
+    private drawBow(weapon: THREE.Object3D) {
+        const pull = this.bowTension * 0.35;
+        const arrow = weapon.getObjectByName('arrow')!;
+        arrow.visible = this.bowTension > 0.04;
+        arrow.position.z = pull - 0.085;
+        for (const sign of sides) {
+            const string = weapon.getObjectByName('string' + sign)!;
+            string.position.set(0, sign * 0.31, 0.24 + pull / 2);
+            string.scale.y = Math.hypot(0.62, pull);
+            string.rotation.x = -sign * Math.atan2(pull, 0.62);
+        }
+        // The left hand holds the bow, and the right hand follows the string midpoint.
+        const grip = new THREE.Vector3(-0.06, 0.39, -0.60);
+        for (const i of [0, 1]) {
+            const shoulder = this.arms[i];
+            const elbow = this.elbows[i];
+            const hand = elbow.getObjectByName('hand')!;
+            const reach = grip.clone().sub(shoulder.position);
+            const bend = down.clone().projectOnPlane(reach.clone().normalize()).normalize();
+            const joint = shoulder.position.clone().lerp(grip, 0.5)
+                .addScaledVector(bend, Math.sqrt(armLength ** 2 - reach.lengthSq() / 4));
+            poseLimb(shoulder, elbow, hand, joint, grip);
+            hand.quaternion.copy(shoulder.quaternion).multiply(elbow.quaternion).invert();
+            grip.z += pull;
         }
     }
 
@@ -205,62 +245,33 @@ export class Actor {
         const bow = this.equipment.left === 'bow' || this.equipment.left === 'longbow';
         const tension = drawing && bow ? 1 : 0;
         this.bowTension += (tension - this.bowTension) * (1 - Math.exp(-dt * (tension ? 9 : 32)));
-        this.torso.getObjectByName('armor')!.visible = !!this.equipment.armor;
+        this.bodySurface!.visible = !firstPerson;
+        this.armor!.visible = !firstPerson && !!this.equipment.armor;
         const swing = Math.sin(this.stride) * this.pace;
         const bob = 0.014 * Math.sin(this.elapsed * 3) + 0.04 * Math.abs(swing);
-        this.torso!.visible = !firstPerson;
         this.torso!.position.y = 0.92 + (pose ? 0 : bob);
 
         if (!pose) this.torso!.rotation.y = 0;
         for (const [i, side] of sides.entries()) {
             const step = side * swing;
-            this.legs[i].rotation.x = step * 0.45 + (firstPerson ? 0.12 : 0);
-            this.knees[i].rotation.x = -Math.max(0, step) * 0.58 - (firstPerson ? 0.12 : 0);
+            this.legs[i].rotation.x = step * 0.45;
+            this.knees[i].rotation.x = -Math.max(0, step) * 0.58;
             if (pose && i) continue;
-            const arm = this.arms[i];
-            arm.rotation.set(0.08 - 0.3 * step, 0, side * 0.06);
-            this.elbows[i].rotation.x = 0.34 + 0.1 * Math.abs(step);
-            const hand = firstPerson ? hands[i] : this.elbows[i].getObjectByName('hand')!;
+            const hand = this.elbows[i].getObjectByName('hand')!;
             const equipped = i ? this.equipment.right : this.equipment.left;
             for (const part of hand.children) {
                 if (part.name && part.name !== 'fingers') part.visible = part.name === equipped;
             }
-            if (bow && !i) {
-                const pull = this.bowTension * 0.35;
-                const weapon = hand.getObjectByName(equipped!)!;
-                const arrow = weapon.getObjectByName('arrow')!;
-                arrow.visible = this.bowTension > 0.04;
-                arrow.position.z = pull - 0.085;
-                for (const sign of sides) {
-                    const string = weapon.getObjectByName('string' + sign)!;
-                    string.position.set(0, sign * 0.31, 0.24 + pull / 2);
-                    string.scale.y = Math.hypot(0.62, pull);
-                    string.rotation.x = -sign * Math.atan2(pull, 0.62);
-                }
-            }
-            if (bow) {
-                arm.rotation.x = i ? 0.85 - this.bowTension * 0.45 : 1.15;
-                this.elbows[i].rotation.x = i ? 0.6 : 0.3;
-            }
-            if (!firstPerson) hand.rotation.x = -Math.PI / 2;
-            if (firstPerson) {
-                hand.position.set(side * 0.29, -0.32 + bob * 0.42,
-                    -0.55 + side * swing * 0.017);
-                hand.rotation.set(0.39, side * 0.33, side * 0.34);
-                if (bow) {
-                    hand.position.set(i ? 0.12 : -0.2, -0.22, i ? -0.68 + this.bowTension * 0.35 : -0.78);
-                    hand.rotation.set(0, 0, 0);
-                } else if (equipped) {
-                    // Keep the guide and the centre of the road visible above the held items.
-                    hand.position.x += side * 0.075;
-                    hand.position.y -= 0.105;
-                    hand.rotation.set(0.12, side * 0.12, side * 0.12);
-                }
-            }
+            if (bow) continue;
+            this.arms[i].rotation.set(0.8 - 0.2 * step, 0, side * 0.06);
+            this.elbows[i].rotation.x = 0.52 + 0.1 * Math.abs(step);
+            hand.rotation.set(-Math.PI / 2, 0, 0);
         }
+        if (bow && !pose) this.drawBow(this.arms[0].getObjectByName(this.equipment.left!)!);
     }
 
     dispose() {
+        this.skeleton?.dispose();
         this.gel?.material.dispose();
         this.root.removeFromParent();
     }

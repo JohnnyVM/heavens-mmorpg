@@ -1,5 +1,6 @@
 import * as THREE from 'three/webgpu';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 
 const sphere = new THREE.SphereGeometry(1, 24, 16);
 const skin = new THREE.MeshStandardMaterial({ color: 0xe2a47c, roughness: 0.78 });
@@ -79,18 +80,18 @@ const metal = new THREE.MeshStandardMaterial({ color: 0x929996, metalness: 0.58,
 const crystal = new THREE.MeshStandardMaterial({ color: 0x5da7d2, emissive: 0x134758 });
 const straw = new THREE.MeshStandardMaterial({ color: 0xd7ae5e });
 
-function equipment(hand: THREE.Group, side: number) {
+function equipment(hand: THREE.Bone, side: number) {
     if (side === 1) {
         for (const name of ['dagger', 'sword', 'mace']) {
             const weapon = new THREE.Group();
             weapon.name = name;
             hand.add(weapon);
             const shaft = name === 'dagger' ? .105 : .13;
-            const guardHeight = .07 + shaft;
+            const guardHeight = shaft / 2;
             const bladeLength = name === 'dagger' ? .19 : name === 'sword' ? .39 : .27;
-            block(weapon, leather, 0, shaft / 2, 0, .027, shaft, .027, .008);
+            block(weapon, leather, 0, 0, 0, .027, shaft, .027, .008);
             for (let turn = 0; turn < 5; turn++) {
-                const y = .018 + turn * .019;
+                const y = (turn - 2) * .019;
                 const wrap = block(weapon, dark, 0, y, -.001, .029, .008, .029, .004);
                 wrap.rotation.z = .14;
             }
@@ -100,7 +101,7 @@ function equipment(hand: THREE.Group, side: number) {
                     .012, .017, .021, .004);
                 quillon.rotation.z = sign * .3;
             }
-            block(weapon, leather, 0, -.014, 0, .023, .017, .025, .006);
+            block(weapon, leather, 0, -guardHeight, 0, .023, .017, .025, .006);
             const striking = new THREE.Group();
             striking.name = 'striking';
             if (name === 'mace') {
@@ -137,7 +138,6 @@ function equipment(hand: THREE.Group, side: number) {
                 size: bounds.getSize(new THREE.Vector3()).toArray(),
                 center: bounds.getCenter(new THREE.Vector3()).toArray(),
             };
-            striking.position.y = guardHeight;
             weapon.add(striking);
         }
         return;
@@ -214,10 +214,9 @@ function practice(bullseye: boolean) {
 }
 
 function fist(side: number) {
-    const hand = new THREE.Group();
-    hand.name = "hand";
-    equipment(hand, side);
-    const fingers = new THREE.Group();
+    const hand = new THREE.Bone();
+    hand.name = 'hand';
+    const fingers = new THREE.Bone();
     fingers.name = 'fingers';
     hand.add(fingers);
     block(fingers, skin, 0, 0, 0, 0.093, 0.1, 0.105, 0.025);
@@ -233,8 +232,8 @@ function fist(side: number) {
     return hand;
 }
 
-function sleeve(parent: THREE.Group, length: number) {
-    const fabric = mesh(parent, new THREE.CylinderGeometry(0.064, 0.042, length, 20),
+function sleeve(parent: THREE.Bone, length: number) {
+    const fabric = mesh(parent, new THREE.CylinderGeometry(0.064, 0.042, length, 20, 8),
         cloth, 0, -length / 2, 0);
     fabric.scale.z = 1.08;
     mesh(parent, new THREE.CylinderGeometry(0.051, 0.048, 0.065, 20), leather, 0, -length + 0.03, 0);
@@ -248,52 +247,38 @@ function sleeve(parent: THREE.Group, length: number) {
     }
 }
 
-function firstPersonArm(side: number) {
-    const hand = fist(side);
-    const forearm = new THREE.Group();
-    sleeve(forearm, 0.58);
-    forearm.rotation.x = -Math.PI / 2;
-    forearm.position.z = 0.045;
-    hand.add(forearm);
-    return hand;
-}
+export const armLength = 0.34;
 
 function arm(side: number) {
-    const shoulder = new THREE.Group();
+    const shoulder = new THREE.Bone();
     shoulder.name = 'arm' + side;
-    shoulder.position.set(side * 0.215, 0.423, 0);
+    shoulder.position.set(side * 0.2, 0.44, 0);
     oval(shoulder, cloth, 0, 0, 0, 0.076, 0.075, 0.092);
-    const upper = new THREE.Group();
-    upper.name = 'upper';
-    shoulder.add(upper);
-    mesh(upper, new THREE.CylinderGeometry(0.076, 0.058, 0.29, 20), cloth, 0, -0.145, 0);
-    const elbow = new THREE.Group();
+    mesh(shoulder, new THREE.CylinderGeometry(0.076, 0.058, armLength, 20, 8), cloth, 0, -armLength / 2, 0);
+    const elbow = new THREE.Bone();
     elbow.name = 'elbow';
-    elbow.position.y = -0.29;
+    elbow.position.y = -armLength;
     shoulder.add(elbow);
     oval(elbow, cloth, 0, 0, 0, 0.059, 0.06, 0.061);
-    const lower = new THREE.Group();
-    lower.name = 'lower';
-    elbow.add(lower);
-    sleeve(lower, 0.25);
+    sleeve(elbow, armLength);
     const hand = fist(side);
-    hand.position.y = -0.29;
+    hand.position.y = -armLength;
     hand.rotation.x = -Math.PI / 2;
     elbow.add(hand);
     return shoulder;
 }
 
 function leg(side: number) {
-    const hip = new THREE.Group();
+    const hip = new THREE.Bone();
     hip.name = 'leg' + side;
     hip.position.set(side * 0.1, 0.86, 0);
-    mesh(hip, new THREE.CylinderGeometry(0.094, 0.068, 0.4, 20), dark, 0, -0.2, 0);
-    const knee = new THREE.Group();
+    mesh(hip, new THREE.CylinderGeometry(0.094, 0.068, 0.4, 20, 8), dark, 0, -0.2, 0);
+    const knee = new THREE.Bone();
     knee.name = 'knee';
     knee.position.y = -0.4;
     hip.add(knee);
     oval(knee, dark, 0, 0, 0, 0.069, 0.071, 0.072);
-    mesh(knee, new THREE.CylinderGeometry(0.072, 0.048, 0.35, 20), leather, 0, -0.175, 0);
+    mesh(knee, new THREE.CylinderGeometry(0.072, 0.048, 0.35, 20, 8), leather, 0, -0.175, 0);
     mesh(knee, new THREE.CylinderGeometry(0.079, 0.079, 0.045, 20), leather, 0, -0.055, 0);
     block(knee, leather, 0, -0.384, -0.048, 0.139, 0.109, 0.25, 0.035);
     block(knee, dark, 0, -0.443, -0.05, 0.144, 0.034, 0.258, 0.012);
@@ -301,7 +286,8 @@ function leg(side: number) {
 }
 
 function head() {
-    const group = new THREE.Group();
+    const group = new THREE.Bone();
+    group.name = 'head';
     group.position.y = 0.687;
     mesh(group, new THREE.CylinderGeometry(0.055, 0.069, 0.16, 20), skin, 0, -0.12, 0);
     const profile = [
@@ -361,7 +347,7 @@ function head() {
 
 function adventurer() {
     const model = new THREE.Group();
-    const torso = new THREE.Group();
+    const torso = new THREE.Bone();
     torso.name = 'torso';
     torso.position.y = 0.92;
     model.add(torso);
@@ -405,6 +391,91 @@ function adventurer() {
     return model;
 }
 
+function bonesOf(model: THREE.Group) {
+    const bones: THREE.Bone[] = [];
+    model.traverse(part => {
+        if (part instanceof THREE.Bone) bones.push(part);
+    });
+    return bones;
+}
+
+function bindPart(part: THREE.Mesh, bones: THREE.Bone[]) {
+    const geometry = part.geometry.index ? part.geometry.toNonIndexed() : part.geometry.clone();
+    geometry.applyMatrix4(part.matrixWorld);
+    let bone = part.parent!;
+    while (!(bone instanceof THREE.Bone)) bone = bone.parent!;
+    const joint = bone.name === 'elbow' || bone.name === 'knee' ? bone
+        : bone.children.find(child => child.name === 'elbow' || child.name === 'knee');
+    const upper = joint ? bones.indexOf(joint.parent as THREE.Bone) : bones.indexOf(bone);
+    const lower = joint ? bones.indexOf(joint as THREE.Bone) : upper;
+    const positions = geometry.getAttribute('position');
+    const indices = new Uint16Array(positions.count * 4);
+    const weights = new Float32Array(positions.count * 4);
+    // Both halves of a limb share the same blend across the joint in the rest pose.
+    const jointY = joint?.matrixWorld.elements[13] ?? 0;
+    for (let i = 0; i < positions.count; i++) {
+        const weight = joint ? THREE.MathUtils.smoothstep(jointY - positions.getY(i), -0.06, 0.06) : 0;
+        indices[4 * i] = upper;
+        indices[4 * i + 1] = lower;
+        weights[4 * i] = 1 - weight;
+        weights[4 * i + 1] = weight;
+    }
+    geometry.setAttribute('skinIndex', new THREE.BufferAttribute(indices, 4));
+    geometry.setAttribute('skinWeight', new THREE.BufferAttribute(weights, 4));
+    return geometry;
+}
+
+function buildAdventurer() {
+    const rig = adventurer();
+    rig.updateMatrixWorld(true);
+    const bones = bonesOf(rig);
+    const parts: THREE.Mesh[] = [];
+    rig.traverse(part => {
+        if (part instanceof THREE.Mesh) parts.push(part);
+    });
+    // Separate visibility for the local camera and armor, with one skeleton for all surfaces.
+    const sections = new Map<string, Map<THREE.Material, THREE.BufferGeometry[]>>();
+    for (const part of parts) {
+        if (Array.isArray(part.material)) throw new Error('Expected a single material per character part');
+        let section = part.name === 'armor' ? 'armor' : 'body';
+        for (let parent = part.parent; parent; parent = parent.parent) {
+            if (parent.name.startsWith('arm')) section = 'arms';
+        }
+        const materials = sections.get(section) ?? new Map<THREE.Material, THREE.BufferGeometry[]>();
+        sections.set(section, materials);
+        const pieces = materials.get(part.material) ?? [];
+        pieces.push(bindPart(part, bones));
+        materials.set(part.material, pieces);
+        part.removeFromParent();
+    }
+    const surfaces = Array.from(sections, ([name, materials]) => {
+        const geometry = mergeGeometries(Array.from(materials.values(), pieces => mergeGeometries(pieces)), true);
+        return { name, geometry, materials: Array.from(materials.keys()) };
+    });
+    for (const side of [-1, 1]) {
+        const hand = rig.getObjectByName('arm' + side)!.getObjectByName('hand') as THREE.Bone;
+        equipment(hand, side);
+    }
+    return { rig, surfaces };
+}
+
+const adventurerModel = buildAdventurer();
+
+export function createAdventurer() {
+    const model = adventurerModel.rig.clone();
+    model.updateMatrixWorld(true);
+    const skeleton = new THREE.Skeleton(bonesOf(model));
+    for (const surface of adventurerModel.surfaces) {
+        const mesh = new THREE.SkinnedMesh(surface.geometry, surface.materials);
+        mesh.name = surface.name;
+        // The arm and blade can move outside the bind-pose bounds.
+        mesh.frustumCulled = false;
+        mesh.bind(skeleton, model.matrixWorld);
+        model.add(mesh);
+    }
+    return { model, skeleton };
+}
+
 export const dummyModel = practice(false);
 export const bullseyeModel = practice(true);
 export const slimeModel = slime();
@@ -439,5 +510,3 @@ function cockroach() {
     return model;
 }
 export const cockroachModel = cockroach();
-export const adventurerModel = adventurer();
-export const hands = [-1, 1].map(firstPersonArm);
