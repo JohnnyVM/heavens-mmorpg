@@ -76,16 +76,20 @@ impl Scalar {
     }
 
     pub(crate) fn at_root(root: Arc<Time>, value: Poly) -> Self {
+        // Against a static wall the pivot is linear in the contact root
+        // and the rotation terms are quadratic. Keep their cubic products
+        // dyadic until a sign query needs polynomial division.
+        let value = if value.degree() <= 3 {
+            value
+        } else {
+            value.remainder(root.modulus())
+        };
         if value.is_constant() {
             return value.constant_term();
         }
-        let reduced = value.remainder(root.modulus());
-        if reduced.is_constant() {
-            return reduced.constant_term();
-        }
         Self(Value::AtRoot {
             root,
-            value: Arc::new(reduced),
+            value: Arc::new(value),
         })
     }
 
@@ -120,7 +124,15 @@ impl Scalar {
     pub fn sample(&self) -> f64 {
         let (a, b) = match &self.0 {
             Value::Quadratic(a, b) => (a, b),
-            Value::AtRoot { root, value } => return value.value(&root.sample()).sample(),
+            Value::AtRoot { root, value } => {
+                // Evaluate the reduced representative at the display sample.
+                // Only at the exact root are both representatives identical.
+                if value.degree() >= root.modulus().degree() {
+                    let reduced = (**value).clone().remainder(root.modulus());
+                    return reduced.value(&root.sample()).sample();
+                }
+                return value.value(&root.sample()).sample();
+            }
         };
         let x = a.to_f64().unwrap();
         let y = b.to_f64().unwrap() * 3.0_f64.sqrt();
@@ -285,10 +297,13 @@ impl Div for &Scalar {
             ));
         }
         let (root, p, q) = self.operands(rhs);
+        let q = q.remainder(root.modulus());
         if q.is_constant() {
             return Scalar::at_root(root, p.scale(&(&Scalar::from(1) / &q.constant_term())));
         }
-        Scalar::at_root(root.clone(), p.mul(&q.inverse_at_root(root.modulus())))
+        let inverse = q.inverse_at_root(root.modulus());
+        let quotient = p.mul(&inverse).remainder(root.modulus());
+        Scalar::at_root(root, quotient)
     }
 }
 

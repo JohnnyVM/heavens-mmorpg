@@ -336,15 +336,30 @@ impl Time {
                 return sign;
             }
         }
-        if self.root.is_none() {
+        let Some(modulus) = &self.root else {
             return poly.value(&self.lo).sign();
-        }
-        if self.root.as_deref() == Some(poly) {
+        };
+        if modulus.as_ref() == poly {
             return Ordering::Equal;
         }
         if let Some(sign) = poly.bounded_sign(&self.lo, &self.hi) {
             return sign;
         }
+        // Only an inconclusive bracket needs reduction. The remainder
+        // agrees at this root and can expose exact cancellation at contact.
+        let reduced;
+        let poly = if poly.degree() >= modulus.degree() {
+            reduced = poly.clone().remainder(modulus);
+            if reduced.is_constant() {
+                return reduced.constant_term().sign();
+            }
+            if let Some(sign) = reduced.bounded_sign(&self.lo, &self.hi) {
+                return sign;
+            }
+            &reduced
+        } else {
+            poly
+        };
         let mut time = self.clone();
         // Adjacent joints often produce distinct contacts closer than a
         // display sample. Refine the exact bracket before computing a GCD.
