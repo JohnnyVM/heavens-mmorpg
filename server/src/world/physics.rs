@@ -138,6 +138,10 @@ pub(super) fn overlaps(
     b_position: Point,
     b_yaw: f32,
 ) -> bool {
+    let reach = a_shape.turn_radius() + b_shape.turn_radius() + 0.001;
+    if (0..2).any(|axis| (a_position[axis] - b_position[axis]).abs() > reach) {
+        return false;
+    }
     first_contact(
         &motion(a_shape, a_position, a_yaw, a_position, a_yaw),
         &motion(b_shape, b_position, b_yaw, b_position, b_yaw),
@@ -169,6 +173,72 @@ pub(super) fn clear_map_pose(shape: Shape, position: Point, yaw: f32, map: &Map)
         .all(|other| first_contact(&pose, other).is_none())
 }
 
+// Route searches ask whether a straight translation is clear, without needing
+// a contact pose. Reject separated boxes and definite crossings before invoking
+// the exact solver. Near a face or a graze, retain the original slide test.
+struct GroundBox {
+    center: [f64; 2],
+    axes: [[f64; 2]; 2],
+    half: [f64; 2],
+}
+
+impl GroundBox {
+    fn actor(shape: Shape, position: Point, yaw: f32) -> Self {
+        let (sin, cos) = f64::from(yaw).sin_cos();
+        let [width, _, length] = shape.half_extents();
+        Self {
+            center: position.map(f64::from),
+            axes: [[cos, -sin], [sin, cos]],
+            half: [width, length],
+        }
+    }
+
+    fn wall(rect: &Rect) -> Self {
+        let min = rect.min.map(f64::from);
+        let max = rect.max.map(f64::from);
+        Self {
+            center: std::array::from_fn(|i| (min[i] + max[i]) * 0.5),
+            axes: [[1., 0.], [0., 1.]],
+            half: std::array::from_fn(|i| (max[i] - min[i]) * 0.5),
+        }
+    }
+
+    fn clear_path(&self, end: Point, other: &Self) -> Option<bool> {
+        let dot = |a: [f64; 2], b: [f64; 2]| a[0] * b[0] + a[1] * b[1];
+        let support = |body: &Self, axis| {
+            body.half[0] * dot(body.axes[0], axis).abs()
+                + body.half[1] * dot(body.axes[1], axis).abs()
+        };
+        let start = std::array::from_fn(|i| self.center[i] - other.center[i]);
+        let delta = std::array::from_fn(|i| f64::from(end[i]) - self.center[i]);
+        // The inner interval must exceed the slide endpoint tolerance on both axes.
+        let mut outer = [0_f64, 1_f64];
+        let mut inner = outer;
+        for axis in self.axes.into_iter().chain(other.axes) {
+            let offset = dot(start, axis);
+            let speed = dot(delta, axis);
+            let radius = support(self, axis) + support(other, axis);
+            for (interval, margin) in [(&mut outer, 0.0001), (&mut inner, -0.0001)] {
+                let extent = radius + margin;
+                if speed.abs() < 1e-12 {
+                    if offset.abs() >= extent {
+                        interval[1] = -1.;
+                    }
+                    continue;
+                }
+                let a = (-extent - offset) / speed;
+                let b = (extent - offset) / speed;
+                interval[0] = interval[0].max(a.min(b));
+                interval[1] = interval[1].min(a.max(b));
+            }
+            if outer[0] > outer[1] {
+                return Some(true);
+            }
+        }
+        (inner[0] < inner[1]).then_some(false)
+    }
+}
+
 pub(super) fn clear_step(
     shape: Shape,
     yaw: f32,
@@ -178,12 +248,33 @@ pub(super) fn clear_step(
     entities: &Entities,
     ignore: Option<u32>,
 ) -> bool {
-    let moving = motion(shape, from, yaw, to, yaw);
+    let body = GroundBox::actor(shape, from, yaw);
+    let walls = map.obstacles.iter().map(|wall| GroundBox::wall(&wall.rect));
+    let actors = entities.iter().filter_map(|(&id, entity)| {
+        let other = entity.body();
+        (ignore != Some(id) && other.combat.health.hp > 0)
+            .then(|| GroundBox::actor(other.shape, other.position, other.yaw))
+    });
+    let mut uncertain = false;
+    for other in walls.chain(actors) {
+        match body.clear_path(to, &other) {
+            Some(false) => return false,
+            Some(true) => {}
+            None => uncertain = true,
+        }
+    }
+    if !uncertain {
+        return true;
+    }
     let reach = shape.turn_radius() + 0.001;
     let obstacles = local_obstacles(map, from, to, reach)
         .into_iter()
         .chain(local_actors(entities, ignore, from, to, reach))
         .collect::<Vec<_>>();
+    if obstacles.is_empty() {
+        return true;
+    }
+    let moving = motion(shape, from, yaw, to, yaw);
     slide(&moving, &obstacles).is_ok_and(|resolved| {
         [to[0], shape.height / 2., to[1]]
             .iter()
@@ -204,11 +295,14 @@ pub(super) fn move_body(body: &Body, map: &Map, entities: &Entities, delta: Poin
     {
         return start;
     }
-    let moving = motion(body.shape, start, body.yaw, end, body.yaw);
     let reach = body.shape.turn_radius() + 0.001;
     let mut obstacles = local_obstacles(map, start, end, reach);
     let walls = obstacles.len();
     obstacles.extend(local_actors(entities, None, start, end, reach));
+    if obstacles.is_empty() {
+        return end;
+    }
+    let moving = motion(body.shape, start, body.yaw, end, body.yaw);
     let Ok(result) = slide(&moving, &obstacles) else {
         return start;
     };
