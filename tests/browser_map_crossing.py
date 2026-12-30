@@ -53,15 +53,19 @@ def look(page, dy):
         document.dispatchEvent(new PointerEvent('pointermove', {
             pointerType: 'mouse', buttons: 1, movementY: dy
         }));
-        // SwiftShader can still be rendering the previous view after the
-        // animation callback. Wait for the game's own queue, then presentation.
-        await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-        await window.gameQueue.onSubmittedWorkDone();
-        await new Promise(resolve => requestAnimationFrame(resolve));
+        // Request a real frame, then wait for the game's GPU and compositor.
+        const present = async () => {
+            await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+            await window.gameQueue.onSubmittedWorkDone();
+            await new Promise(resolve => requestAnimationFrame(resolve));
+        };
+        await Promise.race([present(), new Promise((_, reject) =>
+            setTimeout(() => reject(new Error("Timed out presenting the floor")), 10000))]);
     }""", dy)
 
 
 def check_floor(page, location):
+    print(f"Sampling {location}", flush=True)
     # Look down at the ground between the hands, above the status indicators.
     # The pitch limit makes this repeatable after a portal resets the camera.
     look(page, 750)
@@ -114,7 +118,11 @@ def main():
         browser = launch(playwright, args)
         page = browser.new_page(viewport={"width": 640, "height": 448})
         errors = set()
-        page.on("console", lambda item: errors.add(item.text) if item.type == "error" else None)
+        def log_error(item):
+            if item.type == "error" and item.text not in errors:
+                errors.add(item.text)
+                print("Browser error:", item.text[:400], flush=True)
+        page.on("console", log_error)
         # Use the player's existing connection, leaving all rendering and
         # snapshot handling to the client under test.
         page.add_init_script("""const configure = GPUCanvasContext.prototype.configure;
@@ -124,13 +132,13 @@ def main():
             options.device.addEventListener("uncapturederror", event => console.error(event.error.message));
             return configure.call(this, options);
         };
-        // Keep only one frame in flight on the software renderer. The server
-        // clock and player socket continue independently between frames.
+        // Bound the rate of software rendering while the player walks. Keep
+        // the callback inside a native animation frame for WebGPU presentation.
         const frame = window.requestAnimationFrame.bind(window);
-        window.requestAnimationFrame = callback => frame(async time => {
-            if (window.gameQueue) await window.gameQueue.onSubmittedWorkDone();
-            callback(time);
-        });
+        window.requestAnimationFrame = callback => {
+            if (!window.gameQueue) return frame(callback);
+            return setTimeout(() => frame(callback), 150);
+        };
         window.WebSocket = class extends WebSocket {
             constructor(...args) {
                 super(...args);
@@ -151,8 +159,6 @@ def main():
             assert "Training yard" in checked
             print("PASS: Chrome crossed the Village and sewer with stable rendered floors.")
         except Exception:
-            for error in sorted(errors):
-                print("Browser error:", error, flush=True)
             FAILURE.parent.mkdir(exist_ok=True)
             page.screenshot(path=FAILURE)
             raise
