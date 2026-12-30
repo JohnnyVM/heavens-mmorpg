@@ -53,8 +53,11 @@ def look(page, dy):
         document.dispatchEvent(new PointerEvent('pointermove', {
             pointerType: 'mouse', buttons: 1, movementY: dy
         }));
-        // Wait for the new camera pose to reach the compositor before capture.
+        // SwiftShader can still be rendering the previous view after the
+        // animation callback. Wait for the game's own queue, then presentation.
         await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+        await window.gameQueue.onSubmittedWorkDone();
+        await new Promise(resolve => requestAnimationFrame(resolve));
     }""", dy)
 
 
@@ -67,10 +70,12 @@ def check_floor(page, location):
     frames = []
     for dy in (0, 0, 1):
         look(page, dy)
-        frames.append(base64.b64encode(page.screenshot(clip=clip)).decode())
+        # Capture the complete composited frame. A clipped capture can omit
+        # the WebGPU layer on headless Chrome.
+        frames.append(base64.b64encode(page.screenshot()).decode())
     # At 700 px and a 70° field of view, one mouse unit (0.002 rad)
     # moves the center of the image up one pixel. Compare the same ground.
-    stats = page.evaluate("""async ({frames, width, height}) => {
+    stats = page.evaluate("""async ({frames, x, y, width, height}) => {
         const canvas = document.createElement('canvas');
         canvas.width = width;
         canvas.height = height;
@@ -79,7 +84,7 @@ def check_floor(page, location):
         for (const data of frames) {
             const bytes = Uint8Array.from(atob(data), c => c.charCodeAt(0));
             const bitmap = await createImageBitmap(new Blob([bytes], {type:'image/png'}));
-            ctx.drawImage(bitmap, 0, 0);
+            ctx.drawImage(bitmap, x, y, width, height, 0, 0, width, height);
             bitmap.close();
             images.push(ctx.getImageData(0, 0, width, height).data);
         }
@@ -95,7 +100,8 @@ def check_floor(page, location):
             high = Math.max(high, light);
         }
         const pixels = width * (height - 1);
-        return {contrast: high - low, changed: changed / pixels, shifted: shifted / pixels};
+        return {contrast: high - low, changed: changed / pixels, shifted: shifted / pixels,
+                center: Array.from(images[0].slice(images[0].length / 2, images[0].length / 2 + 3))};
     }""", {"frames": frames, **clip})
     print(f"{location}: {stats}", flush=True)
     assert stats["contrast"] > 5, f"Blank floor at {location}: {stats}"
@@ -109,7 +115,12 @@ def main():
         page = browser.new_page(viewport={"width": 1000, "height": 700})
         # Use the player's existing connection, leaving all rendering and
         # snapshot handling to the client under test.
-        page.add_init_script("""window.WebSocket = class extends WebSocket {
+        page.add_init_script("""const configure = GPUCanvasContext.prototype.configure;
+        GPUCanvasContext.prototype.configure = function(options) {
+            window.gameQueue = options.device.queue;
+            return configure.call(this, options);
+        };
+        window.WebSocket = class extends WebSocket {
             constructor(...args) {
                 super(...args);
                 window.gameSocket = this;
