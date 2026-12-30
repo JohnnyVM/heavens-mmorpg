@@ -7,7 +7,7 @@ export class Connection {
     private actor: string | null = null;
     private joined = false;
 
-    constructor(role: Role, token: string, onMessage: (message: ServerMessage) => void, onClose: () => void, onError: (message: string) => void) {
+    constructor(role: Role, token: string, onMessage: (message: ServerMessage, received: number) => void, onClose: () => void, onError: (message: string) => void) {
         const url = new URL('/ws', window.location.href);
         url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
         this.socket = new WebSocket(url);
@@ -41,7 +41,7 @@ export class Connection {
                     this.joined = true;
                     window.clearTimeout(handshakeTimeout);
                 }
-                onMessage(message);
+                onMessage(message, event.timeStamp);
             } catch (error) {
                 console.error('Invalid server message', error);
                 reportError('Invalid server message. Rebuild both containers.');
@@ -94,7 +94,7 @@ export class Connection {
         this.moving = moving;
     }
 
-    act(input: CombatInput): void {
+    act(input: CombatInput, slashHeight?: number): void {
         if (!this.joined || this.actor === null) return;
         if (input.type === 'draw') {
             this.gameplay('/draw', { angle: input.yaw });
@@ -106,7 +106,9 @@ export class Connection {
             this.gameplay('/talk', {});
             return;
         }
-        this.gameplay('/attack', { kind: input.kind, data: input.data });
+        const slash = (input.kind === 'melee' || input.kind === 'heavy_strike') && slashHeight !== undefined
+            ? { yaw: input.yaw, height: slashHeight } : undefined;
+        this.gameplay('/attack', { kind: input.kind, data: input.data, slash });
     }
 
     close(): void { this.socket.close(); }

@@ -1,0 +1,17 @@
+{
+  "id": "physics",
+  "revision": 1,
+  "bounds": { "min": [-8, -8], "max": [8, 8] },
+  "zones": [
+    { "name": "Training yard", "min": [-8, -8], "max": [8, 8], "color": [0.36, 0.32, 0.23] }
+  ],
+  "areas": [
+    { "kind": "training", "min": [-8, -8], "max": [8, 8] },
+    { "kind": "spawn", "min": [-1, -0.5], "max": [1, 2] }
+  ],
+  "obstacles": [
+    { "kind": "wall", "min": [-0.35, -1.65], "max": [3.6, -1.15], "height": 2.45 },
+    { "kind": "wall", "min": [3.6, -1.65], "max": [4.1, 3.2], "height": 2.45 },
+    { "kind": "wall", "min": [-5, -2.6], "max": [-3, -2.2], "height": 0.8 }
+  ]
+}

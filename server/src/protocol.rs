@@ -301,6 +301,7 @@ pub struct Snapshot {
 
 #[derive(Clone, Debug, Serialize)]
 pub struct DebugState {
+    pub physics: crate::world::weapons::PhysicsDebug,
     pub routes: Vec<Vec<[f32; 2]>>,
     pub tick_ms: f64,
 }
@@ -326,6 +327,8 @@ pub enum ServerMessage<'a> {
         controlled_id: Option<u32>,
         #[serde(skip_serializing_if = "Option::is_none")]
         debug: Option<&'a DebugState>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        physics: Option<&'a crate::world::weapons::PhysicsDebug>,
     },
     Error {
         code: &'static str,

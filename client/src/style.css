@@ -2,8 +2,39 @@
 * { box-sizing: border-box; }
 body { margin: 0; overflow: hidden; }
 #viewport, #viewport canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+#physics {
+    position: absolute; top: 16px; right: 16px; z-index: 1; pointer-events: none;
+    padding: 14px 16px; color: #edf4f6; background: #101820e6;
+    border: 1px solid #6f8998; border-radius: 6px; font-size: 13px;
+    line-height: 1.65; font-variant-numeric: tabular-nums; max-width: calc(100vw - 32px);
+}
+#physics strong { font-size: 16px; }
+#physics .legend { display: flex; gap: 16px; margin: 4px 0 8px; }
+#physics .legend span:first-child { color: #ffcd52; }
+#physics .legend span:nth-child(2) { color: #59eaff; }
+#physics .legend span:last-child { color: #ff8875; }
+#physics table { border-collapse: collapse; width: 100%; }
+#physics th { font-weight: 500; text-align: left; }
+#physics thead { color: #b7cbd7; border-bottom: 1px solid #556777; }
+#physics td, #physics thead th:not(:first-child) { text-align: right; padding-left: 14px; }
+#physics td.over-budget { color: #ff8875; font-weight: 700; }
+#hud.physics-observer { width: min(230px, 42vw); padding: 14px; }
+#hud.physics-observer h2 { font-size: 17px; }
+#hud.physics-observer #entities { line-height: 1.6; }
+#hud.physics-observer #controls { font-size: 12px; }
+.physics-keys { color: #c1d0da; border-top: 1px solid #556777; margin-top: 8px; padding-top: 6px; }
 .panel { position: absolute; z-index: 1; background: var(--panel); border: 1px solid var(--brass); padding: 18px; border-radius: 4px; box-shadow: inset 0 0 0 3px #241c16, inset 0 0 0 4px #82634099, 0 6px 24px #100a0655; }
 #connect { top: 50%; left: 50%; transform: translate(-50%, -50%); width: min(390px, 94vw); }
+#portal-versions {
+    position: absolute; top: max(12px, env(safe-area-inset-top)); right: max(12px, env(safe-area-inset-right));
+    display: flex; gap: 14px; padding: 7px 11px; border-radius: 4px; background: var(--panel);
+    color: var(--gold); font-size: 13px; font-variant-numeric: tabular-nums; pointer-events: none;
+}
+#portal-versions strong { color: #fff5df; font-weight: 600; }
+#connect[hidden] + #portal-versions { display: none; }
+@media (max-height: 580px) {
+    #connect { max-height: calc(100dvh - 100px); overflow-y: auto; }
+}
 #hud { left: 14px; top: 14px; width: min(410px, 90vw); max-height: 90vh; overflow: auto; }
 h1, h2, #rpg h3 { font-family: Georgia, 'Times New Roman', serif; color: var(--gold); }
 h1, h2 { margin: 6px 0 12px; font-weight: normal; }

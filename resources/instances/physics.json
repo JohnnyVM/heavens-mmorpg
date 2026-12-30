@@ -1,0 +1,9 @@
+{
+  "map": "physics",
+  "spawn": [0, 0],
+
+  "physics_loadout": true,
+  "elements": [
+    { "item": "dummy", "alias": "target", "position": [-1.65, -1.05] }
+  ]
+}

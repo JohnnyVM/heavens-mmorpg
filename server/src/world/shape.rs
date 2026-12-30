@@ -1,4 +1,3 @@
-use super::entity::distance;
 use crate::command::Item;
 
 pub type Point = [f32; 2];
@@ -54,6 +53,18 @@ impl Shape {
             radius: self.radius,
         }
     }
+
+    pub fn half_extents(self) -> [f64; 3] {
+        [
+            f64::from(self.radius),
+            f64::from(self.height / 2.),
+            f64::from(self.radius + self.half_length),
+        ]
+    }
+
+    pub fn turn_radius(self) -> f32 {
+        self.radius.hypot(self.radius + self.half_length)
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -64,10 +75,6 @@ pub struct Footprint {
 }
 
 impl Footprint {
-    pub fn ends(self) -> [Point; 2] {
-        [sub(self.center, self.axis), add(self.center, self.axis)]
-    }
-
     pub fn nearest(self, point: Point) -> Point {
         let length = dot(self.axis, self.axis);
         if length == 0. {
@@ -75,90 +82,5 @@ impl Footprint {
         }
         let t = dot(sub(point, self.center), self.axis) / length;
         add(self.center, scale(self.axis, t.clamp(-1., 1.)))
-    }
-
-    pub fn gap(self, other: Self) -> f32 {
-        let mut closest = f32::INFINITY;
-        for (a, b) in [(self, other), (other, self)] {
-            for p in a.ends() {
-                closest = closest.min(distance(p, b.nearest(p)));
-            }
-        }
-        closest - self.radius - other.radius
-    }
-
-    // Earliest contact of two swept capsules. At first contact an end cap
-    // touches the other capsule, including when their long sides are parallel.
-    pub fn contact(self, delta: Point, other: Self) -> Option<f32> {
-        let radius = self.radius + other.radius;
-        let mut first = None;
-        for (a, b, step) in [(self, other, delta), (other, self, scale(delta, -1.))] {
-            for p in a.ends() {
-                if let Some(t) = b.entry(p, step, radius) {
-                    first = Some(first.map_or(t, |old: f32| old.min(t)));
-                }
-            }
-        }
-        first
-    }
-
-    fn entry(self, point: Point, step: Point, radius: f32) -> Option<f32> {
-        let offset = sub(point, self.nearest(point));
-        if dot(offset, offset) <= radius * radius + 0.000001 {
-            return (dot(offset, step) < -0.000001).then_some(0.);
-        }
-        let mut first = f32::INFINITY;
-        let speed = dot(step, step);
-        if speed == 0. {
-            return None;
-        }
-        for end in self.ends() {
-            let d = sub(point, end);
-            let b = dot(d, step);
-            let discriminant = b * b - speed * (dot(d, d) - radius * radius);
-            if b < 0. && discriminant >= 0. {
-                first = first.min((-b - discriminant.sqrt()) / speed);
-            }
-        }
-        let length = dot(self.axis, self.axis).sqrt();
-        if length > 0. {
-            let along = scale(self.axis, 1. / length);
-            let normal = [-along[1], along[0]];
-            let offset = sub(point, self.center);
-            let side = dot(offset, normal);
-            let speed = dot(step, normal);
-            if side.abs() > radius && side * speed < 0. {
-                let t = (side.signum() * radius - side) / speed;
-                if dot(add(offset, scale(step, t)), along).abs() <= length {
-                    first = first.min(t);
-                }
-            }
-        }
-        (0. ..=1.).contains(&first).then_some(first)
-    }
-
-    pub fn projectile(self, from: [f32; 3], to: [f32; 3], height: f32) -> Option<f32> {
-        let start = [from[0], from[2]];
-        let delta = sub([to[0], to[2]], start);
-        let inside = |p| distance(p, self.nearest(p)) <= self.radius;
-        let entry = if inside(start) {
-            0.
-        } else {
-            self.entry(start, delta, self.radius)?
-        };
-        let dy = to[1] - from[1];
-        let t = if from[1] > height && dy < 0. {
-            entry.max((height - from[1]) / dy)
-        } else if from[1] < 0. && dy > 0. {
-            entry.max(-from[1] / dy)
-        } else {
-            entry
-        };
-        let y = from[1] + dy * t;
-        (t <= 1.
-            && y >= -0.00001
-            && y <= height + 0.00001
-            && (t == entry || inside(add(start, scale(delta, t)))))
-        .then_some(t)
     }
 }

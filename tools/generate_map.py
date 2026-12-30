@@ -342,5 +342,5 @@ def generate(name):
 
 
 if __name__ == "__main__":
-    for name in ("test_world", "village", "sewer"):
+    for name in ("test_world", "village", "sewer", "physics"):
         generate(name)

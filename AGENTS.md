@@ -2,6 +2,8 @@
 
 Heavens is a browser-based first-person fantasy MMORPG. Read [architecture.md](architecture.md) and [README.md](README.md) before changing the project. Consult the relevant [server](server.md), [client](client.md) and [protocol](Protocol.md) guides.
 
+For the physics and combat redesign, read [docs/physics.md](docs/physics.md) before changing movement, collision, attack timing or client prediction. It records the agreed design, open solver questions and future work.
+
 `server/` contains the Heavens server, which owns simulation and networking. `client/` contains the browser client and `world-display/` provides its WebAssembly transforms. `resources/maps/` holds shared assets. `tests/` and `tools/` contain validation and asset tooling.
 
 ## Redesign priorities
@@ -12,6 +14,10 @@ Heavens is a browser-based first-person fantasy MMORPG. Read [architecture.md](a
 - Add or update documentation only to explain a specific detail that needs clarification or to provide a relevant URL or link to external documentation.
 
 ## Development
+
+The portal displays separate server and client build versions starting at `v0.0.0`. For development builds, increment the affected package's prerelease suffix from `-beta1` to `-beta2` and so on. Set the version without the leading `v` in `server/Cargo.toml` or `client/package.json` and update the corresponding lockfile.
+
+When debugging or analyzing the browser client, use Chrome with MCP DevTools on the relevant game tab before reproducing the issue. Restart the Heavens server before browser validation so the browser connects to a fresh server process with the current code and assets. Inspect Console errors, Network requests and `/ws` messages, and record a Performance trace for timing issues. Compare the client observations with the Heavens server's snapshots and tick timings.
 
 Use English for code, comments, documentation and identifiers. Preserve unrelated work and behavior outside the requested scope. Keep simulation independent of rendering and network I/O; the server decides gameplay state. Validate untrusted input. Avoid unnecessary dependencies and speculative abstractions. Do not silently decide unresolved game design questions. Do not push without authorization.
 

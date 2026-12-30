@@ -1,7 +1,8 @@
 import * as THREE from 'three/webgpu';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import type { MapDefinition, Rect, Snapshot } from './protocol';
+import type { MapDefinition, PhysicsFrame, Rect, Snapshot } from './protocol';
 import { Actor } from './actor';
+import { PhysicsOverlay } from './physics';
 import { hands } from './models';
 import { decorate } from './terrain';
 import { loadWorldDisplay, type WorldDisplay } from './world-display';
@@ -10,6 +11,7 @@ import { loadWorldDisplay, type WorldDisplay } from './world-display';
 
 export class WorldRenderer {
     readonly scene = new THREE.Scene();
+    readonly physics = new PhysicsOverlay();
     private readonly entities = new Map<number, Actor>();
     private readonly projectiles = new Map<number, THREE.Group>();
     private readonly impacts = new Map<number, { visual: THREE.Group; age: number; arrow: boolean }>();
@@ -45,13 +47,13 @@ export class WorldRenderer {
     private constructor(readonly renderer: THREE.WebGPURenderer, readonly map: THREE.Object3D,
         readonly definition: MapDefinition, private readonly display: WorldDisplay) {
         this.daylight = decorate(this.scene, map, definition);
-        this.scene.add(map, this.overlay);
+        this.scene.add(map, this.overlay, this.physics.group);
         this.map.updateMatrixWorld(true);
         this.createOverlay();
         this.overlay.visible = false;
     }
 
-    static async create(viewport: HTMLElement, report: (message: string) => void): Promise<WorldRenderer> {
+    static async create(viewport: HTMLElement, map: string, report: (message: string) => void): Promise<WorldRenderer> {
         report('Initializing WebAssembly world display…');
         const display = await loadWorldDisplay();
         // WebGPU is mandatory. The backend check also rejects Three.js's internal fallback.
@@ -70,10 +72,6 @@ export class WorldRenderer {
         renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
         renderer.shadowMap.enabled = true;
         renderer.shadowMap.type = THREE.PCFShadowMap;
-        report('Loading map metadata from the Heavens server…');
-        const portal = await fetch('/portal', { cache: 'no-store', signal: AbortSignal.timeout(15000) });
-        if (!portal.ok) throw new Error('Cannot load the portal.');
-        const { map } = await portal.json() as { map: string };
         viewport.appendChild(renderer.domElement);
         return WorldRenderer.load(renderer, display, map, report);
     }
@@ -122,6 +120,8 @@ export class WorldRenderer {
             throw new Error('Server map revision does not match the loaded map.');
         }
         this.updateRoutes(snapshot.debug?.routes ?? []);
+        this.physics.apply(snapshot.debug?.physics, snapshot.controlled_id);
+        const poses = new Map<number, PhysicsFrame | null>((snapshot.physics ?? snapshot.debug?.physics)?.actors.map(a => [a.id, a.frame]));
         const live = new Set<number>();
         this.hostile = new Set(snapshot.entities.find(e => e.id === snapshot.controlled_id)?.hostile_zones);
         for (const state of snapshot.entities) {
@@ -143,7 +143,7 @@ export class WorldRenderer {
                 visual.root.add(zone);
                 this.zones.set(state.id, zone);
             }
-            visual.apply(state, snapshot.tick);
+            visual.apply(state, snapshot.tick, poses.get(state.id) ?? null);
             const zone = this.zones.get(state.id)!;
             zone.scale.setScalar(state.control_radius);
             zone.children[0].visible = this.hostile.has(state.id) || this.overlay.visible;
@@ -294,21 +294,28 @@ export class WorldRenderer {
         }
         const blend = this.display.display_blend(dt);
         let showHands = false;
+        let showRightHand = false;
         for (const [id, visual] of this.entities) {
             const position = visual.root.position;
             const distance = position.distanceTo(visual.target);
-            position.set(
-                this.display.display_position(position.x, visual.target.x, blend),
-                this.display.display_position(position.y, visual.target.y, blend),
-                this.display.display_position(position.z, visual.target.z, blend),
-            );
-            visual.root.rotation.y = this.display.display_yaw(visual.root.rotation.y, visual.yaw, blend);
+            if (!visual.pose) {
+                position.set(
+                    this.display.display_position(position.x, visual.target.x, blend),
+                    this.display.display_position(position.y, visual.target.y, blend),
+                    this.display.display_position(position.z, visual.target.z, blend),
+                );
+                visual.root.rotation.y = this.display.display_yaw(visual.root.rotation.y, visual.yaw, blend);
+            }
             const local = firstPerson && id === playerId;
             visual.animate(dt, distance * blend / Math.max(dt, 0.001), local, local && drawing);
-            if (local && visual.root.visible && visual.isAdventurer) showHands = true;
+            if (local && visual.root.visible && visual.isAdventurer) {
+                showHands = true;
+                showRightHand = !visual.pose;
+            }
             this.markers.get(id)!.visible = this.showMarkers;
         }
-        for (const hand of hands) hand.visible = showHands;
+        hands[0].visible = showHands;
+        hands[1].visible = showRightHand;
     }
 
     position(id: number | null): THREE.Vector3 | undefined {
@@ -354,6 +361,8 @@ export class WorldRenderer {
     }
 
     clear(): void {
+        this.physics.apply(undefined, null);
+        this.physics.group.visible = false;
         for (const visual of this.projectiles.values()) visual.removeFromParent();
         this.projectiles.clear();
         for (const id of this.impacts.keys()) this.removeImpact(id);

@@ -1,6 +1,6 @@
 use super::{
     damage::{Damage, DamageType},
-    entity::{distance, Body, Entity, Npc},
+    entity::{distance, Body, Npc},
     orders::Attack,
     rpg::{Class, Derived, Gear},
     shape::{dot, forward, right, scale, sub, Point},
@@ -16,15 +16,6 @@ const MAX_RESOURCE: u32 = 100;
 pub(super) const LUNGE: f32 = 0.5;
 const PUSH_PER_STRENGTH: f32 = 0.1;
 const PUSH_DELAY: u64 = 3;
-
-pub(super) fn reach(weapon: Option<Gear>) -> f32 {
-    match weapon {
-        Some(Gear::Dagger) => 0.945,
-        Some(Gear::Sword) => 1.17,
-        Some(Gear::Mace) => 1.05,
-        _ => 0.58,
-    }
-}
 
 #[derive(Clone, Copy)]
 pub(super) enum Ability {
@@ -100,7 +91,7 @@ pub(super) struct Combat {
     pub pushed_until: u64,
     pub hostile_until: std::collections::BTreeMap<u32, u64>,
     pub animation: Option<AttackAnimation>,
-    pending: Option<Strike>,
+    pub(super) weapon: super::weapons::WeaponState,
     lunge: Option<(u64, f32)>,
     cooldown_fraction: f32,
     next_heal: Option<u64>,
@@ -120,7 +111,7 @@ impl Combat {
             pushed_until: 0,
             hostile_until: Default::default(),
             animation: None,
-            pending: None,
+            weapon: Default::default(),
             lunge: None,
             cooldown_fraction: 0.,
             next_heal: None,
@@ -133,7 +124,7 @@ impl Combat {
 
     pub fn cancel_attack(&mut self) {
         self.animation = None;
-        self.pending = None;
+        self.weapon = Default::default();
         self.lunge = None;
     }
 
@@ -195,7 +186,7 @@ impl Combat {
 
     pub fn recover(&mut self, tick: u64, derived: Option<Derived>) {
         self.hostile_until.retain(|_, until| *until > tick);
-        if self.animation.as_ref().is_some_and(|a| tick > a.tick + 5) {
+        if !self.weapon.active() && self.animation.as_ref().is_some_and(|a| tick > a.tick + 5) {
             self.animation = None;
         }
         let Some(stats) = derived else { return };
@@ -224,11 +215,12 @@ impl Combat {
     }
 }
 
+#[derive(Clone, Copy)]
 pub(super) struct Strike {
-    name: &'static str,
+    pub(super) name: &'static str,
     range: f32,
-    push: f32,
-    weapon: Option<Gear>,
+    pub(super) push: f32,
+    pub(super) weapon: Option<Gear>,
     pub damage: Damage,
     offset: f32,
     hits: u8,
@@ -278,6 +270,17 @@ pub(super) struct Projectile {
 }
 
 impl Projectile {
+    fn flight_endpoint(&mut self) -> [f32; 3] {
+        let dt = self.remaining.min(super::DT);
+        let mut to = std::array::from_fn(|axis| self.position[axis] + self.velocity[axis] * dt);
+        if self.gravity {
+            to[1] -= 0.5 * 9.81 * dt * dt;
+            self.velocity[1] -= 9.81 * dt;
+        }
+        self.remaining -= dt;
+        to
+    }
+
     pub fn snapshot(&self) -> ProjectileState {
         ProjectileState {
             id: self.id,
@@ -286,30 +289,6 @@ impl Projectile {
             velocity: self.velocity,
         }
     }
-}
-
-fn box_contact(from: [f32; 3], to: [f32; 3], min: [f32; 3], max: [f32; 3]) -> Option<f32> {
-    let mut enter = 0.0_f32;
-    let mut exit = 1.0_f32;
-    for axis in 0..3 {
-        let delta = to[axis] - from[axis];
-        if delta == 0. {
-            if from[axis] < min[axis] || from[axis] > max[axis] {
-                return None;
-            }
-        } else {
-            let a = (min[axis] - from[axis]) / delta;
-            let b = (max[axis] - from[axis]) / delta;
-            enter = enter.max(a.min(b));
-            exit = exit.min(a.max(b));
-        }
-    }
-    (enter <= exit).then_some(enter)
-}
-
-fn actor_contact(from: [f32; 3], to: [f32; 3], actor: &dyn Entity) -> Option<f32> {
-    let body = actor.body();
-    body.footprint().projectile(from, to, body.shape.height)
 }
 
 impl Body {
@@ -336,6 +315,7 @@ impl Npc {
         let (ability, pitch, draw) = match action {
             Input::Equip(item, equip) => {
                 let result = if character.switch(item, equip) {
+                    combat.weapon = Default::default();
                     "changing"
                 } else {
                     "unavailable"
@@ -369,8 +349,8 @@ impl Npc {
                 combat.report(tick, "class", result, None, 0);
                 return None;
             }
-            Input::Attack(Attack::Melee) => (Ability::Melee, 0., None),
-            Input::Attack(Attack::HeavyStrike) => (Ability::HeavyStrike, 0., None),
+            Input::Attack(Attack::Melee(_)) => (Ability::Melee, 0., None),
+            Input::Attack(Attack::HeavyStrike(_)) => (Ability::HeavyStrike, 0., None),
             Input::Attack(Attack::Arrow {
                 strength,
                 offset,
@@ -493,7 +473,6 @@ impl Npc {
         match ability {
             Ability::Melee | Ability::HeavyStrike => {
                 strike.weapon = equipment.melee();
-                strike.range = reach(strike.weapon);
                 strike.push = f32::from(self.body.stats.strength) * PUSH_PER_STRENGTH;
                 strike.damage = Damage::weapon(equipment.melee(), self.body.stats);
                 if matches!(ability, Ability::HeavyStrike) {
@@ -533,6 +512,15 @@ impl Npc {
 
 impl Instance {
     pub(super) fn advance_projectiles(&mut self) {
+        self.expire_impacts();
+        for projectile in std::mem::take(&mut self.projectiles) {
+            if self.entities.contains_key(&projectile.source) {
+                self.advance_projectile(projectile);
+            }
+        }
+    }
+
+    fn expire_impacts(&mut self) {
         self.hits.retain(|hit| self.tick - hit.tick < 10);
         self.projectile_impacts.retain(|impact| {
             let arrow = matches!(impact.kind, "ranged" | "double_shot");
@@ -550,156 +538,111 @@ impl Instance {
                         .is_some_and(|e| e.body().combat.health.hp > 0)
                 })
         });
-        let projectiles = std::mem::take(&mut self.projectiles);
-        for mut projectile in projectiles {
-            if !self.entities.contains_key(&projectile.source) {
-                continue;
-            }
-            let dt = projectile.remaining.min(super::DT);
-            let from = projectile.position;
-            let mut to = std::array::from_fn(|axis| from[axis] + projectile.velocity[axis] * dt);
-            if projectile.gravity {
-                to[1] -= 0.5 * 9.81 * dt * dt;
-                projectile.velocity[1] -= 9.81 * dt;
-            }
-            projectile.remaining -= dt;
-            let mut contact = 1.0_f32;
-            let mut hit = None;
-            let mut stopped = false;
-            if to[1] <= 0. && from[1] > 0. {
-                contact = from[1] / (from[1] - to[1]);
-                stopped = true;
-            }
-            for axis in [0, 2] {
-                let map_axis = axis / 2;
-                let delta = to[axis] - from[axis];
-                if delta != 0. {
-                    let edge = if delta > 0. {
-                        self.map.bounds.max[map_axis]
-                    } else {
-                        self.map.bounds.min[map_axis]
-                    };
-                    let t = (edge - from[axis]) / delta;
-                    if (0. ..=contact).contains(&t) {
-                        contact = t;
-                        stopped = true;
-                    }
-                }
-            }
-            for obstacle in &self.map.obstacles {
-                let min = [obstacle.rect.min[0], 0., obstacle.rect.min[1]];
-                let max = [obstacle.rect.max[0], obstacle.height, obstacle.rect.max[1]];
-                if let Some(t) = box_contact(from, to, min, max).filter(|&t| t <= contact) {
-                    contact = t;
-                    stopped = true;
-                }
-            }
-            for (&id, entity) in &self.entities {
-                if id == projectile.source || entity.body().combat.health.hp == 0 {
-                    continue;
-                }
-                if let Some(t) = actor_contact(from, to, entity.as_ref())
-                    .filter(|&t| t < contact || t == contact && !stopped)
-                {
-                    contact = t;
-                    hit = Some(id);
-                    stopped = true;
-                }
-            }
-            let surface = stopped;
-            stopped |= projectile.remaining <= 0.;
-            let position =
-                std::array::from_fn(|axis| from[axis] + (to[axis] - from[axis]) * contact);
-            let mut attached = None;
-            let mut outcome = "miss";
-            let mut amount = 0;
-            if let Some(target_id) = hit {
-                let target = &self.entities[&target_id];
-                let body = target.body();
-                let offset = sub([position[0], position[2]], body.position);
-                attached = Some([
-                    dot(offset, right(body.yaw)),
-                    position[1],
-                    -dot(offset, forward(body.yaw)),
-                ]);
-                let direction = [projectile.velocity[0], projectile.velocity[2]];
-                projectile.critical |= dot(direction, forward(body.yaw)) > 0.;
-                let protected = !target.kind().practice()
-                    && (projectile.practice_only || self.map.safe(target.body().position));
-                let dealt = if protected {
-                    0
-                } else {
-                    self.resolve_hit(
-                        projectile.source,
-                        target_id,
-                        projectile.damage,
-                        projectile.critical,
-                        projectile.multiplier,
-                    )
-                };
-                if dealt > 0 && projectile.push > 0. {
-                    self.knockback(target_id, direction, projectile.push);
-                }
-                outcome = if protected { "protected" } else { "hit" };
-                amount = dealt;
-                let combat = &mut self
-                    .entities
-                    .get_mut(&projectile.source)
-                    .unwrap()
-                    .body_mut()
-                    .combat;
-                if combat.last_action.as_ref().is_some_and(|action| {
-                    action.tick == projectile.launched && action.result == "launched"
-                }) {
-                    combat.report(
-                        self.tick,
-                        projectile.name,
-                        if protected { "protected" } else { "hit" },
-                        Some(target_id),
-                        dealt,
-                    );
-                    if let Some(result) = &mut combat.last_action {
-                        if !protected {
-                            result.damage_type = Some(projectile.damage.kind);
-                            result.critical = projectile.critical;
-                        }
-                    }
-                }
-            } else if stopped {
-                let combat = &mut self
-                    .entities
-                    .get_mut(&projectile.source)
-                    .unwrap()
-                    .body_mut()
-                    .combat;
-                if combat.last_action.as_ref().is_some_and(|action| {
-                    action.tick == projectile.launched && action.result == "launched"
-                }) {
-                    combat.report(self.tick, projectile.name, "miss", None, 0);
-                }
-            }
-            if stopped {
-                if hit.is_some_and(|id| self.entities[&id].body().combat.health.hp == 0) {
-                    continue;
-                }
-                self.projectile_impacts.push_back(ProjectileImpact {
-                    id: projectile.id,
-                    source_id: projectile.source,
-                    kind: projectile.name,
-                    velocity: projectile.velocity,
-                    contact: surface,
-                    attached,
-                    position,
-                    tick: self.tick,
-                    target_id: hit,
-                    result: outcome,
-                    amount,
-                    critical: projectile.critical && outcome == "hit",
-                });
-            } else {
-                projectile.position = to;
-                self.projectiles.push(projectile);
-            }
+    }
+
+    fn advance_projectile(&mut self, mut projectile: Projectile) {
+        let from = projectile.position;
+        let to = projectile.flight_endpoint();
+        let contact = super::physics::projectile_contact(
+            &self.map,
+            &self.entities,
+            projectile.source,
+            from,
+            to,
+        );
+        if contact.is_none() && projectile.remaining > 0. {
+            projectile.position = to;
+            self.projectiles.push(projectile);
+            return;
+        }
+
+        let fraction = contact.as_ref().map_or(1., |hit| hit.fraction);
+        let mut impact = ProjectileImpact {
+            id: projectile.id,
+            source_id: projectile.source,
+            kind: projectile.name,
+            velocity: projectile.velocity,
+            contact: contact.is_some(),
+            attached: None,
+            position: std::array::from_fn(|i| from[i] + (to[i] - from[i]) * fraction),
+            tick: self.tick,
+            target_id: contact.and_then(|hit| hit.target),
+            result: "miss",
+            amount: 0,
+            critical: false,
+        };
+        if let Some(target) = impact.target_id {
+            self.resolve_projectile_hit(&projectile, target, &mut impact);
+        }
+        self.report_projectile_result(&projectile, &impact);
+        if impact
+            .target_id
+            .is_none_or(|id| self.entities[&id].body().combat.health.hp > 0)
+        {
+            self.projectile_impacts.push_back(impact);
+        }
+    }
+
+    fn resolve_projectile_hit(
+        &mut self,
+        projectile: &Projectile,
+        id: u32,
+        impact: &mut ProjectileImpact,
+    ) {
+        let target = &self.entities[&id];
+        let body = target.body();
+        // Attach the mark in the target's local coordinates before knockback moves it.
+        let offset = sub([impact.position[0], impact.position[2]], body.position);
+        impact.attached = Some([
+            dot(offset, right(body.yaw)),
+            impact.position[1],
+            -dot(offset, forward(body.yaw)),
+        ]);
+        if !target.kind().practice() && (projectile.practice_only || self.map.safe(body.position)) {
+            impact.result = "protected";
+            return;
+        }
+        let direction = [projectile.velocity[0], projectile.velocity[2]];
+        impact.result = "hit";
+        impact.critical = projectile.critical || dot(direction, forward(body.yaw)) > 0.;
+        impact.amount = self.resolve_hit(
+            projectile.source,
+            id,
+            projectile.damage,
+            impact.critical,
+            projectile.multiplier,
+        );
+        if impact.amount > 0 && projectile.push > 0. {
+            self.knockback(id, direction, projectile.push);
+        }
+    }
+
+    fn report_projectile_result(&mut self, projectile: &Projectile, impact: &ProjectileImpact) {
+        let combat = &mut self
+            .entities
+            .get_mut(&projectile.source)
+            .unwrap()
+            .body_mut()
+            .combat;
+        // A projectile still in flight may outlive the action that launched it.
+        if !combat
+            .last_action
+            .as_ref()
+            .is_some_and(|action| action.tick == projectile.launched && action.result == "launched")
+        {
+            return;
+        }
+        combat.report(
+            self.tick,
+            projectile.name,
+            impact.result,
+            impact.target_id,
+            impact.amount,
+        );
+        if impact.result == "hit" {
+            let action = combat.last_action.as_mut().unwrap();
+            action.damage_type = Some(projectile.damage.kind);
+            action.critical = impact.critical;
         }
     }
 
@@ -716,7 +659,16 @@ impl Instance {
             self.entities.insert(id, entity);
             return;
         }
+        let aim = match &input {
+            Input::Attack(Attack::Melee(slash) | Attack::HeavyStrike(slash)) => *slash,
+            _ => None,
+        };
         let entity = self.entities.get_mut(&id).unwrap();
+        if entity.body().combat.weapon.active()
+            && !matches!(input, Input::Move(..) | Input::Draw(_))
+        {
+            return;
+        }
         let Some(strike) = entity.receive_command(input, &self.map, self.tick, id) else {
             return;
         };
@@ -812,130 +764,13 @@ impl Instance {
                 .combat
                 .report(self.tick, strike.name, "healed", Some(other), restored);
         } else if body.character.is_some() {
-            let combat = &mut self.entities.get_mut(&id).unwrap().body_mut().combat;
-            combat.report(self.tick, strike.name, "swing", None, 0);
-            combat.pending = Some(strike);
+            self.start_slash(id, aim, strike);
         } else {
             self.begin_lunge(id, strike);
         }
     }
 
-    pub(super) fn advance_melee(&mut self) {
-        let swings: Vec<_> = self
-            .entities
-            .iter_mut()
-            .filter_map(|(&id, entity)| {
-                entity
-                    .body_mut()
-                    .combat
-                    .pending
-                    .take()
-                    .map(|strike| (id, strike))
-            })
-            .collect();
-        for (id, strike) in swings {
-            self.swing(id, strike);
-        }
-    }
-
-    fn swing(&mut self, id: u32, strike: Strike) {
-        let attacker = &self.entities[&id];
-        let body = attacker.body();
-        let position = body.position;
-        let yaw = body.yaw;
-        let sword = strike.weapon == Some(Gear::Sword);
-        let mut targets = Vec::new();
-        for (&other, entity) in &self.entities {
-            let victim = entity.body();
-            if other == id
-                || victim.combat.health.hp == 0
-                || !attacker.can_target(entity.as_ref())
-                || entity.kind() == EntityKind::Bullseye
-                || !body.in_pasture(&self.map, victim.position)
-                || !self.map.clear_path(position, victim.position, 0.)
-            {
-                continue;
-            }
-            let shape = victim.footprint();
-            let nearest = shape.nearest(position);
-            let delta = sub(nearest, position);
-            let depth = dot(delta, forward(yaw));
-            let lateral = dot(delta, right(yaw));
-            if depth < 0. || distance(nearest, position) > strike.range + shape.radius {
-                continue;
-            }
-            let angle = lateral.atan2(depth);
-            let order = if sword { -angle } else { angle.abs() };
-            targets.push((
-                order,
-                distance(position, nearest),
-                other,
-                angle,
-                victim.shape.height,
-            ));
-        }
-        targets.sort_by(|a, b| a.0.total_cmp(&b.0).then_with(|| a.1.total_cmp(&b.1)));
-        let height = targets.first().map_or(1.34, |t| t.4 * 0.5);
-        let aim = if sword {
-            yaw
-        } else {
-            yaw - targets.first().map_or(0., |t| t.3)
-        };
-        let safe = self.map.safe(position);
-        let mut result = "miss";
-        let mut primary = None;
-        let mut amount = 0;
-        let mut critical = false;
-        let chance = body.derived().map_or(0, |stats| stats.critical_percent);
-        for (_, _, other, _, top) in targets {
-            if top < height {
-                continue;
-            }
-            let target = &self.entities[&other];
-            let victim = target.body();
-            if !target.kind().practice() && (safe || self.map.safe(victim.position)) {
-                if primary.is_none() {
-                    result = "protected";
-                    primary = Some(other);
-                }
-                if !sword {
-                    break;
-                }
-                continue;
-            }
-            let direction = sub(victim.position, position);
-            let crit =
-                dot(direction, forward(victim.yaw)) > 0. || rand::random_range(0..100) < chance;
-            let dealt = self.resolve_hit(id, other, strike.damage, crit, 1);
-            if dealt > 0 {
-                self.knockback(other, direction, strike.push);
-            }
-            if result != "hit" {
-                primary = Some(other);
-                result = "hit";
-                amount = dealt;
-                critical = crit;
-            }
-            if !sword {
-                break;
-            }
-        }
-        let combat = &mut self.entities.get_mut(&id).unwrap().body_mut().combat;
-        combat.animation = Some(AttackAnimation {
-            tick: self.tick,
-            kind: strike.name,
-            yaw: aim,
-            height,
-        });
-        combat.report(self.tick, strike.name, result, primary, amount);
-        if result == "hit" {
-            let report = combat.last_action.as_mut().unwrap();
-            report.damage_type = Some(strike.damage.kind);
-            report.critical = critical;
-        }
-    }
-
-    fn knockback(&mut self, id: u32, direction: Point, distance: f32) {
+    pub(super) fn knockback(&mut self, id: u32, direction: Point, distance: f32) {
         let length = direction[0].hypot(direction[1]);
         let target = &self.entities[&id];
         let body = target.body();
@@ -989,7 +824,11 @@ impl Instance {
             let mut monster = self.entities.remove(&id).unwrap();
             let body = monster.body_mut();
             let direction = forward(yaw);
-            let distance = if phase == 0 { LUNGE } else { -LUNGE * 0.5 };
+            let distance = if phase == 0 {
+                LUNGE + 0.00001
+            } else {
+                -LUNGE * 0.5
+            };
             let (position, hit) = body.sweep(&self.map, &self.entities, scale(direction, distance));
             body.position = position;
             if phase >= 3 {

@@ -101,34 +101,44 @@ function equipment(hand: THREE.Group, side: number) {
                 quillon.rotation.z = sign * .3;
             }
             block(weapon, leather, 0, -.014, 0, .023, .017, .025, .006);
+            const striking = new THREE.Group();
+            striking.name = 'striking';
             if (name === 'mace') {
-                mesh(weapon, new THREE.CylinderGeometry(.026, .019, bladeLength, 8),
-                    metal, 0, guardHeight + bladeLength / 2, 0);
+                mesh(striking, new THREE.CylinderGeometry(.026, .019, bladeLength, 8),
+                    metal, 0, bladeLength / 2, 0);
                 for (const sign of [-1, 1]) {
-                    mesh(weapon, new THREE.ConeGeometry(.019, .042, 6), metal,
-                        0, guardHeight + (sign > 0 ? bladeLength : 0), 0);
+                    mesh(striking, new THREE.ConeGeometry(.019, .042, 6), metal,
+                        0, sign > 0 ? bladeLength : 0, 0);
                 }
             } else {
                 const half = name === 'dagger' ? .021 : .03;
                 const blade = new THREE.Shape();
-                blade.moveTo(-half * .58, guardHeight);
-                blade.lineTo(-half, guardHeight + bladeLength * .72);
-                blade.lineTo(-half * .44, guardHeight + bladeLength * .91);
-                blade.lineTo(0, guardHeight + bladeLength);
-                blade.lineTo(half * .44, guardHeight + bladeLength * .91);
-                blade.lineTo(half, guardHeight + bladeLength * .72);
-                blade.lineTo(half * .58, guardHeight);
+                blade.moveTo(-half * .58, 0);
+                blade.lineTo(-half, bladeLength * .72);
+                blade.lineTo(-half * .44, bladeLength * .91);
+                blade.lineTo(0, bladeLength);
+                blade.lineTo(half * .44, bladeLength * .91);
+                blade.lineTo(half, bladeLength * .72);
+                blade.lineTo(half * .58, 0);
                 blade.closePath();
                 const geometry = new THREE.ExtrudeGeometry(blade, {
                     depth: .012, bevelEnabled: true, bevelSegments: 1,
                     steps: 1, bevelSize: .002, bevelThickness: .002,
                 });
                 geometry.translate(0, 0, -.006);
-                mesh(weapon, geometry, metal, 0, 0, 0);
-                const fuller = block(weapon, dark, 0, guardHeight + bladeLength * .39,
+                mesh(striking, geometry, metal, 0, 0, 0);
+                const fuller = block(striking, dark, 0, bladeLength * .39,
                     .012, .003, bladeLength * .48, .002, .001);
                 fuller.rotation.z = .02;
             }
+            // Measure the actual beveled mesh, including the mace caps, once.
+            const bounds = new THREE.Box3().setFromObject(striking, true);
+            striking.userData = {
+                size: bounds.getSize(new THREE.Vector3()).toArray(),
+                center: bounds.getCenter(new THREE.Vector3()).toArray(),
+            };
+            striking.position.y = guardHeight;
+            weapon.add(striking);
         }
         return;
     }
@@ -183,7 +193,7 @@ function equipment(hand: THREE.Group, side: number) {
 
 function practice(bullseye: boolean) {
     const model = new THREE.Group();
-    block(model, leather, 0, 0.08, 0, 0.65, 0.16, 0.55, 0.03);
+    block(model, leather, 0, 0.08, 0, 0.64, 0.16, 0.64, 0.03);
     block(model, leather, 0, 0.75, 0, 0.13, 1.5, 0.13, 0.015);
     if (bullseye) {
         const red = new THREE.MeshStandardMaterial({ color: 0xbb3423 });
@@ -193,7 +203,7 @@ function practice(bullseye: boolean) {
                 i % 2 ? ivory : red, 0, 1.45, 0.08 + i * 0.012).rotation.x = Math.PI / 2;
         }
     } else {
-        block(model, leather, 0, 1.24, 0, 1.22, 0.1, 0.1, 0.016);
+        block(model, leather, 0, 1.24, 0, 0.64, 0.1, 0.1, 0.016);
         block(model, straw, 0, 1.15, 0, 0.57, 0.77, 0.36, 0.12);
         oval(model, straw, 0, 1.74, 0, 0.175, 0.21, 0.17);
         for (const y of [0.87, 1.42]) block(model, leather, 0, y, 0, 0.58, 0.05, 0.37, 0.015);
@@ -207,14 +217,19 @@ function fist(side: number) {
     const hand = new THREE.Group();
     hand.name = "hand";
     equipment(hand, side);
-    block(hand, skin, 0, 0, 0, 0.093, 0.1, 0.105, 0.025);
+    const fingers = new THREE.Group();
+    fingers.name = 'fingers';
+    hand.add(fingers);
+    block(fingers, skin, 0, 0, 0, 0.093, 0.1, 0.105, 0.025);
     for (let i = 0; i < 4; i++) {
         const y = 0.036 - i * 0.024;
-        block(hand, skin, -side * 0.008, y, -0.045, 0.081, 0.024, 0.064, 0.011);
+        block(fingers, skin, -side * 0.008, y, -0.045, 0.081, 0.024, 0.064, 0.011);
     }
-    const thumb = oval(hand, skin, -side * 0.043, 0.014, -0.029, 0.019, 0.039, 0.023);
+    const thumb = oval(fingers, skin, -side * 0.043, 0.014, -0.029, 0.019, 0.039, 0.023);
     thumb.rotation.x = 0.48;
     thumb.rotation.z = -side * 0.25;
+    const bounds = new THREE.Box3().setFromObject(fingers, true);
+    fingers.userData = { size: bounds.getSize(new THREE.Vector3()).toArray(), center: bounds.getCenter(new THREE.Vector3()).toArray() };
     return hand;
 }
 
@@ -248,13 +263,19 @@ function arm(side: number) {
     shoulder.name = 'arm' + side;
     shoulder.position.set(side * 0.215, 0.423, 0);
     oval(shoulder, cloth, 0, 0, 0, 0.076, 0.075, 0.092);
-    mesh(shoulder, new THREE.CylinderGeometry(0.076, 0.058, 0.29, 20), cloth, 0, -0.145, 0);
+    const upper = new THREE.Group();
+    upper.name = 'upper';
+    shoulder.add(upper);
+    mesh(upper, new THREE.CylinderGeometry(0.076, 0.058, 0.29, 20), cloth, 0, -0.145, 0);
     const elbow = new THREE.Group();
     elbow.name = 'elbow';
     elbow.position.y = -0.29;
     shoulder.add(elbow);
     oval(elbow, cloth, 0, 0, 0, 0.059, 0.06, 0.061);
-    sleeve(elbow, 0.25);
+    const lower = new THREE.Group();
+    lower.name = 'lower';
+    elbow.add(lower);
+    sleeve(lower, 0.25);
     const hand = fist(side);
     hand.position.y = -0.29;
     hand.rotation.x = -Math.PI / 2;
