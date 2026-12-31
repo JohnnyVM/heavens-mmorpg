@@ -11,7 +11,7 @@
     "distant": "arena",
     "near": "arena",
     "spawn": "arena",
-    "farm": "village",
+    "practice": "village",
     "crossing": "arena"
   }
 }

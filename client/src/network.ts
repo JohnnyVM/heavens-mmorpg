@@ -101,7 +101,7 @@ export class Connection {
 
     act(input: CombatInput): void {
         if (!this.joined || this.actor === null) return;
-        if (input.type === 'talk' || input.type === 'attack' || input.type === 'lunge') {
+        if (input.type === 'talk' || input.type === 'enter' || input.type === 'attack' || input.type === 'lunge') {
             this.aim(input.yaw);
             this.gameplay('/' + input.type, input.type === 'attack' ? { kind: input.kind, data: input.data } : {});
             return;

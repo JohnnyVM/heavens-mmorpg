@@ -235,21 +235,20 @@
 /time {"world":"test","instance":"near","args":"advance","ticks":1}
 /verify {"world":"test","instance":"near","alias":"visitor","position":[-19.682,15.1]}
 
-# The pen blocks movement and ranged attacks. Its opening permits entry.
-/create {"world":"test","instance":"farm","item":"adventurer","alias":"farmer","position":[-18,1],"angle":-1.5707963}
-/attack {"world":"test","instance":"farm","alias":"farmer","kind":"bolt","data":{"pitch":-0.6,"draw_started_at_ms":1,"draw_ms":200}}
-/move {"world":"test","instance":"farm","alias":"farmer","forward":1,"strafe":0}
-/time {"world":"test","instance":"farm","args":"advance","ticks":4}
-/verify {"world":"test","instance":"farm","alias":"farmer","position":[-17.29,1],"result":"miss"}
-/verify {"world":"test","instance":"farm","alias":"east","hp":60,"state":"guard"}
-/set {"world":"test","instance":"farm","alias":"farmer","position":[-18,4]}
-/move {"world":"test","instance":"farm","alias":"farmer","forward":1,"strafe":0}
-/time {"world":"test","instance":"farm","args":"advance","ticks":3}
-/verify {"world":"test","instance":"farm","alias":"farmer","position":[-16.65,4]}
-/verify {"world":"test","instance":"farm","alias":"west","target":"farmer","state":"chase"}
-/set {"world":"test","instance":"farm","alias":"farmer","position":[-18,4]}
-/time {"world":"test","instance":"farm","args":"advance","ticks":3}
-/verify {"world":"test","instance":"farm","alias":"west","position":[-15,4],"state":"guard"}
+# The training fence stops movement. The gate admits a player to practice.
+/create {"world":"test","instance":"practice","item":"adventurer","alias":"trainee","position":[-8,12],"angle":-1.5707963}
+/attack {"world":"test","instance":"practice","alias":"trainee","kind":"bolt","data":{"pitch":0,"draw_started_at_ms":1,"draw_ms":200}}
+/move {"world":"test","instance":"practice","alias":"trainee","forward":1,"strafe":0}
+/time {"world":"test","instance":"practice","args":"advance","ticks":4}
+/verify {"world":"test","instance":"practice","alias":"trainee","position":[-7.29,12],"result":"protected","mana":100}
+/set {"world":"test","instance":"practice","alias":"trainee","position":[-8,18]}
+/move {"world":"test","instance":"practice","alias":"trainee","forward":1,"strafe":0}
+/time {"world":"test","instance":"practice","args":"advance","ticks":3}
+/verify {"world":"test","instance":"practice","alias":"trainee","position":[-6.65,18]}
+/set {"world":"test","instance":"practice","alias":"trainee","position":[-4,17.1],"angle":0}
+/attack {"world":"test","instance":"practice","alias":"trainee","kind":"bolt","data":{"pitch":0,"draw_started_at_ms":1000,"draw_ms":200}}
+/time {"world":"test","instance":"practice","args":"advance","ticks":3}
+/verify {"world":"test","instance":"practice","alias":"trainee","result":"hit"}
 
 # Cross the Meadow room through four peaceful Porings.
 /create {"world":"test","instance":"crossing","item":"adventurer","alias":"runner","position":[-20,6]}
@@ -303,9 +302,9 @@
 /verify {"world":"test","instance":"crossing","alias":"poring4","state":"guard","hp":60,"distance_from":"poring3","min_distance":0.69999}
 /verify {"world":"test","instance":"crossing","alias":"poring4","position":[-20,-9.7625]}
 
-# A peaceful guard blocks the first leg of the Village patrol. The patrol must
+# A peaceful guard blocks the first leg of the test patrol. The patrol must
 # pass it, visit the other corners and complete a lap without pushing the guard.
-/instance {"world":"test","args":"create","alias":"blocked_patrol","map":"village","spawn":[-20,16]}
+/instance {"world":"test","args":"create","alias":"blocked_patrol","map":"test_world","spawn":[-20,16]}
 /create {"world":"test","instance":"blocked_patrol","alias":"patrol","item":"patrol","position":[-11,1],"route":[[-11,1],[-11,5],[-13,5],[-13,1]]}
 /create {"world":"test","instance":"blocked_patrol","alias":"guard","item":"guard","position":[-11,3],"peaceful":true}
 /time {"world":"test","instance":"blocked_patrol","args":"advance","ticks":28}

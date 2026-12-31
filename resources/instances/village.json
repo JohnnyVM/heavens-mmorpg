@@ -1,53 +1,10 @@
 {
   "map": "village",
-
   "spawn": [
     -20,
     16
   ],
   "elements": [
-    {
-      "item": "patrol",
-      "alias": "patrol",
-      "position": [
-        -11,
-        1
-      ],
-      "route": [
-        [
-          -11,
-          1
-        ],
-        [
-          -11,
-          5
-        ],
-        [
-          -13,
-          5
-        ],
-        [
-          -13,
-          1
-        ]
-      ]
-    },
-    {
-      "item": "guard",
-      "alias": "west",
-      "position": [
-        -15,
-        4
-      ]
-    },
-    {
-      "item": "guard",
-      "alias": "east",
-      "position": [
-        -14,
-        1
-      ]
-    },
     {
       "item": "dummy",
       "alias": "dummy-west",
@@ -71,15 +28,6 @@
         6,
         11
       ]
-    },
-    {
-      "item": "guard",
-      "alias": "dungeon-guard",
-      "position": [
-        -20,
-        -19
-      ],
-      "level": 5
     },
     {
       "item": "adventurer",

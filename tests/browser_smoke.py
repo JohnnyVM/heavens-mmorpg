@@ -4,6 +4,7 @@ Requires Python Playwright and installed Chrome. No mocked services.
 """
 from playwright.sync_api import sync_playwright
 from browser_common import browser_options, launch, start
+from browser_multiplayer import wait_for
 
 
 def check_webgpu(page):
@@ -58,9 +59,9 @@ def run(page, url):
     assert "Get information" in page.locator("#ask").inner_text()
     assert "Exit conversation" in page.locator("#exit-conversation").inner_text()
     page.keyboard.press("1")
-    page.locator("#reply").filter(has_text="Poring pasture").wait_for(timeout=5000)
+    page.locator("#reply").filter(has_text="fenced training yard").wait_for(timeout=5000)
     page.locator("#ask").click()
-    page.locator("#reply").filter(has_text="Dungeon Entrance").wait_for(timeout=5000)
+    page.locator("#reply").filter(has_text="Enter sewer").wait_for(timeout=5000)
     page.keyboard.press("2")
     page.locator("#dialogue").wait_for(state="hidden", timeout=5000)
     page.keyboard.press("e")
@@ -78,11 +79,10 @@ def run(page, url):
     page.keyboard.press("Escape")
     page.keyboard.down("w")
     try:
-        page.wait_for_function("document.getElementById('metrics').textContent.includes('Meadow')", timeout=8000)
-        page.wait_for_timeout(200)
-        outside = current_player()
-        assert not outside["safe_zone"], outside
-        assert outside["position"][2] < initial["position"][2] - 7.5, (initial, outside)
+        wait_for(page, lambda: current_player()["position"][2] < initial["position"][2] - 10)
+        street = current_player()
+        assert street["zone"] == "Village" and street["safe_zone"], street
+        assert "Village · Safe zone" in page.locator("#metrics").inner_text()
     finally:
         page.keyboard.up("w")
     page.keyboard.press("c")

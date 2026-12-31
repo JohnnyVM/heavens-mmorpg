@@ -297,6 +297,7 @@ impl Combat {
             last_action: self.last_action.clone(),
             dialogue: None,
             can_talk: false,
+            can_enter: false,
             invitation: None,
         }
     }

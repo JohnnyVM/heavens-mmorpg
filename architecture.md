@@ -47,7 +47,7 @@ When a change crosses the wire, update both message definitions and the protocol
 
 ## Shared resources
 
-[World 1](resources/worlds/world1.json) names the [Village instance](resources/instances/village.json) as its entry. That instance supplies the spawn, guide, patrol route, guards and practice targets. [The Village map](resources/maps/village/village.json) defines the bounds, zones and obstacles. Its [GLB](resources/maps/village/village.glb) supplies the visible geometry. The server reads these files on world load and shares the map assets between instances in that world.
+[World 1](resources/worlds/world1.json) names the [Village instance](resources/instances/village.json) as its entry. That instance supplies the spawn, guide, smith and practice targets. [The Village map](resources/maps/village/village.json) defines the bounds, zones and obstacles. Its [GLB](resources/maps/village/village.glb) supplies the visible geometry. The server reads these files on world load and shares the map assets between instances in that world.
 
 To change the map, edit the JSON, increment `revision` and run `python tools/generate_map.py` from the repository root. The [generator](tools/generate_map.py) writes the GLB with the same map ID and revision. Run `python tests/test_map.py`, reload the world in a fresh server and reload the browser. The client checks the GLB metadata against the JSON and checks each snapshot against the loaded map.
 

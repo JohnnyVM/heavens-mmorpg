@@ -20,6 +20,8 @@ def walk(page, messages, player_id, name, x, z, destination=None):
     deadline = monotonic() + 20
     revision = None
     stopped = False
+    use_door = destination == "sewer"
+    requested_entry = False
     while monotonic() < deadline:
         page.wait_for_timeout(20)
         frame = next(m for m in reversed(messages) if m["type"] == "snapshot")
@@ -32,13 +34,25 @@ def walk(page, messages, player_id, name, x, z, destination=None):
         location = f'{name} in {frame["instance_id"]} at ({px:.2f}, {pz:.2f})'
         assert player["hp"] > 0, location
         if destination and frame["instance_id"] == destination:
+            assert frame["controlled_id"] == player_id, location
+            assert not use_door or requested_entry, "Entered the sewer without using the door"
+            joined = next(m for m in reversed(messages) if m["type"] == "joined")
+            assert joined["instance_id"] == destination and joined["npc_id"] == player_id, location
             return location
+        if requested_entry:
+            continue
         dx, dz = x - px, z - pz
         distance = math.hypot(dx, dz)
         if stopped and player["motion"]["speed"] == 0:
             assert distance < 0.25, f"Overshot {location}"
+            if use_door:
+                assert player["adventurer"]["can_enter"], location
+                page.locator("#talk-prompt").filter(has_text="Enter sewer").wait_for(timeout=5000)
+                page.keyboard.press("e")
+                requested_entry = True
+                continue
             return location
-        stopped = not destination and distance < 0.2
+        stopped = (not destination or use_door) and distance < 0.2
         scale = max(0.45, distance)
         yaw = player["yaw"]
         move = {
@@ -170,6 +184,8 @@ def run(args, portal, command):
             for waypoint in ROUTE:
                 location = walk(page, messages, player_id, *waypoint)
                 name = waypoint[0]
+                if name == "Training yard":
+                    page.locator("#practice").filter(has_text="Release to strike").wait_for(timeout=5000)
                 # The pump house and stairs are transfer points with nearby walls.
                 if name not in checked and name not in {"Pump house", "Sewer", "Sewer stairs"}:
                     # The software renderer can take several seconds per image.

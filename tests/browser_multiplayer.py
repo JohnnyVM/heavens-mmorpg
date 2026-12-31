@@ -47,21 +47,22 @@ def main():
             try:
                 wait_for(second, lambda: entity(second_messages, first_id)["position"][2] < before - 4.0)
                 second.screenshot(path=str(Path(tempfile.gettempdir()) / "heavens-multiplayer-near.png"))
-                wait_for(second, lambda: entity(second_messages, first_id)["zone"] == "Meadow")
-                first.locator("#metrics").filter(has_text="Meadow").wait_for(state="attached")
-                wait_for(second, lambda: entity(second_messages, first_id)["zone"] == "Dungeon Entrance")
-                first.locator("#metrics").filter(has_text="Dungeon Entrance").wait_for(state="attached")
+                wait_for(second, lambda: entity(second_messages, first_id)["position"][2] < -8)
+                traveler = entity(second_messages, first_id)
+                assert traveler["zone"] == "Village" and traveler["safe_zone"], traveler
+                assert "Village · Safe zone" in first.locator("#metrics").text_content()
                 assert entity(second_messages, second_id)["zone"] == "Village"
             finally:
                 first.keyboard.up("w")
             first.keyboard.down("s")
             try:
-                wait_for(second, lambda: entity(second_messages, first_id)["zone"] == "Meadow")
-                wait_for(second, lambda: entity(second_messages, first_id)["safe_zone"])
-                first.locator("#metrics").filter(has_text="Village · Safe zone").wait_for(state="attached")
+                wait_for(second, lambda: entity(second_messages, first_id)["position"][2] > 8)
+                traveler = entity(second_messages, first_id)
+                assert traveler["zone"] == "Village" and traveler["safe_zone"], traveler
+                assert "Village · Safe zone" in first.locator("#metrics").text_content()
             finally:
                 first.keyboard.up("s")
-            print("PASS: Village, Meadow and Dungeon Entrance round trip in the HUD and remote snapshots.")
+            print("PASS: the town stays safe on the round trip in the HUD and remote snapshots.")
             # Clear the second player's lane at the plaza boundary. Moving the
             # second player left at spawn can put them behind the pump house.
             second_x = entity(first_messages, second_id)["position"][0]

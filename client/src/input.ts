@@ -40,6 +40,7 @@ export class Input {
     private touchLookX = 0;
     private touchLookY = 0;
     private combatEnabled = false;
+    private canEnter = false;
     bow = false;
     private weapon: Gear | null = null;
     private canEvade = false;
@@ -90,7 +91,7 @@ export class Input {
             this.keys.add(event.code);
             if (this.drawing && (this.forward || this.strafe)) this.movedDuringDraw = true;
             if (event.code === 'KeyC') onCameraToggle();
-            if (event.code === 'KeyE') this.use('talk');
+            if (event.code === 'KeyE') this.interact();
             if (event.code === 'KeyR') this.thrust();
             if (event.code === 'KeyQ') this.guard(true);
             if (event.code === 'ShiftLeft' || (this.fast && ['KeyA', 'KeyD', 'KeyS'].includes(event.code))) {
@@ -159,6 +160,7 @@ export class Input {
             this.weapon = weapon;
         }
         this.combatEnabled = enabled;
+        this.canEnter = !!player?.adventurer?.can_enter;
         this.canStrike = canStrike;
         this.canCast = canCast;
         this.canEvade = enabled && !!player?.character && player.movement_scale > 0;
@@ -192,8 +194,25 @@ export class Input {
         if (this.guarding) this.sendGuard(true);
     }
 
-    use(action: 'talk'): void {
-        if (this.combatEnabled && !this.held) this.act({ type: action, yaw: this.yaw });
+    interact(): void {
+        if (this.combatEnabled && !this.held) this.act({ type: this.canEnter ? 'enter' : 'talk', yaw: this.yaw });
+    }
+
+    get practiceHint(): string {
+        if (!this.canStrike || this.spellSelected || this.drawing) return '';
+        if (this.bow) {
+            return this.touchEnabled
+                ? 'Hold the attack zone to draw. Aim with the right stick and release to shoot.'
+                : 'Hold right click to draw the bow. Aim and release to shoot.';
+        }
+        if (this.touchEnabled) {
+            if (!this.canGuard) return 'Tap the attack zone to punch.';
+            return 'Tap the attack zone to strike. Swipe to choose a cut.' + (this.canThrust ? ' Tap Thrust to stab.' : '');
+        }
+        const button = this.locked ? 'left click' : 'Space';
+        if (!this.canGuard) return this.locked ? 'Left click to punch.' : 'Press Space to punch.';
+        return 'Hold ' + button + ' and move the mouse to choose a cut. Release to strike.' +
+            (this.canThrust ? ' Press R to thrust.' : '');
     }
 
     private sendMelee(action: 'prepare' | 'release'): void {

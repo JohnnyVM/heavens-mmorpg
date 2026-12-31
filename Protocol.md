@@ -1,4 +1,4 @@
-# Heavens Protocol v11
+# Heavens Protocol v12
 
 [Architecture](architecture.md) · [Server](server.md) · [Client](client.md)
 
@@ -8,11 +8,11 @@ Each portal serves a single world. `GET /portal` returns the world alias, entry 
 
 Send one JSON object per WebSocket text message. The server limits messages to 4096 bytes and allows 10 seconds for each handshake step.
 
-1. Send `{"type":"hello","version":11,"role":"player"}`. The roles `observer` and `superuser` require a matching `token` configured on the server.
-2. Receive `{"type":"welcome","version":11,"role":"player","tick_hz":10}`.
+1. Send `{"type":"hello","version":12,"role":"player"}`. The roles `observer` and `superuser` require a matching `token` configured on the server.
+2. Receive `{"type":"welcome","version":12,"role":"player","tick_hz":10}`.
 3. Send `{"type":"join_instance"}` to enter the default instance. Superusers and observers may specify `instance_id` within this world.
 4. Receive `{"type":"joined","instance_id":"village","npc_id":9}`. Observers receive a null ID and have read-only access.
-5. The server sends the latest snapshot and streams updates from the selected instance. Walking through a passage or reviving in town after a sewer defeat sends another `joined` on the same socket with the same NPC ID. Reset the snapshot revision and load the map named by the next snapshot. Revisions and ticks belong to each instance.
+5. The server sends the latest snapshot and streams updates from the selected instance. Using the Village door, climbing the sewer stairs or reviving in town after a sewer defeat sends another `joined` on the same socket with the same NPC ID. Reset the snapshot revision and load the map named by the next snapshot. Revisions and ticks belong to each instance.
 
 ## Commands
 
@@ -27,6 +27,7 @@ Each command uses the [same syntax as the terminal](server.md#commands-and-start
 {"type":"command","line":"/evade {\"direction\":\"back\"}"}
 {"type":"command","line":"/lunge {}"}
 {"type":"command","line":"/talk {}"}
+{"type":"command","line":"/enter {}"}
 {"type":"command","line":"/stats {\"strength\":4}"}
 {"type":"command","line":"/choose {\"choice\":\"information\"}"}
 {"type":"command","line":"/spend {\"attribute\":\"vitality\"}"}
@@ -47,6 +48,8 @@ Forward and strafe accept values from -1 to 1. Yaw is in radians around Y in [-2
 - Both weapon commands accept `cancel` without aim fields. A connected controller refreshes held preparation, draw or guard within five ticks. Scripts hold until a state change, cancellation or exhaustion.
 - `/guard` sets `active` to true or false. `/evade` takes `left`, `right` or `back`. `/lunge` is for controlled monsters.
 - `/attack` accepts spells. Bolt and Fire Bolt supply pitch, draw_started_at_ms and draw_ms. Mend and Greater Mend supply the two draw timing fields. Spell draw durations must be at most 3000 ms. Wait for character.change to become null before using equipment.
+
+The Village passage sets `requires_interaction` in the map JSON. The owner of a living adventurer can send `/enter` while facing the door from the marked approach. The Heavens server checks eligibility again before transferring the character. The sewer stairs use proximity for the return trip.
 
 Superusers use `/control` with `args` set to `take` or `release` and exactly one of `id` or `alias`. See [combat rules](combat.md) for action costs and timing.
 
@@ -84,4 +87,4 @@ Use the first snapshot after joining as a baseline for sound. Play each subseque
 
 Snapshots include active projectiles with IDs, positions and velocities. Active projectiles also include the shooter's `source_id` and launch `origin`. Each `projectile_impacts` entry supplies the position, velocity, result and damage. A false `contact` indicates flight expiration in open air. For a body impact, `attached` gives the contact point in the target's local coordinates. The server retains arrow contacts for 310 ticks and magic contacts for 50 ticks. See [combat rules](combat.md) for the timing.
 
-Adventurers carry an `adventurer` block with stamina, mana, cooldown, the latest spell draw timing and the latest action result. `can_talk` tells the client when E can start a conversation with the selected NPC. The initiator's `dialogue` is null outside a conversation. During a conversation it contains `partner_id`, nullable `question` and `reply` strings, and an `options` list ending in `exit`. The client sends the selected option via `/choose`. The smith supplies a gold `price` and offers `buy_sword`, `buy_longbow` and `buy_wand`. Other conversations have a null price and offer `information`, `another`, `again` or `invite`. The recipient sees the inviter’s ID in `adventurer.invitation` and responds with `/party {"action":"accept","inviter":9}` or `decline`. Use `/party {"action":"leave"}` to leave. A failed `/talk` reports `out_of_reach` or `busy` in `last_action`. Guards, patrols and cockroaches carry a `mob` block with behavior and current target ID. Observers additionally receive `debug` with patrol routes and simulation step duration.
+Adventurers carry an `adventurer` block with stamina, mana, cooldown, the latest spell draw timing and the latest action result. `can_talk` tells the client when E can start a conversation with the selected NPC. `can_enter` indicates that the player can use the door. The initiator's `dialogue` is null outside a conversation. During a conversation it contains `partner_id`, nullable `question` and `reply` strings, and an `options` list ending in `exit`. The client sends the selected option via `/choose`. The smith supplies a gold `price` and offers `buy_sword`, `buy_longbow` and `buy_wand`. Other conversations have a null price and offer `information`, `another`, `again` or `invite`. The recipient sees the inviter’s ID in `adventurer.invitation` and responds with `/party {"action":"accept","inviter":9}` or `decline`. Use `/party {"action":"leave"}` to leave. A failed `/talk` reports `out_of_reach` or `busy` in `last_action`. Guards, patrols and cockroaches carry a `mob` block with behavior and current target ID. Observers additionally receive `debug` with patrol routes and simulation step duration.

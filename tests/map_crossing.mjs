@@ -29,7 +29,7 @@ async function terminal(line) {
     return result;
 }
 
-// Follow the road through the gate, around the cottages and down the pump house stairs.
+// Follow the town streets through the practice gate and use the pump house door.
 const route = JSON.parse(readFileSync(new URL('./map_route.json', import.meta.url), 'utf8'));
 
 function report(samples) {
@@ -73,7 +73,12 @@ async function cross(player, observers) {
             const forward = (-dx * Math.sin(actor.yaw) - dz * Math.cos(actor.yaw)) / scale;
             const strafe = (dx * Math.cos(actor.yaw) - dz * Math.sin(actor.yaw)) / scale;
             const sent = performance.now();
-            player.command('/move ' + JSON.stringify({ forward, strafe }));
+            if (destination === 'sewer' && remaining < 0.2) {
+                assert.ok(actor.adventurer.can_enter, 'The sewer door should be usable from the approach');
+                player.command('/enter {}');
+            } else {
+                player.command('/move ' + JSON.stringify({ forward, strafe }));
+            }
             const reply = await player.waitFor(m => m.type === 'command_result' || m.type === 'error');
             assert.equal(reply.type, 'command_result', reply.message);
             assert.equal(reply.result.queued, player.id);
@@ -106,7 +111,7 @@ async function cross(player, observers) {
             frame = next;
         }
     }
-    assert.deepEqual([...zones], ['Village', 'Meadow', 'Dungeon Entrance', 'Sewer']);
+    assert.deepEqual([...zones], ['Village', 'Sewer']);
     report(samples);
 }
 

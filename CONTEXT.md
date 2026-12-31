@@ -20,7 +20,7 @@ The simulation time of one instance, measured in ticks. It can run, stop or adva
 A complete view of an instance at a particular tick and revision, including its entities and active projectiles. Revisions order snapshots within one instance, even when its clock is paused.
 
 **Passage**:
-A connection between instances that lets a user move their own NPC through a doorway. The sewer passage also returns defeated players to Village for revival.
+A connection between instances. Use the door in Village to enter the sewer. The sewer stairs return players to town, and the same passage returns defeated players for revival.
 
 **Crossing**:
 An NPC's move through a passage into a free, safe position outside the destination doorway. The NPC keeps its identity and party membership, and stays in the source instance if the destination refuses entry.
@@ -89,16 +89,16 @@ The choices and scripted replies presented to the NPC that starts a conversation
 An entity that guards a location or patrols a route when acting autonomously.
 
 **Poring**:
-A slime monster found in the Village pasture. It has a single body hitbox and no skeleton.
+A slime monster found in the sewer. It has a single body hitbox and no skeleton.
 
 **Cockroach**:
 A monster whose skeleton consists of a body and six legs, each with its own hitbox.
 
 **Pasture**:
-A fenced zone that confines its Porings. NPCs can enter through the opening to fight them.
+An area that confines the monsters spawned there.
 
 **Training yard**:
-A Village practice area east of the safe plaza with two dummies and a shooting lane marked at 5, 10 and 14 metres.
+A fenced practice yard east of the Village fountain with a small cottage, two dummies and a shooting lane marked at 5, 10 and 14 metres.
 
 **Practice target**:
 A stationary dummy or bullseye that reports damage and critical hits without losing health or awarding XP.
