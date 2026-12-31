@@ -52,14 +52,17 @@ export class WorldRenderer {
     private readonly routes = new THREE.Group();
     private readonly routeMaterial = new THREE.LineBasicMaterial({ color: 0xffd36b, depthTest: false });
     private routeKey = '';
-    private readonly daylight: THREE.Group;
+    private readonly daylight?: THREE.Group;
+    private readonly updateWater?: (dt: number) => void;
     private previous?: { tick: number; actor: number | null; paused: boolean };
     private pendingCorrection?: { before: Landmarks; after: Landmarks; tick: number; actor: number };
     readonly corrections: (Correction & { time: number })[] = [];
 
     private constructor(readonly renderer: THREE.WebGPURenderer, readonly map: THREE.Object3D,
         readonly definition: MapDefinition, private readonly display: WorldDisplay) {
-        this.daylight = decorate(this.scene, map, definition);
+        const terrain = decorate(this.scene, map, definition);
+        this.daylight = terrain.daylight;
+        this.updateWater = terrain.updateWater;
         this.scene.add(map, this.overlay, this.physics.group);
         this.map.updateMatrixWorld(true);
         this.createOverlay();
@@ -122,10 +125,11 @@ export class WorldRenderer {
     attachCamera(camera: THREE.PerspectiveCamera) {
         this.scene.add(camera);
         // Keep the shadow frustum around the player without rotating it with the view.
-        this.scene.onBeforeRender = () => {
+        const daylight = this.daylight;
+        if (daylight) this.scene.onBeforeRender = () => {
             const { x, z } = camera.position;
-            this.daylight.position.set(Math.round(x / 8) * 8, 0, Math.round(z / 8) * 8);
-            this.daylight.updateMatrixWorld();
+            daylight.position.set(Math.round(x / 8) * 8, 0, Math.round(z / 8) * 8);
+            daylight.updateMatrixWorld();
         };
     }
 
@@ -267,6 +271,7 @@ export class WorldRenderer {
 
     renderDamage(camera: THREE.PerspectiveCamera) {
         camera.updateMatrixWorld();
+        for (const [id, actor] of this.entities) actor.renderImpact(camera, id === this.previous?.actor);
         const pending = this.pendingCorrection;
         this.pendingCorrection = undefined;
         if (pending) {
@@ -300,6 +305,7 @@ export class WorldRenderer {
     }
 
     update(dt: number, playerId: number | null, viewPitch: number | undefined, drawing: boolean, prediction: Prediction): void {
+        this.updateWater?.(dt);
         for (const [key, damage] of this.damage) {
             damage.age += dt;
             if (damage.age >= .8) {
