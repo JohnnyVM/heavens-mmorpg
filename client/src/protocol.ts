@@ -118,6 +118,13 @@ export interface Hitbox {
     label: string;
 }
 export interface PhysicsFrame {
+    impact?: {
+        shoulder: Position;
+        elbow: Position;
+        grip: Position;
+        rotation: [number, number, number, number];
+        fraction: number;
+    };
     min_height: number;
     phase: string;
     progress: number;

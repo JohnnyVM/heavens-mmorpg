@@ -224,7 +224,8 @@ commands! {
     }
     "/attack" => Attack(AttackArgs, Guest) {
         #[serde(flatten)] pub scope: Scope, pub alias: Option<String>, pub kind: AttackKind,
-        pub data: Option<AttackData>, pub slash: Option<crate::world::weapons::Slash>
+        pub data: Option<AttackData>, pub slash: Option<crate::world::weapons::Slash>,
+        pub aim: Option<crate::world::weapons::Slash>
     }
 }
 impl Command {

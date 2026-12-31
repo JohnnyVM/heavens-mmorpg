@@ -24,6 +24,7 @@ pub(super) enum Input {
 #[derive(Clone, Copy, Debug)]
 pub(super) enum Attack {
     Melee(Option<Slash>),
+    AimedMelee(Slash),
     HeavyStrike(Option<Slash>),
     Ranged {
         strength: f32,
@@ -59,7 +60,18 @@ impl Attack {
         kind: AttackKind,
         data: Option<AttackData>,
         slash: Option<Slash>,
+        aim: Option<Slash>,
     ) -> Result<Self> {
+        if let Some(aim) = aim {
+            if kind != AttackKind::Melee
+                || slash.is_some()
+                || data.is_some()
+                || !super::valid_angle(aim.yaw)
+            {
+                return Err("invalid melee aim".into());
+            }
+            return Ok(Self::AimedMelee(aim));
+        }
         if slash.is_some_and(|s| !super::valid_angle(s.yaw) || data.is_some()) {
             return Err("invalid slash".into());
         }
@@ -139,7 +151,11 @@ impl Input {
             Aim(_)
                 if matches!(
                     earlier,
-                    Attack(self::Attack::Melee(Some(_)) | self::Attack::HeavyStrike(Some(_)))
+                    Attack(
+                        self::Attack::AimedMelee(_)
+                            | self::Attack::Melee(Some(_))
+                            | self::Attack::HeavyStrike(Some(_))
+                    )
                 ) =>
             {
                 false

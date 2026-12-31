@@ -9,7 +9,7 @@ import { Connection } from './network';
 import { RpgMenu, attributes, gearNames } from './rpg';
 import type { Choice, Dialogue, EntityState, Role, ServerMessage, Snapshot } from './protocol';
 import { WorldRenderer } from './rendering';
-import { slashHeight } from './physics';
+import { strikeHeight } from './physics';
 
 function element<T extends HTMLElement>(id: string): T {
     const result = document.getElementById(id);
@@ -121,7 +121,7 @@ async function main(): Promise<void> {
             const physics = snapshot.physics ?? snapshot.debug?.physics;
             const id = snapshot.controlled_id;
             const height = physics && id != null && action.type === 'attack' && (action.kind === 'melee' || action.kind === 'heavy_strike')
-                ? slashHeight(physics, id, action.yaw, input.pitch) : undefined;
+                ? strikeHeight(physics, id, action.yaw, input.pitch) : undefined;
             connection?.act(action, height);
         }, {
             stick: element('touch-stick'), thumb: element('touch-thumb'),
@@ -334,8 +334,9 @@ async function main(): Promise<void> {
         if (controlled && attack && frame.tick - attack.tick < 3 && attack.tick !== attackTick) {
             attackTick = attack.tick;
             const weapon = player.character?.equipment.right;
-            const effect = attack.kind === 'melee' || attack.kind === 'heavy_strike'
-                ? weapon === 'dagger' || weapon === 'sword' ? 'slash' : 'blunt'
+            const effect = attack.kind === 'melee'
+                ? weapon === 'sword' || weapon === 'mace' ? 'overhead' : 'thrust'
+                : attack.kind === 'heavy_strike' ? 'slash'
                 : attack.kind === 'ranged' || attack.kind === 'double_shot' ? 'arrow' : attack.kind;
             attackEffect.dataset.kind = effect;
             attackEffect.getAnimations().forEach(animation => animation.cancel());
@@ -666,7 +667,7 @@ async function main(): Promise<void> {
             input.update(dt);
             aimGuide.hidden = !input.drawing || cameras.mode !== 'first_person';
             const draw = input.bowDraw;
-            world.update(dt, control.viewedId, cameras.mode === 'first_person', {
+            world.update(dt, control.viewedId, cameras.mode === 'first_person' ? input.pitch : undefined, {
                 forward: input.forward, strafe: input.strafe, yaw: input.yaw, draw,
             });
             cameras.update(dt, world.position(control.viewedId));

@@ -324,7 +324,7 @@ export class WorldRenderer {
         }
     }
 
-    update(dt: number, playerId: number | null, firstPerson: boolean, prediction: Prediction): void {
+    update(dt: number, playerId: number | null, viewPitch: number | undefined, prediction: Prediction): void {
         for (const [key, damage] of this.damage) {
             damage.age += dt;
             if (damage.age >= .8) {
@@ -346,7 +346,7 @@ export class WorldRenderer {
         }
         for (const [id, visual] of this.entities) {
             const controlled = visual.alive && !this.previous?.paused && id === this.previous?.actor;
-            visual.animate(dt, firstPerson && id === playerId, controlled ? prediction : undefined);
+            visual.animate(dt, id === playerId ? viewPitch : undefined, controlled ? prediction : undefined);
             this.markers.get(id)!.visible = this.showMarkers && visual.alive;
         }
     }

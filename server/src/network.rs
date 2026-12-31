@@ -148,6 +148,8 @@ async fn client_file(State(state): State<AppState>, Path(file): Path<String>) ->
         "text/javascript"
     } else if file.ends_with(".css") {
         "text/css"
+    } else if file.ends_with(".ogg") {
+        "audio/ogg"
     } else {
         return StatusCode::NOT_FOUND.into_response();
     };

@@ -36,9 +36,11 @@ An actor enters combat when a visible opponent with a control zone is within the
 
 ## Melee
 
-An accepted attack spends stamina and starts the cooldown. The slash locks its height and direction at input. The first tick prepares the weapon. The dagger sweeps 120° in three ticks. Other weapons take six ticks. The outward stroke stops at the first contact with a part, another outward blade or terrain. Two touching blades both return. A wall or another blade blocks damage to a part touched at the same instant. The return retraces the traveled arc at 20° per tick. A new stroke requires both the cooldown and the return to finish.
+An accepted attack spends stamina and starts the cooldown. Normal melee locks the aim at input. A sword or mace comes down from above. A dagger thrusts forward, and an empty hand punches. An explicit `slash` uses the 120° horizontal arc.
 
-The client aims at the torso of the enemy closest to the view center and clamps the height to the equipped weapon's reach. For low targets the blade pitches downward while the grip stays within arm reach. A wall stops the weapon. Heavy Strike uses the same sweep and multiplies damage by 1.75.
+The first tick prepares the weapon. The dagger takes three ticks to extend fully. Other weapons take six ticks. The outward stroke stops at the first contact with a part, another outward blade or terrain. Two touching blades both return. A wall or another blade blocks damage to a part touched at the same instant. A full return takes six ticks. A new stroke requires both the cooldown and the return to finish.
+
+The client aims at the torso of the enemy closest to the view center and clamps the height to the equipped weapon's reach. For low targets the blade pitches downward while the grip stays within arm reach. Heavy Strike uses the horizontal sweep and multiplies damage by 1.75.
 
 The return starts at contact and uses the rest of that tick. It follows the moving shoulder and checks only solid map geometry. A returning weapon deals no damage and cannot clash. If terrain blocks the return, the weapon holds its last clear pose until the path opens.
 

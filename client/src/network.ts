@@ -108,7 +108,7 @@ export class Connection {
         this.moving = moving;
     }
 
-    act(input: CombatInput, slashHeight?: number): void {
+    act(input: CombatInput, strikeHeight?: number): void {
         if (!this.joined || this.actor === null) return;
         if (input.type === 'draw') {
             this.gameplay('/draw', { angle: input.yaw, ...input.draw, cancel: input.cancel });
@@ -122,9 +122,12 @@ export class Connection {
             this.gameplay('/talk', {});
             return;
         }
-        const slash = (input.kind === 'melee' || input.kind === 'heavy_strike') && slashHeight !== undefined
-            ? { yaw: input.yaw, height: slashHeight } : undefined;
-        this.gameplay('/attack', { kind: input.kind, data: input.data, slash });
+        const target = strikeHeight === undefined ? undefined : { yaw: input.yaw, height: strikeHeight };
+        this.gameplay('/attack', {
+            kind: input.kind, data: input.data,
+            aim: input.kind === 'melee' ? target : undefined,
+            slash: input.kind === 'heavy_strike' ? target : undefined,
+        });
     }
 
     close(): void { this.socket.close(); }
