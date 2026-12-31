@@ -1,6 +1,6 @@
 import * as THREE from 'three/webgpu';
 import type { EntityState, Motion, PhysicsFrame } from './protocol';
-import { createAdventurer, cockroachModel, slimeModel, dummyModel, bullseyeModel } from './models';
+import { bowLengths, createAdventurer, cockroachModel, slimeModel, dummyModel, bullseyeModel } from './models';
 import { jointTransforms, type WorldDisplay } from './world-display';
 import { eyeHeight } from './camera';
 
@@ -13,6 +13,16 @@ const down = new THREE.Vector3(0, -1, 0);
 const right = new THREE.Vector3(1, 0, 0);
 const up = new THREE.Vector3(0, 1, 0);
 const tickSeconds = .1;
+const sparks = new THREE.BufferGeometry();
+const streaks: number[] = [];
+for (let i = 0; i < 8; i++) {
+    const angle = i * Math.PI / 4 + .19;
+    for (const radius of [.11, i % 2 ? .18 : .23]) {
+        streaks.push(radius * Math.cos(angle), radius * Math.sin(angle), 0);
+    }
+}
+sparks.setAttribute('position', new THREE.Float32BufferAttribute(streaks, 3));
+const sparkLight = new THREE.LineBasicMaterial({ color: 0xffdf8b });
 const cockroachLegs = ['left_front', 'left_middle', 'left_back', 'right_front', 'right_middle', 'right_back'];
 
 export interface Prediction {
@@ -54,6 +64,8 @@ export class Actor {
     private readonly shade = new THREE.Mesh(circle, shadow);
     private readonly skeleton?: THREE.Skeleton;
     private readonly torso?: THREE.Object3D;
+    private readonly eyes: THREE.Object3D[] = [];
+    private readonly impact = new THREE.LineSegments(sparks, sparkLight);
     private readonly bodySurface?: THREE.Object3D;
     private readonly armor?: THREE.Object3D;
     private readonly joints: THREE.Object3D[] = [];
@@ -95,7 +107,7 @@ export class Actor {
         if (model) {
             this.body = model.clone();
         } else {
-            const adventurer = createAdventurer();
+            const adventurer = createAdventurer(state.alias === 'weapon-smith');
             this.body = adventurer.model;
             this.skeleton = adventurer.skeleton;
         }
@@ -109,6 +121,9 @@ export class Actor {
         this.shade.position.y = 0.024;
         this.shade.scale.set(state.mob ? 0.35 : 0.41, state.mob ? 0.35 : 0.32, 1);
         this.root.add(this.shade, this.body);
+        this.impact.visible = false;
+        this.impact.position.y = this.height * .65;
+        this.root.add(this.impact);
         if (state.type === 'cockroach') {
             for (const side of sides) {
                 for (const i of [-1, 0, 1]) {
@@ -122,6 +137,8 @@ export class Actor {
             this.stride = state.id * 2.4;
         } else if (this.skeleton) {
             this.torso = this.body.getObjectByName('torso')!;
+            for (const side of sides) this.eyes.push(this.torso.getObjectByName('eye' + side)!);
+            this.elapsed = state.id % 5;
             this.bodySurface = this.body.getObjectByName('body')!;
             this.armor = this.body.getObjectByName('armor')!;
             this.joints.push(this.torso);
@@ -140,6 +157,14 @@ export class Actor {
     }
 
     get alive() { return this.state.hp > 0; }
+
+    renderImpact(camera: THREE.Camera, local: boolean) {
+        this.impact.visible = !local && this.hitTime < .22;
+        if (this.impact.visible) {
+            this.impact.quaternion.copy(this.root.quaternion).invert().multiply(camera.quaternion);
+            this.impact.scale.setScalar(.55 + this.hitTime * 4);
+        }
+    }
 
     apply(state: EntityState, tick: number, frame: PhysicsFrame | null) {
         const newLife = !this.alive && (state.hp > 0 || state.last_hit_tick !== this.state.last_hit_tick);
@@ -410,14 +435,15 @@ export class Actor {
 
     private drawBow(weapon: THREE.Object3D, strength: number) {
         const pull = strength * 0.35;
+        const length = weapon.name === 'longbow' ? bowLengths.longbow : bowLengths.bow;
         const arrow = weapon.getObjectByName('arrow')!;
         arrow.visible = strength > 0;
-        arrow.position.z = pull - 0.085;
+        arrow.position.z = pull - .14;
         for (const sign of sides) {
             const string = weapon.getObjectByName('string' + sign)!;
-            string.position.set(0, sign * 0.31, 0.24 + pull / 2);
-            string.scale.y = Math.hypot(0.62, pull);
-            string.rotation.x = -sign * Math.atan2(pull, 0.62);
+            string.position.set(0, sign * length / 2, .24 + pull / 2);
+            string.scale.y = Math.hypot(length, pull);
+            string.rotation.x = -sign * Math.atan2(pull, length);
         }
     }
 
@@ -442,7 +468,7 @@ export class Actor {
             tip = hand.localToWorld(new THREE.Vector3(0, 2 * this.frame.blade.half[2], 0));
         } else if (this.bow) {
             const arrow = this.bow.getObjectByName('arrow')!;
-            if (arrow.visible) tip = arrow.localToWorld(new THREE.Vector3(0, 0, -.395));
+            if (arrow.visible) tip = arrow.localToWorld(new THREE.Vector3(0, 0, -.4225));
         }
         return { body, grip, tip };
     }
@@ -532,6 +558,8 @@ export class Actor {
             this.setTransforms(this.confirmed!);
             if (this.bow) this.drawBow(this.bow, this.state.motion.draw?.strength ?? 0);
         }
+        const blink = Math.max(0, 1 - Math.abs(this.elapsed % 4.3 - .08) / .08);
+        for (const eye of this.eyes) eye.scale.y = 1 - .92 * blink;
         this.blendArm(dt);
         if (firstPerson && !this.bow && !this.state.motion.gear) this.frameHands(viewPitch);
     }
