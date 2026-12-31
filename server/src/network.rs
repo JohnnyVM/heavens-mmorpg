@@ -107,11 +107,17 @@ pub async fn portal(
     Ok(address)
 }
 
-async fn info(State(state): State<AppState>) -> axum::Json<serde_json::Value> {
+async fn info(State(state): State<AppState>) -> impl IntoResponse {
     let world = state.world.read().unwrap();
     let entry = world.entry.as_ref().unwrap();
     let frame = world.instances[entry].frames.borrow();
-    axum::Json(json!({"world":state.alias.as_ref(),"entry":entry,"map":frame.snapshot.map_id}))
+    (
+        [(
+            "x-heavens-server-version",
+            concat!("v", env!("CARGO_PKG_VERSION")),
+        )],
+        axum::Json(json!({"world":state.alias.as_ref(),"entry":entry,"map":frame.snapshot.map_id})),
+    )
 }
 
 async fn map_file(

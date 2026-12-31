@@ -247,7 +247,7 @@ dependencies = [
 
 [[package]]
 name = "heavens-server"
-version = "0.0.0-beta22"
+version = "0.0.0-beta23"
 dependencies = [
  "axum",
  "heavens-physics",
