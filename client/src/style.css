@@ -51,7 +51,7 @@ form { margin-top: 20px; border-top: 1px solid var(--rule); padding-top: 16px; }
 label { font-size: 13px; display: block; margin: 7px 0; }
 input[type=password] { width: 100%; padding: 8px; border: 1px solid var(--rule); border-radius: 3px; background: #171412; }
 pre { font-size: 11px; white-space: pre-wrap; overflow-wrap: anywhere; }
-#aim-guide, #attack-effect, #combat-status, #weapon-cue, #incoming-cue, #focus-marker, .combat-damage {
+#aim-guide, #attack-star, #attack-effect, #combat-status, #weapon-cue, #incoming-cue, #focus-marker, .combat-damage {
     position: absolute;
     left: 50%;
     top: 50%;
@@ -65,6 +65,46 @@ pre { font-size: 11px; white-space: pre-wrap; overflow-wrap: anywhere; }
     border: 1px solid #fff9db;
     border-radius: 50%;
     box-shadow: 0 0 3px #000;
+}
+#attack-star {
+    display: grid;
+    place-items: center;
+    filter: drop-shadow(0 1px 2px #160e09) drop-shadow(0 0 1px #160e09);
+}
+#attack-star::before {
+    content: "";
+    width: 6px;
+    height: 6px;
+    background: #fff6db;
+    transform: rotate(45deg);
+}
+#attack-star span {
+    position: absolute;
+    bottom: calc(50% + 10px);
+    width: 8px;
+    height: 17px;
+    transform-origin: 50% calc(100% + 10px);
+    background: #fff6dbb3;
+    clip-path: polygon(50% 0, 100% 100%, 50% 77%, 0 100%);
+}
+#attack-star .upper-left { transform: rotate(-60deg); }
+#attack-star .upper-right { transform: rotate(60deg); }
+#attack-star .lower-left { transform: rotate(-135deg); }
+#attack-star .lower-right { transform: rotate(135deg); }
+#attack-star[data-direction="overhead"] .overhead,
+#attack-star[data-direction="upper_left"] .upper-left,
+#attack-star[data-direction="upper_right"] .upper-right,
+#attack-star[data-direction="lower_left"] .lower-left,
+#attack-star[data-direction="lower_right"] .lower-right {
+    width: 14px;
+    height: 26px;
+    background: #ffbf48;
+}
+#attack-star[data-direction="thrust"]::before,
+#attack-star[data-direction="punch"]::before {
+    width: 12px;
+    height: 12px;
+    background: #ffbf48;
 }
 #attack-effect { opacity: 0; width: 36px; height: 36px; color: #fff4d1; }
 #attack-effect[data-kind="slash"] {
