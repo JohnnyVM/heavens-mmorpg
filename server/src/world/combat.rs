@@ -941,7 +941,7 @@ impl Instance {
                 return;
             }
         };
-        if equipment.bow().is_some() || !direction.valid_for(weapon) || !aim.reachable(weapon) {
+        if equipment.hands_occupied() || !direction.valid_for(weapon) || !aim.reachable(weapon) {
             return;
         }
         combat.guard_since = None;
@@ -1497,6 +1497,10 @@ mod tests {
     #[test]
     fn timed_guard_refresh_does_not_extend_window_and_break_exhausts() {
         let (mut world, id) = encounter();
+        world.act(id, Input::Equip(Gear::Dagger, true));
+        for _ in 0..40 {
+            world.step();
+        }
         world.act(id, Input::Guard(true));
         world.step();
         let combat = &mut world.entities.get_mut(&id).unwrap().body_mut().combat;

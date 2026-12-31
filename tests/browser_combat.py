@@ -34,6 +34,14 @@ def run(page, witness, url):
         page.locator("#gesture").wait_for(state="hidden")
         page.locator("#aim-guide").wait_for(state="hidden")
 
+    def equip(name, item):
+        page.keyboard.press("i")
+        page.locator("#inventory .rpg-row").filter(has_text=name).get_by_role("button", name="Equip").click()
+        wait_for(page, lambda: current()["character"]["equipment"]["right"] == item, timeout_ms=10000)
+        page.keyboard.press("Escape")
+        canvas.focus()
+
+    equip("Dagger", "dagger")
     page.keyboard.down("w")
     try:
         wait_for(page, lambda: current()["position"][2] < 6)
@@ -56,6 +64,7 @@ def run(page, witness, url):
     assert current()["adventurer"]["stamina"] < 100
     print("PASS: held guard, directional preparation and release without mouse lock.")
 
+    equip("Crystal book", "book")
     # Drag the view down to the slime before drawing the upward Bolt gesture.
     page.mouse.move(500, 280)
     page.mouse.down()
@@ -88,11 +97,7 @@ def run(page, witness, url):
     assert entity(remote, other)["hp"] > 0
     print("PASS: client recognizes Bolt, sends draw timing, and both clients observe the hit.")
 
-    page.keyboard.press("i")
-    page.locator("#inventory .rpg-row").filter(has_text="Basic bow").get_by_role("button", name="Equip").click()
-    wait_for(page, lambda: current()["character"]["equipment"]["left"] == "bow", timeout_ms=10000)
-    page.keyboard.press("Escape")
-    canvas.focus()
+    equip("Basic bow", "bow")
     page.wait_for_timeout(300)
     page.mouse.down(button="right")
     wait_for(page, lambda: (current()["motion"]["draw"] or {}).get("strength", 0) >= 0.5)

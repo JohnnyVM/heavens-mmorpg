@@ -233,9 +233,9 @@ meter::-moz-meter-bar { background: var(--fill); }
 #feedback { color: #ffda91; }
 #gesture {
     position: absolute;
-    inset: 0 clamp(12px, 4vw, 64px) 0 auto;
+    inset: 0 auto 26vh calc(50% + clamp(64px, 8vw, 104px));
     margin: auto 0;
-    width: min(360px, 70vmin, 42vw);
+    width: min(320px, 40vh, 38vw);
     height: auto;
     pointer-events: none;
     background: #171c26ba;

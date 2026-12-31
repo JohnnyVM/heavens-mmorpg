@@ -8,7 +8,7 @@ use crate::protocol::EntityKind;
 
 fn melee_reach(body: &Body) -> f32 {
     body.character.as_ref().map_or(LUNGE, |character| {
-        if character.change.is_some() || character.equipment.bow().is_some() {
+        if character.change.is_some() || character.equipment.hands_occupied() {
             0.
         } else {
             reach(character.equipment.melee())

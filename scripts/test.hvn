@@ -68,6 +68,8 @@
 /instance {"world":"test","args":"create","alias":"knockback","map":"test_world","spawn":[-20,16]}
 /create {"world":"test","instance":"knockback","alias":"hero","item":"adventurer","position":[-20,-2.3],"stats":{"strength":6}}
 /create {"world":"test","instance":"knockback","alias":"guard","item":"guard","position":[-20,-3],"peaceful":true}
+/equip {"world":"test","instance":"knockback","alias":"hero","item":"dagger","equip":true}
+/time {"world":"test","instance":"knockback","args":"advance","ticks":40}
 /melee {"world":"test","instance":"knockback","alias":"hero","action":"release","direction":"thrust","yaw":0,"height":0.25}
 /time {"world":"test","instance":"knockback","args":"advance","ticks":5}
 /verify {"world":"test","instance":"knockback","alias":"hero","hp":100,"result":"hit"}

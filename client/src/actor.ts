@@ -3,6 +3,7 @@ import type { EntityState, Motion, PhysicsFrame } from './protocol';
 import { bowLengths, createAdventurer, cockroachModel, slimeModel, dummyModel, bullseyeModel } from './models';
 import { jointTransforms, type WorldDisplay } from './world-display';
 import { eyeHeight } from './camera';
+import { CastingEffect } from './magic';
 
 const shadow = new THREE.MeshBasicMaterial({
     color: 0x1e2b27, transparent: true, opacity: 0.26, depthWrite: false,
@@ -75,6 +76,11 @@ export class Actor {
     private state: EntityState;
     private frame: PhysicsFrame | null = null;
     private bow?: THREE.Object3D;
+    private book?: THREE.Object3D;
+    private focus?: THREE.Object3D;
+    private casting?: CastingEffect;
+    private bookOpen = 0;
+    private castTick = -1;
     private confirmed?: Float64Array;
     private sinceSnapshot = 0;
     private prediction?: Prediction;
@@ -203,7 +209,7 @@ export class Actor {
                 }
             }
             const equipment = state.motion.gear > 0 ? state.character?.change?.target : state.character?.equipment;
-            this.bow = undefined;
+            this.bow = this.book = this.focus = undefined;
             if (equipment) {
                 for (const [i, hand] of this.hands.entries()) {
                     const equipped = i ? equipment.right : equipment.left;
@@ -214,9 +220,14 @@ export class Actor {
                 if (equipment.left === 'bow' || equipment.left === 'longbow') {
                     this.bow = this.hands[0].getObjectByName(equipment.left);
                 }
+                if (equipment.left === 'book' || equipment.left === 'wand') {
+                    const channel = this.hands[0].getObjectByName(equipment.left)!;
+                    this.focus = channel.getObjectByName('focus');
+                    if (equipment.left === 'book') this.book = channel;
+                }
                 // During an equipment change the shared solver moves the hands
                 // independently of the previous weapon's striking surface.
-                const active = this.bow || state.motion.gear ? null : frame;
+                const active = this.bow || this.book || state.motion.gear ? null : frame;
                 if (this.frame && !active) this.resetWeapon();
                 this.frame = active;
                 if (active) fitWeapon(this.hands[1], active);
@@ -252,6 +263,15 @@ export class Actor {
             if (tick - this.hitTick < 3) this.hitTime = 0;
         }
         const action = state.attack;
+        const cast = state.adventurer?.spell_draw;
+        if (cast && cast.cast_tick !== this.castTick) {
+            this.castTick = cast.cast_tick;
+            if (tick - cast.cast_tick <= 3) {
+                if (this.book) this.bookOpen = 1;
+                this.casting ??= new CastingEffect();
+                this.casting.cast(action?.tick === cast.cast_tick ? action.kind : 'bolt');
+            }
+        }
         if (action && action.tick !== this.actionTick) {
             this.actionTick = action.tick;
             if (state.mob && action.kind === 'lunge') this.lungeTime = (tick - action.tick) / 10;
@@ -373,6 +393,26 @@ export class Actor {
         }
     }
 
+    private animateBook(dt: number, drawing: boolean, firstPerson: boolean) {
+        this.bookOpen = drawing ? Math.min(1, this.bookOpen + dt * 4) : Math.max(0, this.bookOpen - dt * 2.5);
+        const open = this.bookOpen;
+        const width = .14 + .11 * open;
+        const book = this.book!;
+        book.position.x = width + .125 * open;
+        book.rotation.x = -.72 - .24 * open;
+        book.getObjectByName('hinge')!.rotation.y = -Math.PI * open;
+        const lift = .14 * Math.sin(Math.PI * open) + .08 * open;
+        this.focus!.position.set(-.125 * open, .01, .024 + lift);
+        if (firstPerson) return;
+        // Hold both edges in front of the torso as the cover swings open.
+        for (const [i, side] of sides.entries()) {
+            const yaw = side * (.14 - .2 * open);
+            this.joints[1 + i * 3].rotation.set(1.05, yaw, 0);
+            this.joints[2 + i * 3].rotation.set(.5, 0, 0);
+            this.hands[i].rotation.set(-1.55, -yaw, 0);
+        }
+    }
+
     private frameHands(pitch: number) {
         // Frame the visible forearms relative to the eye after sampling the rig.
         // The torso still carries the locked yaw, even when the player looks away.
@@ -387,7 +427,11 @@ export class Actor {
             const direction = down.clone().applyQuaternion(forearm);
             const grip = elbow.position.clone().applyQuaternion(shoulder.quaternion)
                 .add(shoulder.position).addScaledVector(direction, -hand.position.y);
-            if (i && this.frame) {
+            if (this.book) {
+                const open = this.bookOpen;
+                grip.set(side * (.14 + .11 * open), -.23 + .035 * open, -.82);
+                wrist.identity();
+            } else if (i && this.frame) {
                 // Follow the shoulder-to-grip travel. The shoulder itself can drop
                 // for a low target, so keep its height contribution smaller.
                 const lateral = grip.x - .2;
@@ -489,7 +533,7 @@ export class Actor {
         if (this.bow) this.drawBow(this.bow, motion.draw?.strength ?? 0);
     }
 
-    animate(dt: number, viewPitch: number | undefined, prediction?: Prediction) {
+    animate(dt: number, viewPitch: number | undefined, drawing: boolean, prediction?: Prediction) {
         const firstPerson = viewPitch !== undefined;
         this.body.visible = !firstPerson || !!this.torso;
         this.shade.visible = !firstPerson;
@@ -498,6 +542,7 @@ export class Actor {
             this.armor.visible = !firstPerson && !!this.state.character?.equipment.armor;
         }
         if (!this.alive) {
+            this.casting?.update(undefined, false, dt);
             this.animateCorpse(dt, firstPerson);
             return;
         }
@@ -561,10 +606,14 @@ export class Actor {
         const blink = Math.max(0, 1 - Math.abs(this.elapsed % 4.3 - .08) / .08);
         for (const eye of this.eyes) eye.scale.y = 1 - .92 * blink;
         this.blendArm(dt);
+        if (this.book && !this.state.motion.gear) this.animateBook(dt, drawing, firstPerson);
+        if (drawing && this.focus) this.casting ??= new CastingEffect();
+        this.casting?.update(this.focus, drawing, dt);
         if (firstPerson && !this.bow && !this.state.motion.gear) this.frameHands(viewPitch);
     }
 
     dispose() {
+        this.casting?.dispose();
         this.restoreMaterials();
         this.skeleton?.dispose();
         this.gel?.material.dispose();

@@ -60,6 +60,8 @@ try {
     assert.match((await player.waitFor(m => m.type === 'error')).message, /unknown field/);
     player.command('/attack {"kind":"bolt","data":{"pitch":2,"draw_started_at_ms":1,"draw_ms":100}}');
     assert.equal((await player.waitFor(m => m.type === 'error')).message, 'invalid attack data');
+    player.command('/equip {"item":"dagger","equip":true}');
+    await player.waitFor(m => m.type === 'snapshot' && entity(m, player.id)?.character.equipment.right === 'dagger');
     player.command('/melee {"action":"release","direction":"thrust","yaw":0,"height":1.2}');
     const protectedFrame = await player.waitFor(m => m.type === 'snapshot' && entity(m, player.id)?.adventurer.last_action?.result === 'protected');
     assert.equal(entity(protectedFrame, player.id).adventurer.stamina, 100);
@@ -79,7 +81,7 @@ try {
     } finally { clearInterval(interval); }
     player.command('/move {"forward":0,"strafe":0}');
     await sleep(600);
-    const afterStop = await player.waitFor(m => m.type === 'snapshot' && m.tick >= start.tick + 25);
+    const afterStop = await player.waitFor(m => m.type === 'snapshot' && m.tick >= protectedFrame.tick + 25);
     const matching = await observer.waitFor(m => m.type === 'snapshot' && m.tick === afterStop.tick);
     assert.deepEqual(matching.entities, afterStop.entities);
     player.socket.close();

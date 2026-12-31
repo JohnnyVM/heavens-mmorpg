@@ -149,7 +149,7 @@ export class Input {
     setCombatState(enabled: boolean, player?: EntityState): void {
         const equipment = player?.character?.equipment;
         const weapon = equipment?.right ?? null;
-        const canStrike = enabled && !!player?.can_attack;
+        const canStrike = enabled && !!player?.can_attack && weapon !== 'book';
         const canCast = enabled && (equipment?.left === 'book' || equipment?.left === 'wand');
         if (!enabled || weapon !== this.weapon || (!canStrike && !this.drawing) || (!canCast && this.drawing)) {
             this.cancelAction();
