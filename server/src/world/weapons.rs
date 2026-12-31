@@ -1038,9 +1038,9 @@ impl SolvedSweep {
 }
 
 fn solve_sweeps(jobs: Vec<SweepJob>, walls: &[Motion]) -> Vec<SolvedSweep> {
-    // A small group can finish before a worker wakes up. Keep these
-    // batches on the simulation thread, including contact revisions.
-    if jobs.len() <= 3 {
+    // A single sweep needs no dispatch. Even two nearby blades can
+    // each require exact contacts with several moving parts.
+    if jobs.len() <= 1 {
         return jobs.into_iter().map(|job| job.solve(walls)).collect();
     }
     // Reuse the pool across ticks and contact groups. Indexed collection
@@ -1387,7 +1387,7 @@ impl Instance {
             sweep.find_contacts(walls, time, Some(revised));
             sweep.candidates - before
         };
-        if jobs.len() <= 3 {
+        if jobs.len() <= 1 {
             self.contacts.candidates += jobs.into_iter().map(refresh).sum::<usize>();
         } else {
             self.contacts.candidates += jobs.into_par_iter().map(refresh).sum::<usize>();
