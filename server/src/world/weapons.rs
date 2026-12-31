@@ -350,7 +350,9 @@ fn shoulder(position: [f32; 2], yaw: f32) -> [f64; 3] {
 
 fn ready_pose(body: &Body, in_combat: bool) -> Option<Frame> {
     let character = body.character.as_ref()?;
-    if !body.parts.can_attack() || character.change.is_some() || character.equipment.bow().is_some()
+    if !body.parts.can_attack()
+        || character.change.is_some()
+        || character.equipment.hands_occupied()
     {
         return None;
     }
@@ -2242,6 +2244,10 @@ mod tests {
                 false,
             )
             .unwrap();
+        world.act(attacker, Input::Equip(Gear::Dagger, true));
+        for _ in 0..40 {
+            world.step();
+        }
         strike(&mut world, attacker, Direction::Thrust, 0., 1.2);
         for _ in 0..4 {
             world.step();

@@ -383,7 +383,7 @@ async function main(): Promise<void> {
             : combat.riposte_until > frame.tick ? 'Riposte' : combat.phase === 'guard' ? 'Guard' : '';
         weaponCue.hidden = !cue;
         if (weaponCue.textContent !== cue) weaponCue.textContent = cue;
-        const incoming = !input.bow && player.can_attack ? aim.incoming(input, frame.tick) : undefined;
+        const incoming = !input.bow && player.character?.equipment.right !== 'book' && player.can_attack ? aim.incoming(input, frame.tick) : undefined;
         incomingCue.hidden = !incoming?.combat.direction;
         if (incoming?.combat.direction) {
             const text = 'Block ' + directions[incoming.combat.direction];
@@ -726,7 +726,7 @@ async function main(): Promise<void> {
         if (!snapshots.joined || snapshot) {
             input.update(dt);
             const strength = updateWeaponCues(snapshot, dt);
-            world.update(dt, control.viewedId, cameras.mode === 'first_person' ? input.pitch : undefined, {
+            world.update(dt, control.viewedId, cameras.mode === 'first_person' ? input.pitch : undefined, input.drawing, {
                 forward: input.forward, strafe: input.strafe, yaw: input.yaw,
             });
             cameras.update(dt, world.position(control.viewedId));

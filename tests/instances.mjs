@@ -91,6 +91,9 @@ async function checkPartyXp(portal) {
         const [killer, partner] = players;
         checkParty(await invite(killer, partner, -Math.PI / 2), players);
 
+        await command(killer, '/equip {"item":"dagger","equip":true}');
+        const [equipped] = await advance(40);
+        assert.equal(entity(equipped, killer.id).character.equipment.right, 'dagger');
         await command(killer, '/aim {"angle":0}');
         async function defeatGuard(expectedXp) {
             const { id } = await setup('create', {
@@ -285,7 +288,11 @@ async function withDaggerParty(portal, positions, placements, flankStats, check)
         const party = await invite(center, west, Math.PI / 2);
         checkParty(party, [center, east, west]);
         for (const player of players) {
-            assert.equal(entity(party[0], player.id).character.equipment.right, 'dagger');
+            await command(player, '/equip {"item":"dagger","equip":true}');
+        }
+        const [equipped] = await advance(40);
+        for (const player of players) {
+            assert.equal(entity(equipped, player.id).character.equipment.right, 'dagger');
         }
         if (flankStats) {
             for (const player of [east, west]) {

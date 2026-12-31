@@ -80,6 +80,33 @@ const metal = new THREE.MeshStandardMaterial({ color: 0x929996, metalness: 0.58,
 const crystal = new THREE.MeshStandardMaterial({ color: 0x5da7d2, emissive: 0x134758 });
 const straw = new THREE.MeshStandardMaterial({ color: 0xd7ae5e });
 
+function spellPage(title: string, gesture: string, mana: number) {
+    const canvas = document.createElement('canvas');
+    canvas.width = 256;
+    canvas.height = 320;
+    const ink = canvas.getContext('2d')!;
+    ink.fillStyle = '#f4dfae';
+    ink.fillRect(0, 0, canvas.width, canvas.height);
+    ink.strokeStyle = '#986535';
+    ink.lineWidth = 3;
+    ink.strokeRect(12, 12, 232, 296);
+    ink.textAlign = 'center';
+    ink.fillStyle = '#503422';
+    ink.font = 'bold 42px Georgia';
+    ink.fillText(title, 128, 68);
+    ink.font = '30px Georgia';
+    ink.fillText(mana + ' mana', 128, 117);
+    ink.font = 'bold 110px Georgia';
+    ink.fillText(gesture, 128, 236);
+    const map = new THREE.CanvasTexture(canvas);
+    map.colorSpace = THREE.SRGBColorSpace;
+    return new THREE.MeshStandardMaterial({ map });
+}
+
+const parchment = new THREE.MeshStandardMaterial({ color: 0xe7d2a0 });
+const boltPage = spellPage('Bolt', '↑', 25);
+const mendPage = spellPage('Mend', 'V', 20);
+
 function equipment(hand: THREE.Bone, side: number) {
     if (side === 1) {
         for (const name of ['dagger', 'sword', 'mace']) {
@@ -142,12 +169,24 @@ function equipment(hand: THREE.Bone, side: number) {
         }
         return;
     }
+    const grip = new THREE.Group();
+    grip.name = 'book';
+    grip.position.set(.14, 0, -.025);
+    grip.rotation.x = -.72;
+    hand.add(grip);
+    block(grip, cloth, 0, 0, -.065, .25, .32, .016, .006);
+    block(grip, parchment, 0, 0, -.036, .235, .302, .042, .004);
+    mesh(grip, new THREE.PlaneGeometry(.23, .3), boltPage, 0, 0, -.014);
+    block(grip, leather, -.125, 0, -.035, .015, .32, .075, .006);
+    const hinge = new THREE.Group();
+    hinge.name = 'hinge';
+    hinge.position.set(-.125, 0, -.01);
+    grip.add(hinge);
     const book = new THREE.Group();
-    book.name = 'book';
-    book.rotation.x = -0.5;
-    hand.add(book);
-    block(book, leather, 0, 0.12, -0.04, 0.25, 0.32, 0.06, 0.012);
-    block(book, edge, 0, 0.12, -0.04, 0.23, 0.305, 0.065, 0.008);
+    book.position.set(.125, -.12, .01);
+    hinge.add(book);
+    block(book, parchment, 0, .12, -.014, .235, .302, .012, .004);
+    mesh(book, new THREE.PlaneGeometry(.23, .3), mendPage, 0, .12, -.021).rotation.y = Math.PI;
     block(book, cloth, 0, 0.12, 0, 0.24, 0.31, 0.02, 0.008);
     for (const sign of [-1, 1]) {
         block(book, edge, 0, .12 + sign*.137, .011, .208, .006, .004, .002);
@@ -158,7 +197,7 @@ function equipment(hand: THREE.Bone, side: number) {
         }
     }
     block(book, edge, 0, .13, .014, .09, .09, .009, .008).rotation.z = Math.PI / 4;
-    mesh(book, new THREE.OctahedronGeometry(0.048), crystal, 0, 0.13, 0.024);
+    mesh(grip, new THREE.OctahedronGeometry(0.048), crystal, 0, .01, .024).name = 'focus';
     const wand = new THREE.Group();
     wand.name = 'wand';
     wand.rotation.x = -.35;
@@ -167,7 +206,9 @@ function equipment(hand: THREE.Bone, side: number) {
     for (const y of [.05, .34, .4]) {
         mesh(wand, new THREE.CylinderGeometry(.028, .028, .03, 10), edge, 0, y, 0);
     }
-    mesh(wand, new THREE.OctahedronGeometry(.065), crystal, 0, .47, 0).scale.y = 1.4;
+    const tip = mesh(wand, new THREE.OctahedronGeometry(.065), crystal, 0, .47, 0);
+    tip.name = 'focus';
+    tip.scale.y = 1.4;
     const bow = new THREE.Group();
     bow.name = 'bow';
     hand.add(bow);

@@ -69,7 +69,7 @@ Arrows and spells launch at eye height (1.65 m). A projectile stops at the first
 | Bolt | 8 m/s | 1.5 s | Electric sparks and a mark fading over 5 s |
 | Fire Bolt | 8 m/s | 1.5 s | Embers and a mark fading over 5 s |
 
-Gravity accelerates arrows downward at 9.81 m/s². Hold to draw and aim with the camera. The basic bow reaches full draw in 10 ticks and the longbow in 15. Draw fraction scales speed and damage. A release below 10% cancels. At full draw, holding consumes 5 stamina per second. Sway increases during the hold and doubles while moving. Exhaustion ends the draw without firing. Spells travel straight. A book or wand channels magic. A wand adds 25% to Bolt and Fire Bolt damage.
+Gravity accelerates arrows downward at 9.81 m/s². Hold to draw and aim with the camera. The basic bow reaches full draw in 10 ticks and the longbow in 15. Draw fraction scales speed and damage. A release below 10% cancels. At full draw, holding consumes 5 stamina per second. Sway increases during the hold and doubles while moving. Exhaustion ends the draw without firing. Spells travel straight. The crystal book occupies both hands. Equip a melee weapon before striking or guarding. A wand can channel magic in the left hand while the right holds a weapon. A wand adds 25% to Bolt and Fire Bolt damage.
 
 The arrow shaft shows the launch direction. A temporary bow guide appears in the training yard. Accepted attacks show a brief animation at the center, including misses. Damage appears above each target and critical hits use gold text.
 

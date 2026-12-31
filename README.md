@@ -10,7 +10,7 @@ Press E at spawn to talk to the guide. Choose **Get information** with 1 or clic
 
 ## Practice in the Village
 
-Go around the fountain and enter the fenced yard through the **Combat practice** gate to the east. Try a thrust with R near a practice dummy or stand still and draw an upward stroke with the right mouse button held to cast Bolt. The dummies show damage without awarding XP.
+Go around the fountain and enter the fenced yard through the **Combat practice** gate to the east. You start with the crystal book in both hands. Stand still and draw an upward stroke with the right mouse button held to cast Bolt. To try a thrust, press I, equip the dagger and press R near a practice dummy. The dummies show damage without awarding XP.
 
 Press I and equip the bow. After the four-second swap, stand on the 5 m line facing the bullseye. Hold the right mouse button for one second to reach full draw. Aim slightly above the bullseye and release. Press R to cancel. Open the crystal book in the inventory for spell examples. Equip it again to cast.
 
