@@ -123,10 +123,14 @@ export class RpgMenu {
         this.character.append(details);
         this.inventory.replaceChildren();
         paragraph(this.inventory, character.gold + ' gold');
-        for (const slot of ['left', 'right', 'armor'] as const) {
-            const gear = equipment[slot];
-            row(this.inventory, slot === 'armor' ? 'Body' : title(slot) + ' hand', gear ? gearNames[gear] : 'Empty');
+        const { left, right, armor } = equipment;
+        if (left && left === right) {
+            row(this.inventory, 'Both hands', gearNames[left]);
+        } else {
+            row(this.inventory, 'Left hand', left ? gearNames[left] : 'Empty');
+            row(this.inventory, 'Right hand', right ? gearNames[right] : 'Empty');
         }
+        row(this.inventory, 'Body', armor ? gearNames[armor] : 'Empty');
         paragraph(this.inventory, 'Carried items');
         for (const item of character.inventory) {
             const equipped = Object.values(equipment).includes(item);

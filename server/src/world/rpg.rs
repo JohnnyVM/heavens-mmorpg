@@ -26,6 +26,12 @@ pub enum Gear {
     Armor,
 }
 
+impl Gear {
+    fn two_handed(self) -> bool {
+        matches!(self, Self::Book | Self::Bow | Self::Longbow)
+    }
+}
+
 #[derive(Debug, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Attribute {
@@ -53,6 +59,10 @@ impl Equipment {
             .filter(|item| matches!(item, Gear::Bow | Gear::Longbow))
     }
 
+    pub fn hands_occupied(self) -> bool {
+        self.left.is_some_and(Gear::two_handed)
+    }
+
     pub fn melee(self) -> Option<Gear> {
         self.right
             .filter(|item| matches!(item, Gear::Dagger | Gear::Sword | Gear::Mace))
@@ -66,16 +76,17 @@ impl Equipment {
         }
     }
 
-    fn equip(&mut self, item: Gear) {
-        if let Some(bow) = self.bow().filter(|_| item != Gear::Armor) {
-            self.remove(bow);
+    pub(super) fn equip(&mut self, item: Gear) {
+        if item != Gear::Armor && self.hands_occupied() {
+            self.left = None;
+            self.right = None;
         }
         match item {
-            Gear::Bow | Gear::Longbow => {
+            Gear::Book | Gear::Bow | Gear::Longbow => {
                 self.left = Some(item);
                 self.right = Some(item);
             }
-            Gear::Book | Gear::Wand => self.left = Some(item),
+            Gear::Wand => self.left = Some(item),
             Gear::Armor => self.armor = Some(item),
             _ => self.right = Some(item),
         }
@@ -123,6 +134,8 @@ fn threshold(level: u32) -> Option<u32> {
 
 impl Character {
     pub fn new(level: u32) -> Self {
+        let mut equipment = Equipment::default();
+        equipment.equip(Gear::Book);
         Self {
             class: Class::Novice,
             gold: 0,
@@ -130,11 +143,7 @@ impl Character {
             next_xp: threshold(level),
             points: 3 * (level.min(10) - 1),
             inventory: vec![Gear::Dagger, Gear::Book, Gear::Bow],
-            equipment: Equipment {
-                left: Some(Gear::Book),
-                right: Some(Gear::Dagger),
-                armor: None,
-            },
+            equipment,
             change: None,
         }
     }

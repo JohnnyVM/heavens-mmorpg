@@ -180,6 +180,10 @@ def run(args, portal, command):
         try:
             messages, player_id = start(page, portal)
             page.locator("#viewport canvas").focus()
+            # The training yard check expects the melee hint for the equipped dagger.
+            page.evaluate("line => window.gameSocket.send(JSON.stringify({type: 'command', line}))",
+                          '/equip {"item":"dagger","equip":true}')
+            page.locator("#body-status").filter(has_text="Dagger").wait_for(timeout=15000)
             checked = set()
             for waypoint in ROUTE:
                 location = walk(page, messages, player_id, *waypoint)
