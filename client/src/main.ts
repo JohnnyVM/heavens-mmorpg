@@ -36,6 +36,7 @@ async function main(): Promise<void> {
     const controls = element('controls');
     const cameraButton = element<HTMLButtonElement>('camera');
     const aimGuide = element('aim-guide');
+    const attackStar = element('attack-star');
     const weaponCue = element('weapon-cue');
     const incomingCue = element('incoming-cue');
     const focusMarker = element('focus-marker');
@@ -356,7 +357,7 @@ async function main(): Promise<void> {
     function updateWeaponCues(frame: Snapshot | null, dt: number): number {
         const player = frame?.entities.find(e => e.id === frame.controlled_id);
         if (!frame || !player?.hp || !dialogue.hidden || !terminal.hidden || !hud.hidden) {
-            aimGuide.hidden = weaponCue.hidden = incomingCue.hidden = focusMarker.hidden = practice.hidden = true;
+            aimGuide.hidden = attackStar.hidden = weaponCue.hidden = incomingCue.hidden = focusMarker.hidden = practice.hidden = true;
             return 0;
         }
         const hint = frame.map_id === 'village' && player.training && rotate.hidden && notice.hidden ? input.practiceHint : '';
@@ -369,7 +370,15 @@ async function main(): Promise<void> {
         const draw = input.drawingBow ? motion.draw : null;
         aimGuide.hidden = cameras.mode !== 'first_person' || !(input.drawing || (player.training && input.drawingBow));
         const direction = input.preparing ? input.direction : combat.phase === 'preparing' ? combat.direction : null;
+        const posture = cameras.mode === 'first_person' && !player.mob && !input.drawing && !input.drawingBow
+            ? direction : null;
+        attackStar.hidden = !posture;
+        if (posture && attackStar.dataset.direction !== posture) {
+            attackStar.dataset.direction = posture;
+            attackStar.setAttribute('aria-label', posture.replace('_', ' '));
+        }
         const cue = input.drawingBow ? Math.round((draw?.strength ?? 0) * 100) + '%'
+            : posture ? ''
             : direction ? directions[direction] + ' ' + direction.replace('_', ' ')
             : combat.riposte_until > frame.tick ? 'Riposte' : combat.phase === 'guard' ? 'Guard' : '';
         weaponCue.hidden = !cue;
@@ -396,7 +405,7 @@ async function main(): Promise<void> {
         cameras.shake(false);
         for (const effect of [damageFlash, rearHit, meters[2]]) effect.getAnimations().forEach(animation => animation.cancel());
         input.reset(angle);
-        weaponCue.hidden = incomingCue.hidden = focusMarker.hidden = aimGuide.hidden = true;
+        attackStar.hidden = weaponCue.hidden = incomingCue.hidden = focusMarker.hidden = aimGuide.hidden = true;
         input.setCombatState(false);
         connection?.resetInput(actor, angle);
         rpg.clear();
