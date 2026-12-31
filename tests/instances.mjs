@@ -132,40 +132,54 @@ async function checkPassages() {
         const partner = await join('player');
         const initial = await snapshot(player, s => entity(s, partner.id));
         const alias = entity(initial, player.id).alias;
-        await village('set', { alias, position: [-25, 15.2] });
+        await village('set', { alias, position: [-25, 16.3] });
         const partnerAlias = entity(initial, partner.id).alias;
-        await village('set', { alias: partnerAlias, position: [-25, 13.2] });
+        await village('set', { alias: partnerAlias, position: [-25, 15.2] });
         await command(player, '/talk');
         await village('time', { args: 'advance', ticks: 1 });
         await snapshot(player, s => entity(s, player.id)?.adventurer.dialogue?.partner_id === partner.id);
 
-        await village('set', { alias, position: [-25, 14.2] });
+        await village('set', { alias: partnerAlias, position: [-24.2, 15.2] });
+        await village('set', { alias, position: [-25, 15.2] });
+        await command(player, '/enter {}');
+        await village('time', { args: 'advance', ticks: 1 });
+        const talking = await snapshot(player, s => s.tick === 2);
+        assert.equal(entity(talking, player.id).adventurer.dialogue?.partner_id, partner.id);
+        assert.equal(entity(talking, player.id).adventurer.can_enter, false);
+        await command(player, '/choose {"choice":"exit"}');
+        await village('time', { args: 'advance', ticks: 1 });
+        const ready = await snapshot(player, s => s.tick === 3);
+        assert.equal(entity(ready, player.id).adventurer.dialogue, null);
+        assert.equal(entity(ready, player.id).adventurer.can_enter, true);
+
+        await command(player, '/enter {}');
+        await village('time', { args: 'advance', ticks: 1 });
         const error = await player.waitFor(m => m.type === 'error');
         assert.equal(error.code, 'travel_unavailable');
         const rejected = await snapshot(player, s => entity(s, player.id)?.adventurer.last_action?.action === 'travel');
         assert.equal(rejected.instance_id, 'village');
         assert.equal(rejected.controlled_id, player.id);
-        assert.equal(entity(rejected, player.id).adventurer.dialogue?.partner_id, partner.id);
-        console.log('PASS: a paused destination rejects travel without ending the conversation.');
+        assert.equal(entity(rejected, player.id).adventurer.can_enter, false);
+        console.log('PASS: conversation prevents entry and a paused sewer rejects travel.');
 
         // A live crossing requires leaving the doorway before trying again.
         await sewer('time', { args: 'advance', ticks: 200 });
         await sewer('time', { args: 'resume' });
-        await command(player, '/choose {"choice":"exit"}');
+        await command(player, '/enter {}');
         await village('time', { args: 'advance', ticks: 1 });
-        const stillHere = await snapshot(player, s => s.tick === 2);
+        const stillHere = await snapshot(player, s => s.tick === 5);
         assert.equal(stillHere.instance_id, 'village');
-        assert.equal(entity(stillHere, player.id).adventurer.dialogue, null);
+        assert.equal(entity(stillHere, player.id).adventurer.can_enter, false);
 
         await village('set', { alias, position: [-6, 18] });
         await command(player, '/attack {"kind":"bolt","data":{"pitch":0,"draw_started_at_ms":1,"draw_ms":100}}');
         await village('time', { args: 'advance', ticks: 1 });
-        const launch = await snapshot(player, s => s.tick === 3);
+        const launch = await snapshot(player, s => s.tick === 6);
         assert.equal(launch.projectiles.length, 1);
-        await village('set', { alias, position: [-25.5, 15] });
-        await village('set', { alias: partnerAlias, position: [-24.5, 15] });
+        await village('set', { alias, position: [-25.5, 15.2] });
+        await village('set', { alias: partnerAlias, position: [-24.5, 15.2] });
         for (const client of [player, partner]) {
-            await command(client, '/move {"forward":1,"strafe":0}');
+            await command(client, '/enter {}');
         }
         await village('time', { args: 'advance', ticks: 1 });
         for (const client of [player, partner]) {
@@ -192,7 +206,9 @@ async function checkPassages() {
         departing.socket.addEventListener('message', event => {
             if (JSON.parse(event.data).type === 'joined') departing.socket.close();
         });
-        await village('set', { alias: departingAlias, position: [-25, 14.2] });
+        await village('set', { alias: departingAlias, position: [-25, 15.2] });
+        await command(departing, '/enter {}');
+        await village('time', { args: 'advance', ticks: 1 });
         assert.equal((await joined).instance_id, 'sewer');
         await closed;
         await snapshot(player, s => s.instance_id === 'sewer' && s.tick > arrived.tick && !entity(s, departing.id));
@@ -221,7 +237,7 @@ async function checkPassages() {
         const revival = await player.waitFor(m => m.type === 'joined');
         assert.equal(revival.npc_id, player.id);
         assert.equal(revival.instance_id, 'village');
-        const home = await snapshot(player, s => s.instance_id === 'village' && s.controlled_id === player.id && s.tick === 4);
+        const home = await snapshot(player, s => s.instance_id === 'village' && s.controlled_id === player.id && s.tick === 8);
         assert.ok(home.paused);
         assert.equal(entity(home, player.id).hp, entity(home, player.id).max_hp);
         assert.deepEqual(failures, ['travel_unavailable']);
@@ -573,6 +589,7 @@ try {
     await command(admin, '/control ' + JSON.stringify({ args: 'take', alias: novice.alias }));
     await snapshot(guest, s => s.controlled_id === null);
     await command(guest, '/aim {"angle":1}', /no NPC/);
+    await command(admin, '/enter {}', /only a player controlling their own character/);
     await command(admin, '/aim {"angle":1}');
     await run('/time {"world":"test","instance":"village","args":"advance","ticks":1}');
     const taken = await snapshot(guest, s => s.tick === 1);

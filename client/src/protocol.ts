@@ -1,4 +1,4 @@
-export const VERSION = 11;
+export const VERSION = 12;
 export type Role = 'player' | 'observer' | 'superuser';
 export type Position = [number, number, number];
 export type Choice = 'information' | 'another' | 'again' | 'invite' | 'buy_sword' | 'buy_longbow' | 'buy_wand' | 'exit';
@@ -95,6 +95,7 @@ export interface EntityState {
         spell_draw: { started_at_ms: number; duration_ms: number; cast_tick: number } | null;
         dialogue: Dialogue | null;
         can_talk: boolean;
+        can_enter: boolean;
         invitation: number | null;
         last_action: {
             tick: number;
@@ -210,7 +211,7 @@ export type ServerMessage = Snapshot
     | { type: 'command_result'; result: unknown }
     | { type: 'error'; code: string; message: string };
 export type CombatInput =
-    | { type: 'talk'; yaw: number }
+    | { type: 'talk' | 'enter'; yaw: number }
     | { type: 'melee' | 'bow'; action: 'cancel' }
     | { type: 'melee'; action: 'prepare' | 'release'; direction: Direction; yaw: number; height: number }
     | { type: 'bow'; action: 'start' | 'aim' | 'release'; yaw: number; pitch: number }
@@ -232,6 +233,6 @@ export interface MapDefinition {
     bounds: Rect;
     zones: (Rect & { name: string; color: Position })[];
     areas: (Rect & { kind: 'safe' | 'spawn' | 'pasture' | 'training' })[];
-    passage?: Rect & { destination: string; arrival: [number, number]; angle: number };
-    obstacles: (Rect & { height: number; kind?: 'cottage' | 'fence' | 'gate' | 'pump_house' | 'smithy' | 'wall' | 'fountain' })[];
+    passage?: Rect & { destination: string; arrival: [number, number]; angle: number; requires_interaction?: boolean };
+    obstacles: (Rect & { height: number; kind?: 'cottage' | 'fence' | 'pump_house' | 'sewer_door' | 'smithy' | 'wall' | 'fountain' })[];
 }

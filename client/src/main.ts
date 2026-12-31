@@ -44,6 +44,9 @@ async function main(): Promise<void> {
     const combatStatus = element('combat-status');
     let attackTick = -1;
     const prompt = element('talk-prompt');
+    const interactionLabel = element('interaction-label');
+    const practice = element('practice');
+    const practiceHint = element('practice-hint');
     const overlay = element('performance');
     const frameRate = element('frame-rate');
     const mapInfo = element('map-info');
@@ -156,6 +159,10 @@ async function main(): Promise<void> {
         if (gameMenu.hidden) { menuOptions.hidden = true; menuToggle.setAttribute('aria-expanded', 'false'); }
     }
 
+    function text(node: HTMLElement, value: string): void {
+        if (node.textContent !== value) node.textContent = value;
+    }
+
     function updateHud(): void {
         updateTouchControls();
         mode.textContent = role === 'observer' ? 'Observer · Free camera' : cameras.mode === 'third_person' ? 'Player · Third person' : 'Player · First person';
@@ -163,13 +170,15 @@ async function main(): Promise<void> {
         cameraButton.hidden = role !== 'superuser' || !snapshot;
         cameraButton.textContent = cameras.mode === 'third_person' ? 'First person (C)' : 'Third person (C)';
         const player = snapshot?.entities.find(entity => entity.id === snapshot?.controlled_id);
-        prompt.hidden = !player?.adventurer?.can_talk || !dialogue.hidden || !terminal.hidden ||
+        const canEnter = player?.adventurer?.can_enter;
+        prompt.hidden = !(canEnter || player?.adventurer?.can_talk) || !dialogue.hidden || !terminal.hidden ||
             (role === 'player' && !hud.hidden) || input.drawing || input.drawingBow || input.preparing;
+        if (!prompt.hidden) text(interactionLabel, canEnter ? 'Enter sewer' : 'Talk');
         controls.textContent = role === 'player' && touchDevice.matches
             ? 'Move and look with the sticks. Tap or swipe the attack zone to strike. Select Spell to draw a gesture. Hold the zone to draw a bow and aim with the right stick.'
             : role === 'observer'
             ? 'WASD fly · Q/E down/up · Shift boost · Click scene to lock mouse, or drag to look · Esc unlock'
-            : 'WASD move · Click to lock mouse or drag to look · Esc menu · E talk\n' +
+            : 'WASD move · Click to lock mouse or drag to look · Esc menu · E interact\n' +
               'Hold left click and move to select a cut. Release to strike. Use Space without mouse lock.\n' +
               'R thrust · Q guard · Shift + side or back evade · Tab focus · I inventory\n' +
               'Hold right click to draw a spell or bow. Release to use. R cancels a bow draw.';
@@ -212,9 +221,6 @@ async function main(): Promise<void> {
             (state.price === null ? ask : element("buy-sword")).focus();
         }
         const partner = frame.entities.find(e => e.id === state.partner_id);
-        const text = (node: HTMLElement, value: string) => {
-            if (node.textContent !== value) node.textContent = value;
-        };
         text(element('partner'), state.price !== null ? 'Weapon smith' : partner?.alias ?? '');
         shop.hidden = state.price === null;
         ask.hidden = !shop.hidden;
@@ -311,14 +317,14 @@ async function main(): Promise<void> {
             if (last.result === 'busy') feedback.textContent = 'Already in conversation.';
             if (last.result === 'out_of_reach') feedback.textContent = 'No NPC in reach.';
         }
-        if (controlled && player.hp > 0 && !status?.dialogue && world.definition.passage) {
-            const door = world.definition.passage;
+        const door = world.definition.passage;
+        if (controlled && player.hp > 0 && !status?.dialogue && door) {
             const dx = (door.max[0] + door.min[0]) / 2 - player.position[0];
             const dz = (door.max[1] + door.min[1]) / 2 - player.position[2];
-            if (Math.hypot(dx, dz) < 4 && dx * Math.sin(player.yaw) + dz * Math.cos(player.yaw) < 0) {
-                feedback.textContent = last?.action === 'travel' && frame.tick - last.tick < 25
-                    ? 'Entrance unavailable. Step back and try again.'
-                    : 'Walk through to enter the ' + door.destination;
+            if (last?.action === 'travel' && frame.tick - last.tick < 25) {
+                feedback.textContent = 'Entrance unavailable. Step back and try again.';
+            } else if (!door.requires_interaction && Math.hypot(dx, dz) < 4 && dx * Math.sin(player.yaw) + dz * Math.cos(player.yaw) < 0) {
+                feedback.textContent = 'Walk through to enter the ' + door.destination;
             }
         }
         if (status?.dialogue) feedback.textContent = '';
@@ -350,9 +356,12 @@ async function main(): Promise<void> {
     function updateWeaponCues(frame: Snapshot | null, dt: number): number {
         const player = frame?.entities.find(e => e.id === frame.controlled_id);
         if (!frame || !player?.hp || !dialogue.hidden || !terminal.hidden || !hud.hidden) {
-            aimGuide.hidden = weaponCue.hidden = incomingCue.hidden = focusMarker.hidden = true;
+            aimGuide.hidden = weaponCue.hidden = incomingCue.hidden = focusMarker.hidden = practice.hidden = true;
             return 0;
         }
+        const hint = frame.map_id === 'village' && player.training && rotate.hidden && notice.hidden ? input.practiceHint : '';
+        practice.hidden = !hint;
+        if (hint) text(practiceHint, hint);
         const { combat, motion } = player;
         if (!input.preparing && !input.drawing && !input.drawingBow && combat.phase !== 'swing' && combat.phase !== 'return') {
             aim.follow(input, dt);
@@ -569,7 +578,7 @@ async function main(): Promise<void> {
             attackTick = -1;
             hud.hidden = aimGuide.hidden = combatStatus.hidden = notice.hidden = dialogue.hidden = combat.hidden = true;
             bodyStatus.hidden = true;
-            overlay.hidden = prompt.hidden = invitation.hidden = physicsPanel.hidden = true;
+            overlay.hidden = prompt.hidden = practice.hidden = invitation.hidden = physicsPanel.hidden = true;
             connectPanel.hidden = false;
             playerButton.disabled = observerButton.disabled = superuserButton.disabled = renderFailed;
             status.textContent = lastError || 'Disconnected. You can connect again.';
@@ -663,7 +672,7 @@ async function main(): Promise<void> {
     element('menu-character').addEventListener('click', () => { rpg.select(false); showMenu(true); });
     element('menu-inventory').addEventListener('click', () => { rpg.select(true); showMenu(true); });
     element('menu-settings').addEventListener('click', () => { rpg.select(false); showMenu(true); });
-    prompt.addEventListener('click', () => input.use('talk'));
+    prompt.addEventListener('click', () => { input.interact(); input.focus(); });
     ask.addEventListener('click', () => choose(choice));
     element('exit-conversation').addEventListener('click', () => choose('exit'));
     element('disconnect').addEventListener('click', () => connection?.close());

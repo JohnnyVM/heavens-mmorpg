@@ -125,6 +125,22 @@ pre { font-size: 11px; white-space: pre-wrap; overflow-wrap: anywhere; }
     z-index: 2;
 }
 #talk-prompt kbd { color: #ffda91; font-weight: bold; margin-right: 4px; }
+#practice {
+    position: absolute;
+    top: 12px;
+    left: 50%;
+    transform: translateX(-50%);
+    max-width: min(460px, 60vw);
+    width: max-content;
+    padding: 6px 12px;
+    background: var(--panel);
+    border-radius: 3px;
+    text-align: center;
+    font-size: 13px;
+    pointer-events: none;
+}
+#practice strong { display: block; color: #ffda91; }
+.touch-player #practice { top: var(--touch-top); font-size: 12px; }
 #performance {
     top: 14px;
     right: 14px;

@@ -19,11 +19,11 @@ try {
     const initial = await observer.waitFor(m => m.type === 'snapshot');
     assert.ok(initial.debug);
     assert.deepEqual(initial.entities.filter(e => e.type === 'adventurer').map(e => e.alias), ['guide', 'weapon-smith']);
-    const patrol = initial.entities.find(e => e.type === 'patrol');
-    assert.equal(patrol.alias, 'patrol');
+    assert.ok(initial.entities.every(e => e.zone === 'Village' && e.safe_zone && !e.mob));
+    const guide = initial.entities.find(e => e.alias === 'guide');
     await observer.waitFor(m => m.type === 'snapshot' && m.tick >= initial.tick + 10 &&
-        entity(m, patrol.id)?.position.some((coordinate, index) => coordinate !== patrol.position[index]), 15000);
-    observer.command('/move {"forward":1,"strafe":0}');
+        entity(m, guide.id)?.position.some((coordinate, index) => coordinate !== guide.position[index]), 15000);
+    observer.command('/enter {}');
     assert.equal((await observer.waitFor(m => m.type === 'error')).message, 'read only');
     const player = await join('player');
     assert.ok(player.id > 1);
@@ -34,7 +34,11 @@ try {
     assert.deepEqual(dialogue.options, ['information', 'exit']);
     player.command('/choose {"choice":"information"}');
     const answered = await player.waitFor(m => m.type === 'snapshot' && entity(m, player.id)?.adventurer.dialogue?.reply);
-    assert.match(entity(answered, player.id).adventurer.dialogue.reply, /Poring pasture/);
+    assert.match(entity(answered, player.id).adventurer.dialogue.reply, /fenced training yard/);
+    player.command('/choose {"choice":"another"}');
+    const directions = await player.waitFor(m => m.type === 'snapshot' &&
+        entity(m, player.id)?.adventurer.dialogue?.reply?.includes('sewer door'));
+    assert.match(entity(directions, player.id).adventurer.dialogue.reply, /press E or tap Enter sewer/);
     player.command('/choose {"choice":"exit"}');
     await player.waitFor(m => m.type === 'snapshot' && entity(m, player.id)?.adventurer.last_action?.result === 'exited');
     const secondPlayer = await join('player');
@@ -46,13 +50,12 @@ try {
     assert.equal(entity(start, player.id).zone, 'Village');
     assert.equal(entity(start, player.id).hp, 100);
     assert.equal(entity(start, player.id).level, 1);
-    const west = start.entities.find(e => e.alias === 'west');
-    assert.ok(west);
-    assert.equal(west.level, 1);
-    player.command('/set {"alias":"west","level":99}');
+    assert.equal(entity(start, player.id).adventurer.can_enter, false);
+    player.command('/enter {"alias":"guide"}');
+    assert.match((await player.waitFor(m => m.type === 'error')).message, /not under your control/);
+    player.command('/set {"alias":"guide","level":99}');
     assert.equal((await player.waitFor(m => m.type === 'error')).message, 'permission denied');
     assert.equal(entity(start, player.id).adventurer.stamina, 100);
-    assert.equal(west.mob.state, 'guard');
     player.command('/bow {"action":"release","yaw":0,"pitch":0,"strength":1}');
     assert.match((await player.waitFor(m => m.type === 'error')).message, /unknown field/);
     player.command('/attack {"kind":"bolt","data":{"pitch":2,"draw_started_at_ms":1,"draw_ms":100}}');
@@ -60,18 +63,18 @@ try {
     player.command('/melee {"action":"release","direction":"thrust","yaw":0,"height":1.2}');
     const protectedFrame = await player.waitFor(m => m.type === 'snapshot' && entity(m, player.id)?.adventurer.last_action?.result === 'protected');
     assert.equal(entity(protectedFrame, player.id).adventurer.stamina, 100);
-    assert.equal(entity(start, patrol.id).zone, 'Meadow');
     const observed = await observer.waitFor(m => m.type === 'snapshot' && m.tick >= start.tick && entity(m, player.id));
     assert.deepEqual(entity(observed, player.id).position, entity(start, player.id).position);
     player.command('/move {"forward":2,"strafe":0}');
     assert.equal((await player.waitFor(m => m.type === 'error')).message, 'invalid input');
     const interval = setInterval(() => player.command('/move {"forward":1,"strafe":0}'), 50);
     try {
-        const outside = await player.waitFor(m => m.type === 'snapshot' && entity(m, player.id)?.safe_zone === false);
-        assert.ok(entity(outside, player.id).position[2] < entity(start, player.id).position[2]);
-        const seenBySecond = await secondPlayer.waitFor(m => m.type === 'snapshot' && m.tick >= outside.tick && entity(m, player.id)?.safe_zone === false);
-        assert.ok(entity(seenBySecond, player.id).position[2] < entity(start, player.id).position[2]);
-        assert.equal(entity(seenBySecond, player.id).zone, 'Meadow');
+        const street = await player.waitFor(m => m.type === 'snapshot' && entity(m, player.id)?.position[2] < 5);
+        assert.equal(entity(street, player.id).safe_zone, true);
+        const seenBySecond = await secondPlayer.waitFor(m => m.type === 'snapshot' && m.tick >= street.tick &&
+            entity(m, player.id)?.position[2] < 5);
+        assert.equal(entity(seenBySecond, player.id).safe_zone, true);
+        assert.equal(entity(seenBySecond, player.id).zone, 'Village');
         assert.equal(entity(seenBySecond, secondPlayer.id).zone, 'Village');
     } finally { clearInterval(interval); }
     player.command('/move {"forward":0,"strafe":0}');

@@ -280,6 +280,9 @@ commands! {
     "/talk" => Talk(TalkArgs, Guest) {
         #[serde(flatten)] pub scope: Scope, pub alias: Option<String>
     }
+    "/enter" => Enter(EnterArgs, Guest) {
+        #[serde(flatten)] pub scope: Scope, pub alias: Option<String>
+    }
     "/choose" => Choose(ChooseArgs, Guest) {
         #[serde(flatten)] pub scope: Scope, pub alias: Option<String>, pub choice: crate::protocol::Choice
     }
@@ -330,6 +333,7 @@ impl Command {
             Self::Create(a) => Some(&a.scope),
             Self::Spawn(a) => Some(&a.scope),
             Self::Talk(a) => Some(&a.scope),
+            Self::Enter(a) => Some(&a.scope),
             Self::Choose(a) => Some(&a.scope),
             Self::Remove(a) => Some(&a.scope),
             Self::Control(a) => Some(&a.scope),

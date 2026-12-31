@@ -19,6 +19,7 @@ pub(super) enum Input {
     Class(Class),
     Party(PartyAction, Option<u32>),
     Talk,
+    Enter,
     Choose(Choice),
 }
 
@@ -114,6 +115,7 @@ impl Input {
                         | Attack(..)
                         | Equip(..)
                         | Talk
+                        | Enter
                 )
             }
             Bow(crate::command::Bow::Cancel) => {
@@ -129,10 +131,18 @@ impl Input {
                 earlier,
                 Guard(_) | Melee(crate::command::Melee::Prepare { .. })
             ),
-            Melee(_) | Bow(_) | Evade(_) | Lunge | Attack(_) | Equip(..) | Talk => {
+            Melee(_) | Bow(_) | Evade(_) | Lunge | Attack(_) | Equip(..) | Talk | Enter => {
                 matches!(
                     earlier,
-                    Melee(_) | Bow(_) | Guard(_) | Evade(_) | Lunge | Attack(_) | Equip(..) | Talk
+                    Melee(_)
+                        | Bow(_)
+                        | Guard(_)
+                        | Evade(_)
+                        | Lunge
+                        | Attack(_)
+                        | Equip(..)
+                        | Talk
+                        | Enter
                 )
             }
             Choose(_) => matches!(earlier, Choose(_)),

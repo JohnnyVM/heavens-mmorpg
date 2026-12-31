@@ -50,9 +50,9 @@ Defeat keeps the NPC and its level. Adventurers return to their spawn after 50 t
 
 ## Map and movement
 
-The [map JSON](resources/maps/test_world/test_world.json) uses metres and XZ pairs. The server validates the zone layout on load. Each zone spans the full map width, names are unique and the strips meet edge to edge from south to north. The first matching rectangle wins, so Z = 8 belongs to the Village and Z = −8 belongs to the Meadow. Crossing a boundary keeps the same entity and connection.
+The [map JSON](resources/maps/village/village.json) uses metres and XZ pairs. The server validates the zone layout on load. Each zone spans the full map width, names are unique and the strips meet edge to edge from south to north. On a shared boundary the southern zone wins. Crossing a boundary keeps the same entity and connection.
 
-The map's `areas` add overlapping attributes to the named regions. A `safe` area protects NPCs and excludes monsters. A `pasture` confines monsters spawned there. A `spawn` area is the preferred location for arrivals and respawns. Actors never overlap. The instance spawn must be walkable and inside a spawn area.
+The map's `areas` add overlapping attributes to the named regions. A `safe` area protects NPCs and excludes monsters. The whole Village is safe and the fenced training yard permits practice attacks. A `pasture` confines monsters spawned there. A `spawn` area is the preferred location for arrivals and respawns. Actors never overlap. The instance spawn must be walkable and inside a spawn area.
 
 `/create` and `/set` require an unoccupied position. `/spawn` takes the same fields as `/create` and uses the arrival rules. Login, spawn and revival try the preferred position first, then search the spawn area and nearby map positions on a 0.1 m grid. A respawn waits if no legal position is available.
 

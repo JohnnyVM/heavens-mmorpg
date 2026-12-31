@@ -1,6 +1,6 @@
 {
   "name": "heavens-client",
-  "version": "0.0.0-beta16",
+  "version": "0.0.0-beta17",
   "private": true,
   "type": "module",
   "engines": {

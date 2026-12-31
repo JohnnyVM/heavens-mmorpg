@@ -1,4 +1,4 @@
-use super::{entity::Body, AreaKind, Controller, Instance, Passage};
+use super::{entity::Body, shape::forward, AreaKind, Controller, Instance, Passage};
 use std::collections::BTreeMap;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -34,6 +34,47 @@ impl Passage {
 }
 
 impl Instance {
+    pub(super) fn can_enter(&self, id: u32) -> bool {
+        let Some(passage) = self.map.passage.as_ref().filter(|p| p.requires_interaction) else {
+            return false;
+        };
+        let body = self.entities[&id].body();
+        let combat = &body.combat;
+        if body.owner != Some(id)
+            || body.controller != Some(Controller::User(id))
+            || combat.health.hp == 0
+            || self.busy(id)
+            || self.blocked_crossings.contains_key(&id)
+            || combat.weapon.active()
+            || combat.in_lunge(self.tick)
+            || combat.preparing.is_some()
+            || combat.guard_since.is_some()
+            || combat.evade.is_some_and(|(end, _)| end >= self.tick)
+            || body.draw.is_some()
+            || body.character.as_ref().is_some_and(|c| c.change.is_some())
+            || !passage.door.contains(body.position, 0.)
+        {
+            return false;
+        }
+
+        // The door spans the north edge of the approach.
+        let [dx, dz] = forward(body.yaw);
+        if dz >= -0.5 {
+            return false;
+        }
+        let z = passage.door.min[1];
+        let x = body.position[0] + dx * (z - body.position[1]) / dz;
+        (passage.door.min[0]..=passage.door.max[0]).contains(&x)
+            && self.map.clear_path(body.position, [x, z], 0.)
+    }
+
+    pub(super) fn enter(&mut self, id: u32) {
+        if self.can_enter(id) {
+            self.door_requests.insert(id);
+            self.entities.get_mut(&id).unwrap().body_mut().movement = None;
+        }
+    }
+
     fn crossing(&self, id: u32) -> Option<Crossing> {
         let passage = self.map.passage.as_ref()?;
         let body = self.entities.get(&id)?.body();
@@ -41,7 +82,11 @@ impl Instance {
             return None;
         }
         let kind = passage.trigger(body, self.tick)?;
-        if kind == CrossingKind::Door && self.blocked_crossings.contains_key(&id) {
+        if kind == CrossingKind::Door
+            && (self.blocked_crossings.contains_key(&id)
+                || (passage.requires_interaction
+                    && (!self.door_requests.contains(&id) || !self.can_enter(id))))
+        {
             return None;
         }
         Some(Crossing {
@@ -59,6 +104,9 @@ impl Instance {
 
     // Track exits in the simulation even when the portal skips intermediate snapshots.
     pub(super) fn clear_exited_crossings(&mut self) {
+        let mut requests = std::mem::take(&mut self.door_requests);
+        requests.retain(|&id| self.can_enter(id));
+        self.door_requests = requests;
         if let Some(passage) = &self.map.passage {
             self.blocked_crossings.retain(|id, kind| {
                 passage.trigger(self.entities[id].body(), self.tick) == Some(*kind)
@@ -71,6 +119,7 @@ impl Instance {
             return CrossingResult::Stale;
         }
         if self.blocked_crossings.get(&id) != Some(&expected.kind) {
+            self.door_requests.remove(&id);
             self.blocked_crossings.insert(id, expected.kind);
             self.pending.clear_movement(id);
             let body = self.entities.get_mut(&id).unwrap().body_mut();
@@ -228,10 +277,39 @@ mod tests {
     }
 
     #[test]
+    fn village_door_requires_a_facing_player_and_a_fresh_interaction() {
+        let (mut village, _) = instances();
+        let id = village.login().unwrap();
+        village.enter(id);
+        assert!(village.destinations().is_empty());
+
+        village.entities.get_mut(&id).unwrap().body_mut().position = [-25., 16.3];
+        for _ in 0..6 {
+            village.act(id, Input::Move(1., 0.));
+            village.step();
+        }
+        assert!(village.can_enter(id));
+        assert!(village.destinations().is_empty());
+
+        village.act(id, Input::Move(-1., 0.));
+        village.step();
+        village.act(id, Input::Aim(std::f32::consts::PI));
+        assert!(!village.can_enter(id));
+        village.enter(id);
+        assert!(village.destinations().is_empty());
+        village.act(id, Input::Aim(0.));
+        assert!(village.can_enter(id));
+        assert!(village.destinations().is_empty());
+        village.enter(id);
+        assert_eq!(village.destinations()[&id].kind, CrossingKind::Door);
+    }
+
+    #[test]
     fn arrival_search_skips_free_points_inside_the_door_and_outside_safety() {
         let (mut village, mut sewer) = instances();
         let id = village.login().unwrap();
-        village.entities.get_mut(&id).unwrap().body_mut().position = [-25., 14.2];
+        village.entities.get_mut(&id).unwrap().body_mut().position = [-25., 15.2];
+        village.enter(id);
         let crossing = village.destinations().remove(&id).unwrap();
         let passage = sewer.map.passage.as_mut().unwrap();
         passage.door = Rect {
@@ -288,15 +366,20 @@ mod tests {
         );
         assert_eq!(village.projectiles.len(), 1);
         let body = village.entities.get_mut(&id).unwrap().body_mut();
-        body.position = [-25., 14.2];
+        body.position = [-25., 15.2];
         body.movement = Some((1., 0., 0));
         village
             .entities
             .get_mut(&partner)
             .unwrap()
             .body_mut()
-            .position = [-25., 16.];
+            .position = [-24.2, 16.3];
         village.talk(partner);
+        assert_eq!(village.conversations[&partner].dialogue().partner_id, id);
+        village.enter(id);
+        assert!(village.destinations().is_empty());
+        village.end_conversation(partner);
+        village.enter(id);
         village.pending.push(id, Input::Move(1., 0.));
         village.pending.push(id, Input::Aim(1.));
         let crossing = village.destinations().remove(&id).unwrap();
@@ -307,7 +390,6 @@ mod tests {
         assert!(village.entities[&id].body().movement.is_none());
         assert!(!village.destinations().contains_key(&id));
         assert_eq!(village.projectiles.len(), 1);
-        assert_eq!(village.conversations[&partner].dialogue().partner_id, id);
         let partner_action = village.entities[&partner]
             .body()
             .combat
@@ -316,18 +398,21 @@ mod tests {
             .unwrap();
         assert_eq!(partner_action.target_id, Some(id));
         village.step();
-        assert_eq!(village.entities[&id].body().position, [-25., 14.2]);
+        assert_eq!(village.entities[&id].body().position, [-25., 15.2]);
         assert_eq!(village.entities[&id].body().yaw, 1.);
         assert_eq!(
             village.cross(id, &crossing, &mut sewer, false),
             CrossingResult::Stale
         );
         // The portal need not see the intermediate snapshot.
-        for position in [[-25., 15.2], [-25., 14.2]] {
+        for position in [[-25., 16.3], [-25., 15.2]] {
             let patch =
-                serde_json::from_value(serde_json::json!({ "position": position })).unwrap();
+                serde_json::from_value(serde_json::json!({ "position": position, "angle": 0. }))
+                    .unwrap();
             village.patch(id, patch).unwrap();
         }
+        assert!(village.destinations().is_empty());
+        village.enter(id);
         sewer.tick = 100;
         let remaining = village.entities[&id].body().combat.ready_at - village.tick;
         assert_eq!(

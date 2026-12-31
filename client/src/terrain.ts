@@ -295,11 +295,11 @@ function landscape(scene: THREE.Scene, definition: MapDefinition) {
             grove(x, bounds.min[1] - 3 - rng() * 9, 3 + rng() * 6, rng() > .65);
         }
     }
-    for (let i = 0; i < 32000; i++) {
+    const clumps = definition.id === 'village' ? 0 : 32000;
+    for (let i = 0; i < clumps; i++) {
         const x = bounds.min[0] + rng() * (bounds.max[0] - bounds.min[0]);
         const z = bounds.min[1] + rng() * (bounds.max[1] - bounds.min[1]);
-        if (areas.some(r => (r.kind === 'training' || (r.kind === 'safe' && (definition.id !== 'village' || (x >= -33 && x <= 11 && z <= 27)))) && contains(r, x, z)) || obstacles.some(r => contains(r, x, z))) continue;
-        if (definition.id === 'village' && Math.abs(x - roadX) < 1.9) continue;
+        if (areas.some(r => (r.kind === 'training' || r.kind === 'safe') && contains(r, x, z)) || obstacles.some(r => contains(r, x, z))) continue;
         const size = 0.4 + rng() * 0.85;
         const color = rng() > 0.45 ? 0x667637 : 0x9b9e50;
         plant(clump, color, x, 0, z, size, size, size);
@@ -378,11 +378,10 @@ export function decorate(scene: THREE.Scene, map: THREE.Object3D, definition: Ma
     const daylight = new THREE.Group();
     daylight.add(sun, sun.target);
     if (!underground) scene.add(daylight);
-    const lawn = grass(), stone = paving(false);
-    const ground = new THREE.MeshStandardMaterial({ map: lawn });
+    const stone = paving(false);
     const roadStone = new THREE.MeshStandardMaterial({ map: stone });
+    const ground = underground || definition.id === 'village' ? roadStone : new THREE.MeshStandardMaterial({ map: grass() });
     const plaza = new THREE.MeshStandardMaterial({ map: paving(true) });
-    const pasture = new THREE.MeshStandardMaterial({ map: lawn, color: 0xe7efd6 });
     const yard = new THREE.MeshStandardMaterial({ map: stone, color: 0xd7ae7b });
     const oak = finish('wood');
     const materials = new Map<string, THREE.MeshStandardMaterial>([
@@ -405,7 +404,7 @@ export function decorate(scene: THREE.Scene, map: THREE.Object3D, definition: Ma
         }
         const zone = definition.zones.find(zone => zone.name === source.name);
         if (zone) {
-            surface(child, underground ? roadStone : ground, 5);
+            surface(child, ground, 5);
         } else if (source.name === 'Water') {
             const ripple = canvas(256);
             ripple.fillStyle = '#accdd4';
@@ -448,8 +447,8 @@ export function decorate(scene: THREE.Scene, map: THREE.Object3D, definition: Ma
             scene.add(sign);
         } else if (source.name === 'Safe zone stone') {
             surface(child, plaza, 4.2);
-        } else if (child.name === 'Pasture') {
-            surface(child, pasture, 4);
+        } else if (ground !== roadStone && child.name === 'Pasture') {
+            surface(child, new THREE.MeshStandardMaterial({ map: ground.map, color: 0xe7efd6 }), 4);
         }
     });
     function sign(text: string, x: number, y: number, z: number, width: number, yaw = 0) {
@@ -478,9 +477,8 @@ export function decorate(scene: THREE.Scene, map: THREE.Object3D, definition: Ma
     }
     if (definition.id === 'village') {
         sign('Sewer', -25, 2.68, 14.19, 2.35);
-        sign('Meadow', -20, 3.34, 8.67, 2.7);
         sign('Weapons', -26.9, 2.53, 17.04, 2.4, Math.PI);
-        sign('Training', -6.9, 2.3, 16, 2.5, -Math.PI / 2);
+        sign('Combat practice', -7.11, 2.36, 18, 2.5, -Math.PI / 2);
         const pool = new THREE.MeshStandardMaterial({ color: 0x8dd3eb, transparent: true, opacity: .63 });
         for (let i = 0; i < 10; ++i) {
             const angle = i * Math.PI / 5;

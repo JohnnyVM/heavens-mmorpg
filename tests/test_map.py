@@ -15,12 +15,24 @@ class MapTest(unittest.TestCase):
         # cover the entire training yard at exactly the same elevation.
         village = MAP.parent / "village"
         metadata = json.loads((village / "village.json").read_text())
+        self.assertEqual([zone["name"] for zone in metadata["zones"]], ["Village"])
+        areas = {area["kind"]: area for area in metadata["areas"]}
+        self.assertNotIn("pasture", areas)
+        for edge in ("min", "max"):
+            self.assertEqual(areas["safe"][edge], metadata["bounds"][edge])
+        self.assertTrue(metadata["passage"]["requires_interaction"])
+        obstacles = metadata["obstacles"]
+        self.assertEqual(sum(o.get("kind") == "sewer_door" for o in obstacles), 1)
+        yard = areas["training"]
+        self.assertTrue(any(o.get("kind") == "cottage" and all(
+            yard["min"][i] <= o["min"][i] < o["max"][i] <= yard["max"][i] for i in range(2)
+        ) for o in obstacles))
         raw = (village / "village.glb").read_bytes()
         length = struct.unpack_from("<I", raw, 12)[0]
         gltf = json.loads(raw[20:20+length])
         self.assertEqual(gltf["extras"]["revision"], metadata["revision"])
         floors = {zone["name"] for zone in metadata["zones"]}
-        floors.update({"Safe zone stone", "Pasture", "Packed sand", "Shooting lane", "Road"})
+        floors.update({"Safe zone stone", "Packed sand", "Shooting lane", "Road"})
         tiles = []
         for mesh in gltf["meshes"]:
             for primitive in mesh["primitives"]:
@@ -43,8 +55,8 @@ class MapTest(unittest.TestCase):
         bounds = metadata["bounds"]
         width, depth = (b-a for a, b in zip(bounds["min"], bounds["max"]))
         self.assertAlmostEqual(sum((x1-x0)*(z1-z0) for _, _, x0, x1, z0, z1 in tiles), width*depth)
-        for x, z, expected in [(-20, 23, "Safe zone stone"), (-6, 23, "Packed sand"),
-                               (6, 16, "Shooting lane"), (-20, 4, "Road"), (-13, 3, "Pasture")]:
+        for x, z, expected in [(-20, 23, "Safe zone stone"), (-5, 18, "Packed sand"),
+                               (6, 16, "Shooting lane"), (-20, 4, "Road"), (-13, 3, "Village")]:
             self.assertEqual([name for name, _, x0, x1, z0, z1 in tiles
                               if x0 <= x < x1 and z0 <= z < z1], [expected], (x, z))
 

@@ -102,7 +102,6 @@ def generate(name):
     brick = material("Brick", [0.38, 0.15, 0.08])
     green = material("Leaves", [0.09, 0.18, 0.035])
     flowers = material("Geraniums", [0.64, 0.035, 0.016])
-    pasture = material("Pasture", [0.37, 0.51, 0.18])
     if name == "village":
         areas = {area["kind"]: area for area in data["areas"]}
         yard = areas["training"]
@@ -111,7 +110,6 @@ def generate(name):
         road = material("Road", [0.55, 0.48, 0.36])
         floors = [(zone, material(zone["name"], zone["color"])) for zone in data["zones"]]
         floors.extend([
-            (areas["pasture"], pasture),
             ({"min": [road_x - 1.9, data["bounds"]["min"][1]],
               "max": [road_x + 1.9, data["bounds"]["max"][1]]}, road),
             ({"min": [-33, 8], "max": [11, 27]}, safe),
@@ -128,6 +126,13 @@ def generate(name):
                     if r["min"][0] <= x0 < r["max"][0] and r["min"][1] <= z0 < r["max"][1]:
                         box(None, x0, x1, -0.2, 0, z0, z1, mat, top_only=True)
                         break
+        # The west gate faces the square, with a clear approach to both dummies.
+        for post in (16.4, 19.6):
+            box(None, -7, -6.8, 0, 2.58, post-.1, post+.1, wood)
+            box(None, -7.06, -6.74, 0, .28, post-.16, post+.16, stone)
+            box(None, -7.03, -6.77, 2.4, 2.5, post-.13, post+.13, iron)
+        box(None, -7.1, -6.7, 2.05, 2.7, 16.2, 19.8, trim)
+        box(None, -7.18, -6.62, 2.7, 2.79, 16.1, 19.9, tile)
         stripe = material("Distance marker", [0.95, 0.84, 0.55])
         for distance in (5, 10, 14):
             mark = z + distance
@@ -289,13 +294,25 @@ def generate(name):
                 box(None,-27.65,-26.8,3.5,4.2,10.5,11.4,iron)
                 for y in (.8,1.8,2.5):
                     box(None,-28,-26.4,y,y+.12,13.95,14.15,iron)
-        elif obstacle.get("kind") == "gate":
-            rect(label, obstacle, 0, 3.6, stone)
-            box(None,x-.15,end_x+.15,3.6,3.9,z-.15,end_z+.15,trim)
-            if x == -23:
-                box(None,-23,-17,3.13,3.55,8.35,8.65,wood)
-                for px in (-22,-18):
-                    box(None,px-.36,px+.36,1.7,3.19,8.65,8.77,tile)
+        elif obstacle.get("kind") == "sewer_door":
+            # The solid door is the back of the interaction area. Recess the
+            # panels inside the collision box and face the square with ironwork.
+            center = (x + end_x) / 2
+            rect(label, obstacle, 0, obstacle["height"], trim)
+            for i in range(14):
+                left = x + i * (end_x - x) / 14
+                box(None, left+.008, left+.192, .06, 2.4, end_z, end_z+.018, wood)
+            for px in (x, center, end_x):
+                box(None, px-.05, px+.05, 0, 2.48, end_z+.018, end_z+.06, trim)
+            for y in (.37, 1.94):
+                for left, right in ((x, center), (center, end_x)):
+                    box(None, left+.06, right-.06, y, y+.095, end_z+.02, end_z+.05, iron)
+                    for px in (left+.16, right-.16):
+                        box(None, px-.035, px+.035, y+.01, y+.08, end_z+.05, end_z+.07, straw)
+            for px in (center-.22, center+.22):
+                box(None, px-.12, px+.12, .98, 1.28, end_z+.02, end_z+.06, iron)
+                box(None, px-.05, px+.05, 1.05, 1.21, end_z+.06, end_z+.13, straw)
+            box(None, x, end_x, 0, .06, z, end_z+.09, stone)
         elif obstacle.get("kind") == "smithy":
             cottage(label, x, end_x, z, end_z, obstacle["height"])
             box(None,-30,-24,2.45,2.63,17.1,19,wood)

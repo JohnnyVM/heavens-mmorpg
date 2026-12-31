@@ -37,13 +37,13 @@ impl Conversation {
             (_, 0) if self.player => (None, self.invited.then_some("Waiting for a reply…"), Choice::Invite),
             (_, 0) => (None, None, Choice::Information),
             (true, 1) => (
-                Some("Where can I find the Porings?"),
-                Some("Go north through the town gate. The Poring pasture is on your right. Bring your gold to the smith west of the square."),
+                Some("Where can I practice?"),
+                Some("Follow the road east of the fountain to the fenced training yard. Try the practice dummies and the archery range. The smith sells weapons west of the square."),
                 Choice::Another,
             ),
             (true, _) => (
-                Some("Where does the road lead?"),
-                Some("Cross the Meadow to reach the Dungeon Entrance. For the sewer, enter the pump house west of the fountain."),
+                Some("Where can I find the Porings?"),
+                Some("Go to the pump house west of the fountain. Face the sewer door and press E or tap Enter sewer. Porings and cockroaches wait below."),
                 Choice::Again,
             ),
             (false, _) => (

@@ -2,19 +2,19 @@
 
 Heavens is a first-person fantasy MMORPG. The Heavens server runs the shared simulation and the browser client renders the world. Start with [architecture.md](architecture.md) for the system diagram and the flow of a player action. The [server](server.md), [client](client.md) and [protocol](Protocol.md) guides cover each component in detail.
 
-From the Village spawn, hold W to cross the Meadow and walk between the two stone pillars into the Dungeon Entrance. Hold S to return. Press Esc to see your current zone. The whole town is safe. Walk through the pump house west of the fountain to enter the sewer. The entrance stairs take you back to town.
+The Village is a safe town. To enter the sewer, face the wooden door of the pump house west of the fountain and press E or tap **Enter sewer**. Walk up the sewer stairs to return to town.
 
 ## Talk to the guide
 
-Press E at spawn to talk to the guide. Choose **Get information** with 1 or click the button. Press 2 or Esc to end the conversation. The guide explains how to reach the Poring pasture, the Dungeon Entrance and the sewer.
+Press E at spawn to talk to the guide. Choose **Get information** with 1 or click the button. Press 2 or Esc to end the conversation. The guide points out the practice yard, smith and sewer entrance.
 
 ## Practice in the Village
 
-Follow the road around the fountain to the training yard on the east side of town. Try a thrust with R near a practice dummy or stand still and draw an upward stroke with the right mouse button held to cast Bolt. The dummies show damage without awarding XP.
+Go around the fountain and enter the fenced yard through the **Combat practice** gate to the east. Try a thrust with R near a practice dummy or stand still and draw an upward stroke with the right mouse button held to cast Bolt. The dummies show damage without awarding XP.
 
 Press I and equip the bow. After the four-second swap, stand on the 5 m line facing the bullseye. Hold the right mouse button for one second to reach full draw. Aim slightly above the bullseye and release. Press R to cancel. Open the crystal book in the inventory for spell examples. Equip it again to cast.
 
-Fight Porings in the Meadow or Porings and cockroaches in the sewer to earn XP and gold. Talk to the smith opposite the pump house to buy a sword, longbow or wand for 50 gold each. Press Esc in town to spend points and choose a class at level 5. See the [combat rules](combat.md) for costs, targeting and cooldowns.
+Fight Porings and cockroaches in the sewer to earn XP and gold. Talk to the smith opposite the pump house to buy a sword, longbow or wand for 50 gold each. Press Esc in town to spend points and choose a class at level 5. See the [combat rules](combat.md) for costs, targeting and cooldowns.
 
 ## Start natively on Windows
 
@@ -49,7 +49,7 @@ Compose runs the normal script and publishes its portal on **http://localhost:51
 | Click the 3D view | Focus movement and request mouse lock | Focus movement and request mouse lock |
 | Mouse | Look / orbit (drag when unlocked) | Look (drag when unlocked) |
 | WASD | Move on ground | Fly |
-| E | Talk to a nearby NPC | Ascend |
+| E | Talk to a nearby NPC or enter the sewer | Ascend |
 | Left mouse while locked or Space while unlocked | Hold to prepare, move to choose a cut, release to strike | — |
 | R | Thrust or cancel bow draw | — |
 | Tab | Tap to cycle visible human opponents, hold to release focus | — |
@@ -59,9 +59,9 @@ Compose runs the normal script and publishes its portal on **http://localhost:51
 | Left Shift plus a side or back direction | Evade | Fly faster |
 | Esc | Exit dialogue or open the character menu | Release mouse |
 
-Normal players use first person in every zone. Superusers can press C to switch between first and third person anywhere. The game focuses the canvas when you join, so WASD works immediately without pointer lock. If the browser denies pointer lock, keep the canvas focused and drag the mouse to look around. The player menu shows the actual position reported by the server. Players start in the blue safe zone. Walking forward from spawn leaves it in roughly two seconds. Debug overlays display the map bounds, obstacles, safe zone, patrol route, entity markers, entity IDs/positions, mob AI state and simulation step duration. The observer never spawns or moves an entity.
+Normal players use first person in every zone. Superusers can press C to switch between first and third person anywhere. The game focuses the canvas when you join, so WASD works immediately without pointer lock. If the browser denies pointer lock, keep the canvas focused and drag the mouse to look around. The player menu shows the actual position reported by the server. Players start in the safe town square. Debug overlays display the map bounds, obstacles, safe zone, patrol route, entity markers, entity IDs/positions, mob AI state and simulation step duration. The observer never spawns or moves an entity.
 
-On a phone, open the game over HTTPS in a WebGPU-capable browser, rotate to landscape and choose **Join as player**. Use the left joystick to move and the right joystick to look. Tap or swipe in the gray area to strike. Hold it to draw a bow and aim with the right stick. Tap Spell before drawing a gesture. Tap an opponent to focus. Use the contextual buttons to thrust, guard and evade. Tap **Talk** when it appears to speak to a nearby NPC. The top-left menu opens character and inventory options. Spell gestures still require standing still.
+On a phone, open the game over HTTPS in a WebGPU-capable browser, rotate to landscape and choose **Join as player**. Use the left joystick to move and the right joystick to look. Tap or swipe in the gray area to strike. Hold it to draw a bow and aim with the right stick. Tap Spell before drawing a gesture. Tap an opponent to focus. Use the contextual buttons to thrust, guard and evade. Tap **Talk** to speak to a nearby NPC or **Enter sewer** at the pump house. The top-left menu opens character and inventory options. Spell gestures still require standing still.
 
 ## Verify
 

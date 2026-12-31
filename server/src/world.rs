@@ -26,7 +26,7 @@ pub(crate) use passage::{Crossing, CrossingKind, CrossingResult};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::{
-    collections::{BTreeMap, VecDeque},
+    collections::{BTreeMap, BTreeSet, VecDeque},
     sync::{Arc, Mutex},
 };
 
@@ -102,6 +102,8 @@ struct Passage {
     angle: f32,
     #[serde(default)]
     return_on_death: bool,
+    #[serde(default)]
+    requires_interaction: bool,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -174,7 +176,8 @@ impl Map {
                 && valid_angle(p.angle)
                 && self.safe(p.door.min)
                 && self.safe(p.door.max)
-                && self.walkable(p.door.min)
+                // The near edge of an interaction area can reach the door face.
+                && self.clear_at(p.door.min, if p.requires_interaction { 0. } else { RADIUS })
                 && self.walkable(p.door.max)
                 && (0..2).all(|i| p.door.min[i] < p.door.max[i])
         }) && north == self.bounds.min[1]
@@ -212,11 +215,15 @@ impl Map {
     }
 
     fn walkable(&self, p: [f32; 2]) -> bool {
-        self.bounds.contains(p, RADIUS)
+        self.clear_at(p, RADIUS)
+    }
+
+    fn clear_at(&self, p: [f32; 2], margin: f32) -> bool {
+        self.bounds.contains(p, margin)
             && !self
                 .obstacles
                 .iter()
-                .any(|obstacle| obstacle.rect.contains(p, -RADIUS))
+                .any(|obstacle| obstacle.rect.contains(p, -margin))
     }
 }
 
@@ -246,6 +253,7 @@ pub struct Instance {
     entities: Entities,
     pending: Orders,
     blocked_crossings: BTreeMap<u32, CrossingKind>,
+    door_requests: BTreeSet<u32>,
     conversations: BTreeMap<u32, conversation::Conversation>,
     parties: party::Parties,
     projectiles: Vec<combat::Projectile>,
@@ -283,6 +291,7 @@ impl Instance {
             entities: BTreeMap::new(),
             pending: Orders::default(),
             blocked_crossings: BTreeMap::new(),
+            door_requests: BTreeSet::new(),
             conversations: BTreeMap::new(),
             projectiles: Vec::new(),
             projectile_impacts: VecDeque::new(),
@@ -442,6 +451,7 @@ impl Instance {
     }
 
     fn assign(&mut self, id: u32, controller: Option<Controller>) {
+        self.door_requests.remove(&id);
         self.end_conversation(id);
         self.pending.clear(id);
         self.entities
@@ -521,6 +531,7 @@ impl Instance {
         let entity = self.entities.remove(&id).unwrap();
         self.pending.clear(id);
         self.blocked_crossings.remove(&id);
+        self.door_requests.remove(&id);
         for entity in self.entities.values_mut() {
             entity.forget(id);
             entity.body_mut().combat.forget(id);
@@ -655,6 +666,7 @@ impl Instance {
             Command::Evade(a) => (a.alias, Input::Evade(a.direction)),
             Command::Lunge(a) => (a.alias, Input::Lunge),
             Command::Talk(a) => (a.alias, Input::Talk),
+            Command::Enter(a) => (a.alias, Input::Enter),
             Command::Choose(a) => (a.alias, Input::Choose(a.choice)),
             Command::Attack(a) => (
                 a.alias,
@@ -675,6 +687,9 @@ impl Instance {
             return Err("ability unavailable".into());
         }
         match &input {
+            Input::Enter if body.owner != Some(id) || controller != Controller::User(id) => {
+                return Err("only a player controlling their own character can enter".into());
+            }
             Input::Melee(
                 command::Melee::Prepare {
                     yaw,
@@ -726,6 +741,7 @@ impl Instance {
             match input {
                 Input::Party(action, inviter) => self.party_action(id, action, inviter),
                 Input::Talk => self.talk(id),
+                Input::Enter => self.enter(id),
                 Input::Choose(choice) => self.choose(id, choice),
                 _ if self.in_dialogue(id) => continue,
                 _ => self.act(id, input),
@@ -803,6 +819,7 @@ impl Instance {
                     if let Some(status) = &mut state.adventurer {
                         status.dialogue = self.conversations.get(&id).map(|c| c.dialogue());
                         status.invitation = self.invitation(id);
+                        status.can_enter = self.can_enter(id);
                         status.can_talk = !self.busy(id)
                             && self
                                 .talk_target(id)
@@ -2007,7 +2024,44 @@ mod tests {
     }
 
     #[test]
-    fn players_cross_both_boundaries_and_return_independently() {
+    fn players_cross_test_world_boundaries_independently() {
+        let definition =
+            serde_json::from_str(include_str!("../../resources/instances/arena.json")).unwrap();
+        let mut world = Instance::new(
+            definition,
+            include_bytes!("../../resources/maps/test_world/test_world.json"),
+        )
+        .unwrap();
+        let traveler = world.login().unwrap();
+        let stationary = world.login().unwrap();
+        world
+            .entities
+            .get_mut(&traveler)
+            .unwrap()
+            .body_mut()
+            .position = [-21.5, 16.];
+        let mut visited = Vec::new();
+        for sequence in 1..=120 {
+            let forward = if sequence <= 60 { 1.0 } else { -1.0 };
+            world.act(traveler, Input::Move(forward, 0.0));
+            world.step();
+            let frame = world.snapshot("arena", true, 0);
+            let player = frame.entities.iter().find(|e| e.id == traveler).unwrap();
+            if visited.last() != Some(&player.zone) {
+                visited.push(player.zone.clone());
+            }
+            let other = frame.entities.iter().find(|e| e.id == stationary).unwrap();
+            assert_eq!(other.zone, "Village");
+            assert!(other.safe_zone);
+        }
+        assert_eq!(
+            visited,
+            ["Village", "Meadow", "Dungeon Entrance", "Meadow", "Village"]
+        );
+    }
+
+    #[test]
+    fn players_stay_safe_throughout_the_village() {
         let definition =
             serde_json::from_str(include_str!("../../resources/instances/village.json")).unwrap();
         let mut world = Instance::new(
@@ -2017,7 +2071,8 @@ mod tests {
         .unwrap();
         let traveler = world.login().unwrap();
         let stationary = world.login().unwrap();
-        let mut visited = Vec::new();
+        let origin = world.entities[&traveler].body().position;
+        let stationary_position = world.entities[&stationary].body().position;
         for sequence in 1..=120 {
             let forward = if sequence <= 60 { 1.0 } else { -1.0 };
             world.act(traveler, Input::Move(forward, 0.0));
@@ -2025,26 +2080,20 @@ mod tests {
             let frame = world.snapshot("village", true, 0);
             let entities = &frame.entities;
             let player = entities.iter().find(|e| e.id == traveler).unwrap();
-            if visited.last() != Some(&player.zone) {
-                visited.push(player.zone.clone());
+            assert_eq!(player.zone, "Village");
+            assert!(player.safe_zone);
+            if sequence == 60 {
+                assert!(player.position[2] < -8.);
             }
             let other = entities.iter().find(|e| e.id == stationary).unwrap();
             assert_eq!(other.zone, "Village");
             assert!(other.safe_zone);
+            assert_eq!(
+                world.entities[&stationary].body().position,
+                stationary_position
+            );
         }
-        assert_eq!(
-            visited,
-            ["Village", "Meadow", "Dungeon Entrance", "Meadow", "Village"]
-        );
-        assert!(
-            world
-                .snapshot("village", true, 0)
-                .entities
-                .iter()
-                .find(|e| e.id == traveler)
-                .unwrap()
-                .safe_zone
-        );
+        assert!(entity::distance(world.entities[&traveler].body().position, origin) < 0.1);
     }
 
     #[test]

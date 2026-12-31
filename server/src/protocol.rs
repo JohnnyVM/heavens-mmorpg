@@ -4,7 +4,7 @@ use crate::world::{
 };
 use serde::{Deserialize, Serialize};
 
-pub const VERSION: u32 = 11;
+pub const VERSION: u32 = 12;
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -102,6 +102,7 @@ pub struct AdventurerStatus {
     pub last_action: Option<ActionResult>,
     pub dialogue: Option<Dialogue>,
     pub can_talk: bool,
+    pub can_enter: bool,
     pub invitation: Option<u32>,
 }
 
