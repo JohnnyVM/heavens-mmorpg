@@ -36,16 +36,16 @@ struct Revision {
 }
 
 impl Motion {
-    /// Bound a rotating box over a whole segment. Normalized interpolation
-    /// stays on the short arc between the endpoint rotations. A corner's
-    /// displacement from the arc midpoint is bounded by the quaternion
-    /// chord length times the corner's distance from the pivot.
     pub fn may_overlap(&self, other: &Self) -> bool {
         let a = self.bounds();
         let b = other.bounds();
         (0..3).all(|axis| a[axis].0 <= b[axis].1 && b[axis].0 <= a[axis].1)
     }
 
+    /// Each corner follows a short rotation arc around the moving pivot.
+    /// The arc stays within its sagitta of the chord between its endpoints.
+    /// Bound the pivot independently because normalized interpolation need
+    /// not advance along the chord at the same rate as the translation.
     pub fn bounds(&self) -> [(f64, f64); 3] {
         let normalize = |q: [f64; 4]| {
             let norm = q.into_iter().fold(0_f64, f64::hypot);
@@ -53,41 +53,49 @@ impl Motion {
         };
         let a = normalize(self.start.rotation.each_ref().map(Scalar::sample));
         let b = normalize(self.end.rotation.each_ref().map(Scalar::sample));
-        let [w, x, y, z] = normalize(array::from_fn(|i| a[i] + b[i]));
-        let axes = [
-            [
-                1. - 2. * (y * y + z * z),
-                2. * (x * y - w * z),
-                2. * (x * z + w * y),
-            ],
-            [
-                2. * (x * y + w * z),
-                1. - 2. * (x * x + z * z),
-                2. * (y * z - w * x),
-            ],
-            [
-                2. * (x * z - w * y),
-                2. * (y * z + w * x),
-                1. - 2. * (x * x + y * y),
-            ],
-        ];
         let half = self.half.each_ref().map(Scalar::sample);
         let offset = self.offset.each_ref().map(Scalar::sample);
+        let rotated = |[w, x, y, z]: [f64; 4]| {
+            let axes = [
+                [
+                    1. - 2. * (y * y + z * z),
+                    2. * (x * y - w * z),
+                    2. * (x * z + w * y),
+                ],
+                [
+                    2. * (x * y + w * z),
+                    1. - 2. * (x * x + z * z),
+                    2. * (y * z - w * x),
+                ],
+                [
+                    2. * (x * z - w * y),
+                    2. * (y * z + w * x),
+                    1. - 2. * (x * x + y * y),
+                ],
+            ];
+            axes.map(|axis| {
+                let center = (0..3).map(|k| axis[k] * offset[k]).sum::<f64>();
+                let extent = (0..3).map(|k| axis[k].abs() * half[k]).sum::<f64>();
+                (center - extent, center + extent)
+            })
+        };
+        let first = rotated(a);
+        let last = rotated(b);
         let radius = (0..3).fold(0_f64, |r, i| r.hypot(half[i] + offset[i].abs()));
-        let chord = (0..4).fold(0_f64, |n, i| n.hypot(a[i] - b[i]));
+        // The quaternion angle is half the angle swept by the corner.
+        // 1 - cos(angle) equals half the squared quaternion chord.
+        let sagitta = 0.5 * radius * (0..4).map(|i| (a[i] - b[i]).powi(2)).sum::<f64>();
         array::from_fn(|i| {
             let start = self.start.pivot[i].sample();
             let end = self.end.pivot[i].sample();
-            let center = (0..3).map(|k| axes[i][k] * offset[k]).sum::<f64>();
-            let extent = (0..3).map(|k| axes[i][k].abs() * half[k]).sum::<f64>();
             let arc = if i == 1 && self.upright() {
                 0.
             } else {
-                radius * chord
+                sagitta
             };
             let margin = 64. * f64::EPSILON * (1. + start.abs() + end.abs() + radius);
-            let low = start.min(end) + center - extent - arc - margin;
-            let high = start.max(end) + center + extent + arc + margin;
+            let low = start.min(end) + first[i].0.min(last[i].0) - arc - margin;
+            let high = start.max(end) + first[i].1.max(last[i].1) + arc + margin;
             if low.is_finite() && high.is_finite() {
                 (low, high)
             } else {
@@ -891,6 +899,14 @@ fn wall_entry(axes: &[Projection], outward: bool) -> Result<Option<Time>, &'stat
         // isolating every possible contact for the rest of the segment.
         if axes.iter().all(|axis| axis.enters_at_start(&first)) {
             return Ok(Some(first));
+        }
+        // A separating or tangent face stays clear for the rest of a
+        // translation. Only rotation can bring the boxes back together.
+        if axes
+            .iter()
+            .all(|axis| axis.distance.degree() <= 1 && axis.support.iter().all(Poly::is_constant))
+        {
+            return Ok(None);
         }
     } else if outward {
         // A fresh hit ends the slash even on a graze.
