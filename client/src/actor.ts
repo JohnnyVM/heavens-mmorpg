@@ -2,12 +2,17 @@ import * as THREE from 'three/webgpu';
 import type { BowDraw, EntityState, Motion, PhysicsFrame } from './protocol';
 import { createAdventurer, cockroachModel, slimeModel, dummyModel, bullseyeModel } from './models';
 import { jointTransforms, type WorldDisplay } from './world-display';
+import { eyeHeight } from './camera';
 
 const shadow = new THREE.MeshBasicMaterial({
     color: 0x1e2b27, transparent: true, opacity: 0.26, depthWrite: false,
 });
 const circle = new THREE.CircleGeometry(1, 32);
 const sides = [-1, 1];
+const down = new THREE.Vector3(0, -1, 0);
+const right = new THREE.Vector3(1, 0, 0);
+const up = new THREE.Vector3(0, 1, 0);
+const tickSeconds = .1;
 const cockroachLegs = ['left_front', 'left_middle', 'left_back', 'right_front', 'right_middle', 'right_back'];
 
 export interface Prediction {
@@ -73,7 +78,10 @@ export class Actor {
     private lungeTime = 1;
     private pushTick = -1;
     private pushTime = 1;
-    private previousStance?: Float64Array;
+    private previousArm?: Float64Array;
+    private impactArm?: Float64Array;
+    private armElapsed = 0;
+    private poseTick = -1;
     private corpseAge = 0;
     private readonly surfaces = new Map<THREE.Mesh, THREE.Material | THREE.Material[]>();
     private readonly fading = new Map<THREE.Material, THREE.Material>();
@@ -146,10 +154,18 @@ export class Actor {
             this.body.scale.setScalar(1);
             this.corpseAge = 0;
         }
-        // Blend the change of guard on the rig, keeping the confirmed pose
-        // available immediately for hitbox overlays and prediction checks.
-        this.previousStance = this.frame?.phase === 'Ready' && frame?.phase === 'Ready' &&
-            this.state.in_combat !== state.in_combat && !newLife ? this.confirmed : undefined;
+        // Keep the confirmed pose available immediately for prediction checks.
+        // Only blend consecutive samples of the same weapon.
+        const sameWeapon = this.frame && frame && this.frame.blade.label === frame.blade.label;
+        const changingGuard = this.state.in_combat !== state.in_combat;
+        const swinging = this.frame?.phase !== 'Ready' || frame?.phase !== 'Ready' || !!frame?.impact;
+        const continuous = !newLife && tick === this.poseTick + 1 && sameWeapon;
+        if (!continuous || swinging || changingGuard) {
+            this.previousArm = continuous ? this.confirmed : undefined;
+            this.impactArm = undefined;
+            this.armElapsed = 0;
+        }
+        this.poseTick = tick;
         this.state = state;
         this.sinceSnapshot = 0;
         this.prediction = undefined;
@@ -185,6 +201,15 @@ export class Actor {
                 if (active) fitWeapon(this.hands[1], active);
             }
             this.confirmed = this.transforms(state.motion);
+            // A short strike can hit and finish its return in a single tick.
+            // Sample the contact with the same rig as the two confirmed endpoints.
+            const impact = this.frame?.impact;
+            if (this.previousArm && this.frame && impact) {
+                this.impactArm = this.transforms(state.motion, {
+                    ...this.frame, shoulder: impact.shoulder, elbow: impact.elbow, grip: impact.grip,
+                    blade: { ...this.frame.blade, rotation: impact.rotation },
+                });
+            }
             this.setTransforms(this.confirmed);
             if (this.bow) this.drawBow(this.bow, state.motion.draw?.strength ?? 0);
         }
@@ -278,9 +303,9 @@ export class Actor {
         this.fading.clear();
     }
 
-    private transforms(motion: Motion) {
+    private transforms(motion: Motion, frame = this.frame) {
         return jointTransforms(this.display, !this.torso, this.state.position, this.yaw, motion,
-            !!this.bow, this.frame);
+            !!this.bow, frame);
     }
 
     private setTransforms(transforms: Float64Array) {
@@ -290,16 +315,95 @@ export class Actor {
         }
     }
 
-    private blendStance() {
-        if (!this.previousStance || this.sinceSnapshot >= .1) return;
-        const weight = 1 - this.sinceSnapshot / .1;
+    private blendArm(dt: number) {
+        if (!this.previousArm || !this.frame || !this.confirmed) return;
+        this.armElapsed += dt;
+        // Ease the last part of recovery into guard over two ticks. The next
+        // attack or an equipment change interrupts this presentation blend.
+        const settling = this.frame.phase === 'Ready' && !this.impactArm;
+        const duration = settling ? 2 * tickSeconds : tickSeconds;
+        if (this.armElapsed >= duration) {
+            this.previousArm = undefined;
+            return;
+        }
+        let start = this.previousArm;
+        let end = this.confirmed;
+        let t = this.armElapsed / duration;
+        if (this.impactArm && this.frame.impact) {
+            const contact = this.frame.impact.fraction;
+            if (t < contact) {
+                end = this.impactArm;
+                t /= contact;
+            } else {
+                start = this.impactArm;
+                t = (t - contact) / (1 - contact);
+            }
+        } else if (this.frame.phase === 'Ready' || this.frame.phase === 'Preparing') {
+            t = THREE.MathUtils.smoothstep(t, 0, 1);
+        }
         const position = new THREE.Vector3();
+        const from = new THREE.Quaternion();
+        const to = new THREE.Quaternion();
+        const parent = new THREE.Quaternion();
         const rotation = new THREE.Quaternion();
-        // The right shoulder, elbow and hand follow the torso and left arm.
+        // Interpolate each segment in torso space. Blending local wrist rotations
+        // alone can send the weapon off course as the elbow changes direction.
         for (let i = 4; i <= 6; i++) {
             const joint = this.joints[i];
-            joint.position.lerp(position.fromArray(this.previousStance, i * 7), weight);
-            joint.quaternion.slerp(rotation.fromArray(this.previousStance, i * 7 + 3), weight);
+            joint.position.fromArray(start, i * 7).lerp(position.fromArray(end, i * 7), t);
+            from.multiply(rotation.fromArray(start, i * 7 + 3));
+            to.multiply(rotation.fromArray(end, i * 7 + 3));
+            rotation.slerpQuaternions(from, to, t);
+            joint.quaternion.copy(parent).invert().multiply(rotation);
+            parent.copy(rotation);
+        }
+    }
+
+    private frameHands(pitch: number) {
+        // Frame the visible forearms relative to the eye after sampling the rig.
+        // The torso still carries the locked yaw, even when the player looks away.
+        const tilt = new THREE.Quaternion().setFromAxisAngle(right, pitch);
+        const torso = this.torso!;
+        for (const [i, side] of sides.entries()) {
+            const shoulder = this.joints[1 + i * 3];
+            const elbow = this.joints[2 + i * 3];
+            const hand = this.hands[i];
+            const forearm = shoulder.quaternion.clone().multiply(elbow.quaternion);
+            const wrist = forearm.clone().multiply(hand.quaternion);
+            const direction = down.clone().applyQuaternion(forearm);
+            const grip = elbow.position.clone().applyQuaternion(shoulder.quaternion)
+                .add(shoulder.position).addScaledVector(direction, -hand.position.y);
+            if (i && this.frame) {
+                // Follow the shoulder-to-grip travel. The shoulder itself can drop
+                // for a low target, so keep its height contribution smaller.
+                const lateral = grip.x - .2;
+                grip.x = .14 + lateral * .92;
+                // A forward thrust crosses the center of the screen. Keep the
+                // grip above the resource bars with the point aimed inward.
+                const thrust = this.frame.blade.label === 'Dagger'
+                    ? THREE.MathUtils.clamp(1 - lateral / .18, 0, 1) : 0;
+                grip.x += .25 * thrust;
+                grip.z = -.46 + grip.z * .53;
+                grip.y = -.25 + (grip.y - shoulder.position.y) * .48 + (shoulder.position.y - .44) * .18;
+                grip.y = Math.max(grip.y, grip.z * .37);
+                const blade = up.clone().applyQuaternion(wrist);
+                const elevation = Math.atan2(blade.y, Math.hypot(blade.x, blade.z));
+                wrist.multiply(new THREE.Quaternion().setFromAxisAngle(right, .24 - .38 * elevation));
+                if (thrust) wrist.premultiply(new THREE.Quaternion().setFromAxisAngle(up, .19 * thrust));
+            } else {
+                grip.x += side * .23;
+                grip.y += torso.position.y - eyeHeight + .09;
+                grip.z -= .07;
+            }
+            // Retain elbow motion while leading the sleeve in from below the view.
+            direction.add(new THREE.Vector3(-side * .34, .82, -.44)).normalize();
+            forearm.setFromUnitVectors(down, direction);
+            shoulder.quaternion.copy(tilt);
+            elbow.quaternion.copy(forearm);
+            hand.quaternion.copy(forearm).invert().multiply(wrist);
+            shoulder.position.copy(grip).addScaledVector(direction, hand.position.y)
+                .sub(elbow.position).applyQuaternion(tilt);
+            shoulder.position.y += eyeHeight - torso.position.y;
         }
     }
 
@@ -363,7 +467,7 @@ export class Actor {
         this.root.position.copy(this.target);
         this.root.position.x += scale * (strafe * Math.cos(yaw) - forward * Math.sin(yaw));
         this.root.position.z -= scale * (forward * Math.cos(yaw) + strafe * Math.sin(yaw));
-        // A locked slash follows the shoulder's translation, not a new aim.
+        // Keep the locked attack direction while the shoulder moves.
         this.root.rotation.y = this.frame && this.frame.phase !== 'Ready' ? this.yaw : yaw;
         const motion = this.state.motion;
         const draw = this.bow && this.state.can_attack ? input.draw : null;
@@ -371,7 +475,8 @@ export class Actor {
         if (this.bow) this.drawBow(this.bow, draw?.strength ?? 0);
     }
 
-    animate(dt: number, firstPerson: boolean, prediction?: Prediction) {
+    animate(dt: number, viewPitch: number | undefined, prediction?: Prediction) {
+        const firstPerson = viewPitch !== undefined;
         this.body.visible = !firstPerson || !!this.torso;
         this.shade.visible = !firstPerson;
         if (this.bodySurface && this.armor) {
@@ -383,7 +488,7 @@ export class Actor {
             return;
         }
         this.elapsed += dt;
-        this.sinceSnapshot = Math.min(.1, this.sinceSnapshot + dt);
+        this.sinceSnapshot = Math.min(tickSeconds, this.sinceSnapshot + dt);
         this.lungeTime += dt;
         this.pushTime += dt;
         this.hitTime += dt;
@@ -448,7 +553,8 @@ export class Actor {
             this.setTransforms(this.confirmed!);
             if (this.bow) this.drawBow(this.bow, this.state.motion.draw?.strength ?? 0);
         }
-        this.blendStance();
+        this.blendArm(dt);
+        if (firstPerson && !this.bow && !this.state.motion.gear) this.frameHands(viewPitch);
     }
 
     dispose() {

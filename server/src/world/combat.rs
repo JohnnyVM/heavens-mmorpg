@@ -20,7 +20,7 @@ const PUSH_DELAY: u64 = 3;
 impl Attack {
     fn name(self) -> &'static str {
         match self {
-            Self::Melee(_) => "melee",
+            Self::Melee(_) | Self::AimedMelee(_) => "melee",
             Self::Ranged { .. } => "ranged",
             Self::DoubleShot { .. } => "double_shot",
             Self::Bolt { .. } => "bolt",
@@ -248,6 +248,7 @@ impl Combat {
 #[derive(Clone, Copy)]
 pub(super) struct Strike {
     pub(super) name: &'static str,
+    pub(super) normal: bool,
     strength: Option<f32>,
     range: f32,
     pub(super) push: f32,
@@ -266,6 +267,7 @@ impl Strike {
     pub fn monster_melee() -> Self {
         Self {
             name: "melee",
+            normal: false,
             strength: None,
             range: LUNGE,
             push: 0.,
@@ -424,7 +426,7 @@ impl Npc {
             Some("draw_required")
         } else if matches!(attack, Attack::HeavyStrike(_)) && equipment.melee().is_none() {
             Some("weapon_required")
-        } else if bow.is_some() && matches!(attack, Attack::Melee(_)) {
+        } else if bow.is_some() && matches!(attack, Attack::Melee(_) | Attack::AimedMelee(_)) {
             Some("hands_occupied")
         } else if tick < combat.ready_at {
             Some("cooldown")
@@ -438,7 +440,7 @@ impl Npc {
             return None;
         }
         let cost = match attack {
-            Attack::Melee(_) => 12,
+            Attack::Melee(_) | Attack::AimedMelee(_) => 12,
             Attack::HeavyStrike(_) => 24,
             Attack::Ranged { .. } => 18,
             Attack::DoubleShot { .. } => 30,
@@ -470,6 +472,7 @@ impl Npc {
         combat.cooldown_fraction = duration - duration.round();
         let mut strike = Strike {
             name,
+            normal: matches!(attack, Attack::Melee(None) | Attack::AimedMelee(_)),
             strength: None,
             range: 12.,
             push: 0.,
@@ -494,7 +497,7 @@ impl Npc {
                     strike.damage.power *= 1.25;
                 }
             }
-            Attack::Melee(_) | Attack::HeavyStrike(_) => {
+            Attack::Melee(_) | Attack::AimedMelee(_) | Attack::HeavyStrike(_) => {
                 strike.weapon = equipment.melee();
                 strike.push = f32::from(self.body.stats.strength) * PUSH_PER_STRENGTH;
                 strike.damage = Damage::weapon(equipment.melee(), self.body.stats);
@@ -753,6 +756,7 @@ impl Instance {
             return;
         }
         let aim = match &input {
+            Input::Attack(Attack::AimedMelee(aim)) => Some(*aim),
             Input::Attack(Attack::Melee(slash) | Attack::HeavyStrike(slash)) => *slash,
             _ => None,
         };

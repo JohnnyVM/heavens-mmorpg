@@ -23,6 +23,7 @@ Each command uses the [same syntax as the terminal](server.md#commands-and-start
 {"type":"command","line":"/draw {\"angle\":0.5,\"strength\":0.4,\"offset\":0,\"pitch\":0.1}"}
 {"type":"command","line":"/move {\"forward\":1,\"strafe\":0}"}
 {"type":"command","line":"/attack {\"kind\":\"melee\"}"}
+{"type":"command","line":"/attack {\"kind\":\"melee\",\"aim\":{\"yaw\":0.5,\"height\":1.2}}"}
 {"type":"command","line":"/attack {\"kind\":\"melee\",\"slash\":{\"yaw\":0.5,\"height\":1.2}}"}
 {"type":"command","line":"/talk"}
 {"type":"command","line":"/stats {\"strength\":4}"}
@@ -49,9 +50,11 @@ Coordinates are metres with Y up. `map_id` and `map_revision` must match the loa
 
 Each entity has a `resistances` object with a percentage per damage type. Adventurers also have `character` with class, gold, XP, next threshold, points, inventory, equipment, pending change and party IDs, plus `derived` stats. A hit includes `damage_type` and `critical` in the latest action result.
 
-Players receive `physics` with the current terrain, body and weapon boxes. Observers and superusers receive the same data in `debug.physics`. The weapon frame includes `min_height` in metres and the shoulder, elbow and grip coordinates. A melee or Heavy Strike command can include `slash` with the locked yaw and height. For commands without `slash`, the server chooses the height using the current facing.
+Players receive `physics` with the current terrain, body and weapon boxes. Observers and superusers receive the same data in `debug.physics`. The weapon frame includes `min_height` in metres and the shoulder, elbow and grip coordinates. Normal melee accepts `aim` with locked yaw and height. Melee and Heavy Strike accept `slash` for a horizontal sweep. Supply at most one of these fields. Without either field the server chooses a height using the current facing.
 
-Each entity supplies `body_height`, `control_radius` in metres, `hostile_zones` with the IDs of opposing zone owners and `slowed` for current overlap. The server sets `in_combat` when a hostile zone owner is nearby, including behind the actor. A weapon frame in the `Ready` phase uses this flag to distinguish a raised guard from a relaxed hold. The `Preparing` frame shows the locked start of the slash.
+Each entity supplies `body_height`, `control_radius` in metres, `hostile_zones` with the IDs of opposing zone owners and `slowed` for current overlap. The server sets `in_combat` when a hostile zone owner is nearby, including behind the actor. A weapon frame in the `Ready` phase uses this flag to distinguish a raised guard from a relaxed hold. The `Preparing` frame shows the locked start of the attack.
+
+On the contact tick, `frame.impact` supplies the shoulder, elbow, grip, blade rotation in WXYZ order and the elapsed fraction of that tick at contact. This lets the client show a reversal even when the weapon has already returned to `Ready` by the end of the tick.
 
 The optional `attack` records the tick, kind, yaw and strike height for animation. During knockback, `mob.push` gives the impact `tick` and a unit `direction` in world XZ. It is null outside the three-tick interruption. The snapshot's `hits` list retains individual damage results for ten ticks. Each entry gives the tick, source and target IDs, amount and critical flag.
 

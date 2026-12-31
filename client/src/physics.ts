@@ -1,5 +1,6 @@
 import * as THREE from 'three/webgpu';
 import type { Hitbox, PhysicsDebug } from './protocol';
+import { eyeHeight } from './camera';
 
 // The server sends world-space boxes. The display never reconstructs a hit
 // from the character animation or the visible terrain mesh.
@@ -74,11 +75,11 @@ export class PhysicsOverlay {
     }
 }
 
-export function slashHeight(debug: PhysicsDebug, id: number, yaw: number, pitch: number): number {
+export function strikeHeight(debug: PhysicsDebug, id: number, yaw: number, pitch: number): number {
     const actor = debug.actors.find(a => a.id === id);
     if (!actor) return 1.2;
     const eye = new THREE.Vector3(...actor.body.center);
-    eye.y = 1.65;
+    eye.y = eyeHeight;
     const view = new THREE.Vector3(0, 0, -1).applyEuler(new THREE.Euler(pitch, yaw, 0, 'YXZ'));
     const ray = new THREE.Ray();
     let height = 1.2;

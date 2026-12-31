@@ -433,13 +433,13 @@ function buildAdventurer() {
     rig.traverse(part => {
         if (part instanceof THREE.Mesh) parts.push(part);
     });
-    // Separate visibility for the local camera and armor, with one skeleton for all surfaces.
+    // Keep the shoulder caps and upper sleeves with the body hidden at eye level.
     const sections = new Map<string, Map<THREE.Material, THREE.BufferGeometry[]>>();
     for (const part of parts) {
         if (Array.isArray(part.material)) throw new Error('Expected a single material per character part');
         let section = part.name === 'armor' ? 'armor' : 'body';
         for (let parent = part.parent; parent; parent = parent.parent) {
-            if (parent.name.startsWith('arm')) section = 'arms';
+            if (parent.name === 'elbow') section = 'arms';
         }
         const materials = sections.get(section) ?? new Map<THREE.Material, THREE.BufferGeometry[]>();
         sections.set(section, materials);

@@ -662,7 +662,9 @@ impl Instance {
             Command::Choose(a) => (a.alias, Input::Choose(a.choice)),
             Command::Attack(a) => (
                 a.alias,
-                Input::Attack(orders::Attack::from_command(a.kind, a.data, a.slash)?),
+                Input::Attack(orders::Attack::from_command(
+                    a.kind, a.data, a.slash, a.aim,
+                )?),
             ),
             _ => return Err("invalid input".into()),
         };
@@ -679,7 +681,9 @@ impl Instance {
             return Err("ability unavailable".into());
         }
         if let Input::Attack(
-            orders::Attack::Melee(Some(slash)) | orders::Attack::HeavyStrike(Some(slash)),
+            orders::Attack::AimedMelee(slash)
+            | orders::Attack::Melee(Some(slash))
+            | orders::Attack::HeavyStrike(Some(slash)),
         ) = &input
         {
             if !body

@@ -16,6 +16,7 @@ use std::sync::{Arc, LazyLock, OnceLock};
 use std::time::Instant;
 
 const SHOULDER: f32 = 1.36;
+const SHOULDER_SIDE: f64 = 0.2;
 const GRIP: f64 = 0.48;
 const GRIP_DROP: f32 = 0.4;
 const MAX_SHOULDER_DROP: f32 = 0.5;
@@ -75,6 +76,17 @@ struct Frame {
     elbow: [f64; 3],
     grip: [f64; 3],
     blade: Hitbox,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    impact: Option<Impact>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+struct Impact {
+    shoulder: [f64; 3],
+    elbow: [f64; 3],
+    grip: [f64; 3],
+    rotation: [f64; 4],
+    fraction: f64,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -111,17 +123,33 @@ pub(super) struct WeaponState {
     frame: Option<Frame>,
     contact: Option<String>,
     fraction: Option<f64>,
+    // The attack can return all the way to Ready in the contact tick.
+    impact: Option<(u64, Impact)>,
     solve_ms: Option<f64>,
     held: bool,
 }
 
 struct Stroke {
     strike: Strike,
-    aim: Slash,
+    path: AttackPath,
     started: u64,
     origin: [f32; 2],
     piece: usize,
     returning: Option<ReturnPath>,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Direction {
+    Horizontal,
+    Overhead,
+    Thrust,
+}
+
+#[derive(Clone, Copy)]
+struct AttackPath {
+    profile: &'static Sweep,
+    aim: Slash,
+    direction: Direction,
 }
 
 struct ReturnPath {
@@ -146,10 +174,10 @@ impl WeaponState {
         if stroke.started + 1 == tick {
             stroke.origin = position;
             let step = stroke.next_step(position);
-            self.frame = step.compute_hitbox().ok().and_then(|weapon| {
-                step.sample_frame(&weapon, &Time::at(0.into()), "Preparing", 0.)
-                    .ok()
-            });
+            self.frame = step
+                .compute_hitbox()
+                .ok()
+                .and_then(|weapon| weapon.frame(&Time::at(0.into()), "Preparing").ok());
             return None;
         }
         if stroke.returning.is_some() {
@@ -218,24 +246,16 @@ impl WeaponState {
             return self.shift_return(position, map);
         }
         if let Some(frame) = &mut self.frame {
-            let profile = sweep(stroke.strike.weapon);
-            let from = profile.pose(stroke.aim, stroke.origin, frame.progress);
-            let to = profile.pose(stroke.aim, position, frame.progress);
-            let Ok(weapon) = profile.motion(stroke.aim, from, to) else {
+            let path = stroke.path;
+            let from = path.pose(stroke.origin, frame.progress);
+            let to = path.pose(position, frame.progress);
+            let Ok(weapon) = path.motion(from, to, frame.progress, frame.progress) else {
                 return false;
             };
             if !super::physics::clear_terrain(weapon.body(), map) {
                 return false;
             }
-            let Ok((pivot, blade)) = weapon.sample_world(&Time::at(1.into())) else {
-                return false;
-            };
-            let Ok(shifted) = profile.frame(
-                frame.phase,
-                frame.progress,
-                pivot.map(|p| p.sample()),
-                blade,
-            ) else {
+            let Ok(shifted) = weapon.frame(&Time::at(1.into()), frame.phase) else {
                 return false;
             };
             *frame = shifted;
@@ -277,9 +297,9 @@ fn actor_box(body: &Body) -> Hitbox {
 fn shoulder(position: [f32; 2], yaw: f32) -> [f64; 3] {
     let side = right(yaw);
     [
-        (position[0] + side[0] * 0.2) as f64,
+        (position[0] + side[0] * SHOULDER_SIDE as f32) as f64,
         SHOULDER as f64,
-        (position[1] + side[1] * 0.2) as f64,
+        (position[1] + side[1] * SHOULDER_SIDE as f32) as f64,
     ]
 }
 
@@ -403,6 +423,7 @@ impl Sweep {
             shoulder: pivot,
             elbow: arm.elbow,
             grip: pose.grip,
+            impact: None,
             blade: Hitbox {
                 center,
                 half: self.half,
@@ -496,12 +517,39 @@ impl Sweep {
 }
 
 struct SlashStep {
-    profile: &'static Sweep,
+    path: AttackPath,
     piece: &'static Piece,
-    aim: Slash,
     begin: f64,
     from: Pose,
     to: Pose,
+}
+
+// A thrust translates the grip itself. Keep its progress alongside the exact
+// motion so the skeleton and the contact solver use the same anatomical shoulder.
+struct BladeMotion {
+    weapon: WeaponMotion,
+    path: AttackPath,
+    begin: f64,
+    end: f64,
+}
+
+impl BladeMotion {
+    fn body(&self) -> &Motion {
+        self.weapon.body()
+    }
+
+    fn sample(&self, time: &Time) -> Result<([f64; 3], WeaponPose, f64), &'static str> {
+        let progress = self.begin + (self.end - self.begin) * time.exact_value().sample();
+        let (pivot, pose) = self.weapon.sample_world(time)?;
+        let offset = self.path.pivot_offset(progress);
+        let shoulder = std::array::from_fn(|i| pivot[i].sample() - offset[i]);
+        Ok((shoulder, pose, progress))
+    }
+
+    fn frame(&self, time: &Time, phase: &'static str) -> Result<Frame, &'static str> {
+        let (shoulder, pose, progress) = self.sample(time)?;
+        self.path.profile.frame(phase, progress, shoulder, pose)
+    }
 }
 
 struct SweepTarget {
@@ -510,7 +558,7 @@ struct SweepTarget {
     kind: Option<skeleton::Kind>,
     start: skeleton::Input,
     end: skeleton::Input,
-    blade: Option<Arc<WeaponMotion>>,
+    blade: Option<Arc<BladeMotion>>,
     attached: Vec<bool>,
     ready: bool,
     boxes: OnceLock<Vec<Motion>>,
@@ -519,7 +567,7 @@ struct SweepTarget {
 }
 
 impl SweepTarget {
-    fn new(id: u32, body: &Body, blade: Option<Arc<WeaponMotion>>) -> Self {
+    fn new(id: u32, body: &Body, blade: Option<Arc<BladeMotion>>) -> Self {
         let end = body.skeleton_input();
         let kind = body.parts.kind();
         Self {
@@ -559,7 +607,7 @@ impl SweepTarget {
         time: &Time,
         delta: [f64; 2],
         body: &Body,
-        blade: Option<Arc<WeaponMotion>>,
+        blade: Option<Arc<BladeMotion>>,
     ) -> Self {
         let shift = |point: &mut [f64; 3]| {
             point[0] += delta[0];
@@ -649,8 +697,7 @@ impl SweepTarget {
                     // Use the proposed sweep for both ends, regardless of which
                     // attacker's job runs first. No outcome has been applied yet.
                     for (input, fraction) in [(&mut start, 0), (&mut end, 1)] {
-                        if let Ok((pivot, pose)) = blade.sample_world(&Time::at(fraction.into())) {
-                            let shoulder = pivot.map(|v| v.sample());
+                        if let Ok((shoulder, pose, _)) = blade.sample(&Time::at(fraction.into())) {
                             if let Ok(arm) = ARM.solve(shoulder, &pose) {
                                 input.weapon =
                                     Some((shoulder, arm.elbow, pose.grip, pose.rotation));
@@ -725,13 +772,13 @@ impl SlashStep {
     // Rotate the precomputed bounds into world space. For a pitched blade,
     // search the full horizontal reach around the shoulder instead.
     fn horizontal_bounds(&self) -> ([f64; 2], [f64; 2]) {
-        if self.aim.height < SHOULDER - GRIP_DROP {
-            let radius = GRIP + 2. * self.profile.half[2] + self.profile.half[0];
+        if self.path.aim.height < SHOULDER - GRIP_DROP {
+            let radius = GRIP + 2. * self.path.profile.half[2] + self.path.profile.half[0];
             return ([0.; 2], [radius; 2]);
         }
         let [x, z] = self.piece.center;
         let [width, _, depth] = self.piece.half;
-        let (sin, cos) = f64::from(self.aim.yaw).sin_cos();
+        let (sin, cos) = f64::from(self.path.aim.yaw).sin_cos();
         let center = [x * cos + z * sin, -x * sin + z * cos];
         let half = [
             width * cos.abs() + depth * sin.abs(),
@@ -740,7 +787,11 @@ impl SlashStep {
         (center, half)
     }
 
-    fn swept_bounds(&self) -> ([f64; 2], [f64; 2]) {
+    fn swept_bounds(&self, blade: &Motion) -> ([f64; 2], [f64; 2]) {
+        if self.path.direction != Direction::Horizontal {
+            let bounds = blade.bounds();
+            return ([bounds[0].0, bounds[2].0], [bounds[0].1, bounds[2].1]);
+        }
         let (center, half) = self.horizontal_bounds();
         let start = [
             self.from.pivot[0].sample() + center[0],
@@ -755,21 +806,13 @@ impl SlashStep {
         (min, max)
     }
 
-    fn compute_hitbox(&self) -> Result<WeaponMotion, &'static str> {
-        self.profile
-            .motion(self.aim, self.from.clone(), self.to.clone())
-    }
-
-    fn sample_frame(
-        &self,
-        weapon: &WeaponMotion,
-        time: &Time,
-        phase: &'static str,
-        progress: f64,
-    ) -> Result<Frame, &'static str> {
-        let (pivot, pose) = weapon.sample_world(time)?;
-        self.profile
-            .frame(phase, progress, pivot.map(|v| v.sample()), pose)
+    fn compute_hitbox(&self) -> Result<BladeMotion, &'static str> {
+        self.path.motion(
+            self.from.clone(),
+            self.to.clone(),
+            self.begin,
+            self.piece.end,
+        )
     }
 }
 
@@ -787,47 +830,108 @@ impl Sweep {
             .max(-MAX_DOWNWARD_PITCH)
     }
 
-    fn motion(&self, aim: Slash, from: Pose, to: Pose) -> Result<WeaponMotion, &'static str> {
-        // The shoulder is the pivot. The blade extends from the grip along local -Z.
-        let grip = self.grip_offset(aim);
-        let center = [0., grip[1], grip[2] - self.half[2]];
-        let blade = Motion::new(vector(self.half), vector(center), from, to)?;
-        Ok(WeaponMotion::new(blade, vector(grip)))
-    }
-
-    fn pose(&self, aim: Slash, position: [f32; 2], t: f64) -> Pose {
-        self.pose_at(aim, position, &Scalar::from_sample(t).unwrap())
-    }
-
-    fn pose_at(&self, aim: Slash, position: [f32; 2], t: &Scalar) -> Pose {
-        let start = slash_rotation(aim.yaw, -1);
-        let end = slash_rotation(aim.yaw, 1);
-        let mut rotation = std::array::from_fn(|i| &start[i] + &(&(&end[i] - &start[i]) * t));
-        // A low target requires a downward blade. The grip follows the
-        // same rotation so the wrist stays within the arm's reach.
-        let mut pivot = shoulder(position, aim.yaw);
-        if aim.height < SHOULDER - GRIP_DROP {
-            let pitch = self.pitch(aim);
-            // Lower the shoulder once the blade reaches its steepest angle.
-            // This keeps the wrist within reach and leaves forward reach at the tip.
-            pivot[1] = f64::from(aim.height + GRIP_DROP) - 2. * self.half[2] * pitch.sin();
-            let (sin, cos) = (pitch / 2.).sin_cos();
-            let s = Scalar::from_sample(sin).unwrap();
-            let c = Scalar::from_sample(cos).unwrap();
-            let [w, _, y, _] = rotation;
-            rotation = [&w * &c, &w * &s, &y * &c, -&(&y * &s)];
-        }
-        Pose {
-            pivot: vector(pivot),
-            rotation,
-        }
-    }
-
     fn grip_offset(&self, aim: Slash) -> [f64; 3] {
         let dy = f64::from(aim.height - SHOULDER).max(-f64::from(GRIP_DROP));
         let (sin, cos) = self.pitch(aim).sin_cos();
         [0., dy * cos - GRIP * sin, -dy * sin - GRIP * cos]
     }
+}
+
+impl AttackPath {
+    fn motion(
+        self,
+        from: Pose,
+        to: Pose,
+        begin: f64,
+        end: f64,
+    ) -> Result<BladeMotion, &'static str> {
+        // The blade extends from the grip along local -Z. A thrust uses
+        // the grip as the moving pivot, while both arcs pivot at the shoulder.
+        let grip = match self.direction {
+            Direction::Horizontal => self.profile.grip_offset(self.aim),
+            Direction::Overhead => [0., 0., -GRIP],
+            Direction::Thrust => [0.; 3],
+        };
+        let center = [0., grip[1], grip[2] - self.profile.half[2]];
+        let body = Motion::new(vector(self.profile.half), vector(center), from, to)?;
+        Ok(BladeMotion {
+            weapon: WeaponMotion::new(body, vector(grip)),
+            path: self,
+            begin,
+            end,
+        })
+    }
+
+    fn pivot_offset(self, t: f64) -> [f64; 3] {
+        if self.direction != Direction::Thrust {
+            return [0.; 3];
+        }
+        // Draw the elbow back, then extend the hand toward the centerline.
+        // Both endpoints are inside the reach sphere, so the whole segment fits.
+        let dy = f64::from(self.aim.height - SHOULDER).max(-f64::from(GRIP_DROP));
+        let (sin, cos) = self.profile.pitch(self.aim).sin_cos();
+        let pull = 0.38 * (1. - t);
+        let depth = GRIP - pull * cos;
+        let side = right(self.aim.yaw);
+        let forward = forward(self.aim.yaw);
+        [
+            depth * f64::from(forward[0]) - SHOULDER_SIDE * t * f64::from(side[0]),
+            dy - pull * sin,
+            depth * f64::from(forward[1]) - SHOULDER_SIDE * t * f64::from(side[1]),
+        ]
+    }
+
+    fn pose(self, position: [f32; 2], t: f64) -> Pose {
+        self.pose_at(position, &Scalar::from_sample(t).unwrap())
+    }
+
+    fn pose_at(self, position: [f32; 2], t: &Scalar) -> Pose {
+        let mut pivot = shoulder(position, self.aim.yaw);
+        let mut pitch = self.profile.pitch(self.aim);
+        if self.aim.height < SHOULDER - GRIP_DROP {
+            pivot[1] =
+                f64::from(self.aim.height + GRIP_DROP) - 2. * self.profile.half[2] * pitch.sin();
+        }
+        let offset = self.pivot_offset(t.sample());
+        let interpolate = |start: [Scalar; 4], end: [Scalar; 4]| {
+            std::array::from_fn(|i| &start[i] + &(&(&end[i] - &start[i]) * t))
+        };
+        let rotation = match self.direction {
+            Direction::Horizontal => {
+                let [w, _, y, _] = interpolate(
+                    slash_rotation(self.aim.yaw, -1),
+                    slash_rotation(self.aim.yaw, 1),
+                );
+                let (s, c) = (pitch / 2.).sin_cos();
+                let s = Scalar::from_sample(s).unwrap();
+                let c = Scalar::from_sample(c).unwrap();
+                [&w * &c, &w * &s, &y * &c, -&(&y * &s)]
+            }
+            Direction::Overhead => {
+                let reach = GRIP + 2. * self.profile.half[2];
+                let height = f64::from(self.aim.height);
+                // Lower the shoulder to reach small enemies without driving
+                // the tip into the floor. Aim the arc slightly inward.
+                pivot[1] = (height + reach * 0.75)
+                    .clamp(f64::from(SHOULDER - MAX_SHOULDER_DROP), f64::from(SHOULDER));
+                pitch = ((height - pivot[1]) / reach).clamp(-1., 1.).asin();
+                let end = (pitch - 0.16).min(-0.23);
+                let yaw = f64::from(self.aim.yaw) + SHOULDER_SIDE.atan2(reach);
+                interpolate(tilted_rotation(yaw, 0.95), tilted_rotation(yaw, end))
+            }
+            Direction::Thrust => tilted_rotation(f64::from(self.aim.yaw), pitch),
+        };
+        Pose {
+            pivot: vector(std::array::from_fn(|i| pivot[i] + offset[i])),
+            rotation,
+        }
+    }
+}
+
+fn tilted_rotation(yaw: f64, pitch: f64) -> [Scalar; 4] {
+    let (sy, cy) = (yaw / 2.).sin_cos();
+    let (sp, cp) = (pitch / 2.).sin_cos();
+    [cy * cp, cy * sp, sy * cp, -sy * sp].map(|v| Scalar::from_sample(v).unwrap())
 }
 
 struct MeleeHit {
@@ -842,7 +946,7 @@ struct SweepJob {
     position: [f32; 2],
     stroke: Stroke,
     step: SlashStep,
-    weapon: Arc<WeaponMotion>,
+    weapon: Arc<BladeMotion>,
     targets: Vec<Arc<SweepTarget>>,
 }
 
@@ -885,10 +989,12 @@ impl SweepJob {
         for (axis, delta) in offset.iter().enumerate() {
             to.pivot[2 * axis] = &to.pivot[2 * axis] + delta;
         }
+        let progress =
+            self.weapon.begin + (self.weapon.end - self.weapon.begin) * time.exact_value().sample();
         let translation = self
             .step
-            .profile
-            .motion(self.step.aim, from, to)
+            .path
+            .motion(from, to, progress, progress)
             .expect("translation preserves weapon geometry");
         if !super::physics::clear_terrain(translation.body(), map) {
             return false;
@@ -921,7 +1027,7 @@ impl SolvedSweep {
     ) {
         let before = Instant::now();
         let blade = self.job.weapon.body();
-        let (min, max) = self.job.step.swept_bounds();
+        let (min, max) = self.job.step.swept_bounds(blade);
         let moved_attacker = moved.is_none_or(|ids| ids.contains_key(&self.job.attacker));
         if moved_attacker {
             for (index, wall) in walls.iter().enumerate() {
@@ -979,11 +1085,34 @@ impl Stroke {
         map: &Map,
     ) -> Option<(ReturnPath, Frame)> {
         let current = self.returning.as_ref()?;
-        let profile = sweep(self.strike.weapon);
-        // The dagger travels twice as fast on the way out. All weapons
-        // retrace a full arc in six ticks, including the rest of the impact tick.
+        let profile = self.path.profile;
+        // The dagger travels twice as fast on the way out. A full return
+        // takes six ticks, counting the rest of the impact tick.
         let rate = Scalar::ratio(profile.pieces.len() as i64, DEFAULT_TICKS as i64);
         let phase = (&current.phase - &(duration * &rate)).max(0.into());
+        let progress = self.progress_at(&phase);
+        let mut pose = self.path.pose_at(position, &progress);
+        if duration == &Scalar::from(0) {
+            pose.rotation = current.pose.rotation.clone();
+        }
+        let weapon = self
+            .path
+            .motion(
+                current.pose.clone(),
+                pose.clone(),
+                self.progress_at(&current.phase).sample(),
+                progress.sample(),
+            )
+            .ok()?;
+        if !super::physics::clear_terrain(weapon.body(), map) {
+            return None;
+        }
+        let frame = weapon.frame(&Time::at(1.into()), "Return").ok()?;
+        Some((ReturnPath { pose, phase }, frame))
+    }
+
+    fn progress_at(&self, phase: &Scalar) -> Scalar {
+        let profile = self.path.profile;
         let index = (phase.sample() as usize).min(profile.pieces.len() - 1);
         let begin = if index == 0 {
             0.
@@ -991,34 +1120,14 @@ impl Stroke {
             profile.pieces[index - 1].end
         };
         let end = profile.pieces[index].end;
-        let fraction = &phase - &Scalar::from(index as i64);
+        let fraction = phase - &Scalar::from(index as i64);
         let start = Scalar::from_sample(begin).unwrap();
         let span = &Scalar::from_sample(end).unwrap() - &start;
-        let progress = &start + &(&span * &fraction);
-        let mut pose = profile.pose_at(self.aim, position, &progress);
-        if duration == &Scalar::from(0) {
-            pose.rotation = current.pose.rotation.clone();
-        }
-        let weapon = profile
-            .motion(self.aim, current.pose.clone(), pose.clone())
-            .ok()?;
-        if !super::physics::clear_terrain(weapon.body(), map) {
-            return None;
-        }
-        let (pivot, blade) = weapon.sample_world(&Time::at(1.into())).ok()?;
-        let frame = profile
-            .frame(
-                "Return",
-                progress.sample(),
-                pivot.map(|p| p.sample()),
-                blade,
-            )
-            .ok()?;
-        Some((ReturnPath { pose, phase }, frame))
+        &start + &(&span * &fraction)
     }
 
     fn next_step(&self, position: [f32; 2]) -> SlashStep {
-        let profile = sweep(self.strike.weapon);
+        let profile = self.path.profile;
         let index = self.piece;
         let piece = &profile.pieces[index];
         let begin = if index == 0 {
@@ -1026,12 +1135,11 @@ impl Stroke {
         } else {
             profile.pieces[index - 1].end
         };
-        let from = profile.pose(self.aim, self.origin, begin);
-        let to = profile.pose(self.aim, position, piece.end);
+        let from = self.path.pose(self.origin, begin);
+        let to = self.path.pose(position, piece.end);
         SlashStep {
-            profile,
+            path: self.path,
             piece,
-            aim: self.aim,
             begin,
             from,
             to,
@@ -1041,17 +1149,14 @@ impl Stroke {
     fn advance(
         &mut self,
         position: [f32; 2],
-        step: &SlashStep,
-        weapon: &WeaponMotion,
+        weapon: &BladeMotion,
         contact: Option<&Time>,
     ) -> Result<Frame, &'static str> {
-        let returning = contact.is_some() || self.piece + 1 == step.profile.pieces.len();
+        let returning = contact.is_some() || self.piece + 1 == self.path.profile.pieces.len();
         let phase = if returning { "Contact" } else { "Swing" };
         let end = Time::at(1.into());
         let time = contact.unwrap_or(&end);
-        // Convert the fraction of this tick to progress along the whole arc.
-        let progress = step.begin + (step.piece.end - step.begin) * time.exact_value().sample();
-        let frame = step.sample_frame(weapon, time, phase, progress)?;
+        let frame = weapon.frame(time, phase)?;
         self.origin = position;
         if returning {
             let fraction = time.exact_value();
@@ -1128,6 +1233,13 @@ impl Instance {
         if !aim.reachable(strike.weapon) {
             return;
         }
+        let direction = if !strike.normal {
+            Direction::Horizontal
+        } else if matches!(strike.weapon, Some(Gear::Sword | Gear::Mace)) {
+            Direction::Overhead
+        } else {
+            Direction::Thrust
+        };
         let body = self.entities.get_mut(&id).unwrap().body_mut();
         let combat = &mut body.combat;
         combat.animation = Some(crate::protocol::AttackAnimation {
@@ -1140,7 +1252,11 @@ impl Instance {
         combat.weapon = WeaponState {
             stroke: Some(Stroke {
                 strike,
-                aim,
+                path: AttackPath {
+                    profile,
+                    aim,
+                    direction,
+                },
                 started: self.tick,
                 origin: body.position,
                 piece: 0,
@@ -1327,7 +1443,7 @@ impl Instance {
         let mut jobs = Vec::new();
         for sweep in active.values_mut() {
             let mut changed = revised.contains_key(&sweep.job.attacker);
-            let (min, max) = sweep.job.step.swept_bounds();
+            let (min, max) = sweep.job.step.swept_bounds(sweep.job.weapon.body());
             for target in &mut sweep.job.targets {
                 if let Some(updated) = targets.get(&target.id) {
                     *target = Arc::clone(updated);
@@ -1396,9 +1512,9 @@ impl Instance {
             // A slash whose initial pose already penetrates terrain cannot
             // start a legal return. Reject it before publishing an active blade.
             if stroke.piece == 0 {
-                let start = step
-                    .profile
-                    .motion(step.aim, step.from.clone(), step.from.clone());
+                let start =
+                    step.path
+                        .motion(step.from.clone(), step.from.clone(), step.begin, step.begin);
                 if !start
                     .is_ok_and(|weapon| super::physics::clear_terrain(weapon.body(), &self.map))
                 {
@@ -1428,7 +1544,7 @@ impl Instance {
     fn melee_targets(
         &self,
         id: u32,
-        blades: &BTreeMap<u32, Arc<WeaponMotion>>,
+        blades: &BTreeMap<u32, Arc<BladeMotion>>,
         targets: &mut BTreeMap<u32, Arc<SweepTarget>>,
     ) -> Vec<Arc<SweepTarget>> {
         let attacker = &self.entities[&id];
@@ -1467,7 +1583,6 @@ impl Instance {
             attacker,
             mut stroke,
             position,
-            step,
             weapon,
             ..
         } = sweep.job;
@@ -1477,7 +1592,7 @@ impl Instance {
         let combat = &mut self.entities.get_mut(&attacker).unwrap().body_mut().combat;
         let strike = stroke.strike;
         let origin = stroke.origin;
-        let Ok(frame) = stroke.advance(position, &step, &weapon, time) else {
+        let Ok(frame) = stroke.advance(position, &weapon, time) else {
             combat.report(self.tick, strike.name, "blocked", None, 0);
             combat.weapon = Default::default();
             return;
@@ -1487,6 +1602,18 @@ impl Instance {
         let returning = stroke.returning.is_some();
         let progress = frame.progress;
         let contact_position = frame.blade.center.map(|value| value as f32);
+        if let Some(time) = time {
+            state.impact = Some((
+                self.tick,
+                Impact {
+                    shoulder: frame.shoulder,
+                    elbow: frame.elbow,
+                    grip: frame.grip,
+                    rotation: frame.blade.rotation,
+                    fraction: time.exact_value().sample(),
+                },
+            ));
+        }
         state.stroke = Some(stroke);
         state.frame = Some(frame);
         if !returning {
@@ -1685,13 +1812,19 @@ impl Instance {
                 .map(|(&id, e)| {
                     let body = e.body();
                     let state = &body.combat.weapon;
+                    let mut frame = state
+                        .frame
+                        .clone()
+                        .or_else(|| ready_pose(body, self.in_combat(id)));
+                    if let (Some(frame), Some((tick, impact))) = (&mut frame, &state.impact) {
+                        if *tick == self.tick {
+                            frame.impact = Some(impact.clone());
+                        }
+                    }
                     ActorDebug {
                         id,
                         body: actor_box(body),
-                        frame: state
-                            .frame
-                            .clone()
-                            .or_else(|| ready_pose(body, self.in_combat(id))),
+                        frame,
                         solving: state
                             .stroke
                             .as_ref()

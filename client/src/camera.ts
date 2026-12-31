@@ -3,6 +3,7 @@ import type { Input } from './input';
 import type { PhysicsDebug } from './protocol';
 
 export type CameraMode = 'first_person' | 'third_person' | 'free';
+export const eyeHeight = 1.65;
 
 export class CameraManager {
     readonly camera = new PerspectiveCamera(70, 1, 0.05, 180);
@@ -51,7 +52,7 @@ export class CameraManager {
             return;
         }
         if (!position) return;
-        const eye = position.clone().add(new Vector3(0, 1.65, 0));
+        const eye = position.clone().add(new Vector3(0, eyeHeight, 0));
         if (this.mode === 'first_person') {
             camera.position.copy(eye);
         } else {
