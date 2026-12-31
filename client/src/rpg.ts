@@ -1,10 +1,10 @@
 import type { Class, EntityState, Gear, Snapshot } from './protocol';
 
-export const attributes = ['strength', 'agility', 'vitality', 'intelligence', 'dexterity', 'luck'] as const;
+export const attributes = ['strength', 'agility', 'vitality', 'intelligence', 'dexterity'] as const;
 const skills: Record<Class, string> = {
     novice: 'Choose a class at level 5 in the safe area.',
-    warrior: 'Heavy Strike · Draw ↓ with a melee weapon.',
-    archer: 'Double Shot · Draw right, then back left to fire straight ahead.',
+    warrior: '+20 HP and +2 physical defense.',
+    archer: '+5 stamina recovery per second.',
     mage: 'Fire Bolt · Draw a triangle with the book or wand equipped.',
     cleric: 'Greater Mend · Draw a heart to heal an aimed party member or yourself.',
 };

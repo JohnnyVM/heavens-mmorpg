@@ -58,10 +58,10 @@ impl Monster {
             && map.clear_path(self.body.position, target.position, 0.0)
     }
 
-    fn melee(&mut self, tick: u64) -> Option<Strike> {
+    fn lunge(&mut self, tick: u64) -> Option<Strike> {
         let start = tick + u64::from(self.body.controller.is_some());
         if self.body.combat.ready_at > tick
-            || self.body.combat.push_at(start).is_some()
+            || self.body.combat.interrupted_at(start).is_some()
             || self.body.immobilized
             || !self.body.parts.can_attack()
         {
@@ -83,7 +83,7 @@ impl Monster {
             return;
         }
         self.body.turn(map, others, (-dx).atan2(-dz));
-        let speed = self.body.slowed_speed(map, [dx, dz], speed);
+        let speed = speed * self.body.parts.movement_scale();
         let scale = (speed * DT / length).min(1.0);
         let delta = if scale == 1. {
             [dx, dz]
@@ -162,23 +162,26 @@ impl Entity for Monster {
     }
     fn accepts(&self, input: &Input) -> bool {
         matches!(input, Input::Aim(_) | Input::Move(..))
-            || (!self.peaceful
-                && matches!(input, Input::Attack(super::orders::Attack::Melee(None))))
+            || (!self.peaceful && matches!(input, Input::Lunge))
     }
     fn action(&mut self, input: Input, _map: &Map, tick: u64, _id: u32) -> Option<Strike> {
         match input {
-            Input::Attack(super::orders::Attack::Melee(None)) => self.melee(tick),
+            Input::Lunge => self.lunge(tick),
             _ => None,
         }
     }
     fn snapshot(&self, id: u32, map: &Map, tick: u64) -> EntityState {
         let mut snapshot = self.body.snapshot(self.kind(), id, map, tick);
-        let push = self.body.combat.push_at(tick).filter(|_| snapshot.hp > 0);
-        snapshot.can_attack &= push.is_none();
+        let interrupted_at = self
+            .body
+            .combat
+            .interrupted_at(tick)
+            .filter(|_| snapshot.hp > 0);
+        snapshot.can_attack &= interrupted_at.is_none();
         snapshot.mob = Some(MobStatus {
             state: self.state,
             target_id: self.target,
-            push,
+            interrupted_at,
         });
         snapshot
     }
@@ -270,7 +273,7 @@ impl Entity for Monster {
         tick: u64,
         target: Option<Target>,
     ) -> Option<Strike> {
-        if self.body.combat.in_lunge(tick) || self.body.combat.push_at(tick).is_some() {
+        if self.body.combat.in_lunge(tick) || self.body.combat.interrupted_at(tick).is_some() {
             return None;
         }
         self.target = target.as_ref().map(|t| t.id);
@@ -293,7 +296,7 @@ impl Entity for Monster {
         } else {
             self.state = MobState::Attack;
             self.body.turn(map, others, (mx - x).atan2(mz - z));
-            return self.melee(tick);
+            return self.lunge(tick);
         }
         None
     }

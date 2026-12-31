@@ -79,11 +79,25 @@ impl Parts {
         }
     }
 
-    pub fn damage(&mut self, indices: &[usize], amount: u32) -> Vec<&'static str> {
+    pub fn torso(&self) -> Option<usize> {
+        self.definitions()
+            .iter()
+            .position(|part| part.name == "torso")
+    }
+
+    pub fn damage(
+        &mut self,
+        indices: &[usize],
+        amount: u32,
+        armored: Option<(usize, u32)>,
+    ) -> Vec<&'static str> {
         let mut names = Vec::new();
         for (index, part) in self.definitions().iter().enumerate() {
             if indices.contains(&index) {
-                self.hp[index] = self.hp[index].saturating_sub(amount);
+                let damage = armored
+                    .filter(|(part, _)| *part == index)
+                    .map_or(amount, |(_, damage)| damage);
+                self.hp[index] = self.hp[index].saturating_sub(damage);
                 names.push(part.name.as_str());
             }
         }
@@ -133,26 +147,26 @@ mod tests {
     #[test]
     fn damage_and_responses_follow_distinct_parts() {
         let mut parts = Parts::new(Item::Adventurer, 100);
-        assert_eq!(parts.damage(&[2, 2, 4], 20), ["left_arm", "left_leg"]);
+        assert_eq!(parts.damage(&[2, 2, 4], 20, None), ["left_arm", "left_leg"]);
         assert_eq!(parts.hp, [100, 50, 20, 40, 20, 40]);
-        parts.damage(&[2, 4, 5], 40);
+        parts.damage(&[2, 4, 5], 40, None);
         assert!(!parts.can_attack());
         assert!(parts.attached(2));
         assert_eq!(parts.movement_scale(), 0.5);
         parts.heal(100, 10);
         assert!(parts.can_attack());
         assert_eq!(parts.hp, [100, 50, 10, 40, 0, 0]);
-        parts.damage(&[1], 50);
+        parts.damage(&[1], 50, None);
         assert!(!parts.can_attack());
-        parts.damage(&[0], 100);
+        parts.damage(&[0], 100, None);
         assert_eq!(parts.movement_scale(), 0.);
     }
 
     #[test]
     fn spells_heal_one_part_by_remaining_percentage() {
         let mut parts = Parts::new(Item::Adventurer, 100);
-        parts.damage(&[0], 70);
-        parts.damage(&[2], 20);
+        parts.damage(&[0], 70, None);
+        parts.damage(&[2], 20, None);
         parts.heal(100, 15);
         assert_eq!(parts.hp, [45, 50, 20, 40, 40, 40]);
         parts.clamp(40);
@@ -162,7 +176,7 @@ mod tests {
     #[test]
     fn removed_legs_are_excluded_until_revival() {
         let mut parts = Parts::new(Item::Cockroach, 60);
-        parts.damage(&[1], 15);
+        parts.damage(&[1], 15, None);
         assert!(!parts.attached(1));
         parts.heal(60, 30);
         assert_eq!(parts.hp[1], 0);

@@ -4,7 +4,7 @@ use crate::world::{
 };
 use serde::{Deserialize, Serialize};
 
-pub const VERSION: u32 = 10;
+pub const VERSION: u32 = 11;
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -33,12 +33,8 @@ pub enum ClientMessage {
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum AttackKind {
-    Melee,
-    Ranged,
     Bolt,
     Mend,
-    HeavyStrike,
-    DoubleShot,
     FireBolt,
     GreaterMend,
 }
@@ -46,8 +42,6 @@ pub enum AttackKind {
 #[derive(Clone, Copy, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AttackData {
-    pub strength: Option<f32>,
-    pub offset: Option<f32>,
     pub pitch: Option<f32>,
     pub draw_started_at_ms: Option<u64>,
     pub draw_ms: Option<u32>,
@@ -122,13 +116,7 @@ pub struct SpellDraw {
 pub struct MobStatus {
     pub state: MobState,
     pub target_id: Option<u32>,
-    pub push: Option<MonsterPush>,
-}
-
-#[derive(Clone, Copy, Debug, Serialize)]
-pub struct MonsterPush {
-    pub tick: u64,
-    pub direction: [f32; 2],
+    pub interrupted_at: Option<u64>,
 }
 
 #[derive(Clone, Copy, Debug, Serialize, PartialEq, Eq)]
@@ -154,7 +142,6 @@ pub struct Stats {
     pub strength: u16,
     pub agility: u16,
     pub intelligence: u16,
-    pub luck: u16,
     pub vitality: u16,
     pub dexterity: u16,
 }
@@ -165,7 +152,6 @@ impl Default for Stats {
             strength: 1,
             agility: 1,
             intelligence: 1,
-            luck: 1,
             vitality: 1,
             dexterity: 1,
         }
@@ -196,6 +182,17 @@ pub struct PartState {
 }
 
 #[derive(Clone, Debug, Serialize)]
+pub struct CombatState {
+    pub phase: &'static str,
+    pub direction: Option<crate::world::weapons::Direction>,
+    pub started_tick: u64,
+    pub guard_since: Option<u64>,
+    pub riposte_until: u64,
+    pub exhausted_until: u64,
+    pub exhaustion_count: u64,
+}
+
+#[derive(Clone, Debug, Serialize)]
 pub struct EntityState {
     pub id: u32,
     pub alias: String,
@@ -221,9 +218,8 @@ pub struct EntityState {
     pub respawn_ticks: u64,
     pub last_hit_tick: Option<u64>,
     pub body_height: f32,
-    pub control_radius: f32,
-    pub hostile_zones: Vec<u32>,
-    pub slowed: bool,
+    pub training: bool,
+    pub combat: CombatState,
     pub in_combat: bool,
     pub attack: Option<AttackAnimation>,
     #[serde(skip_serializing_if = "Option::is_none")]

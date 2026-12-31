@@ -1,4 +1,4 @@
-export const VERSION = 10;
+export const VERSION = 11;
 export type Role = 'player' | 'observer' | 'superuser';
 export type Position = [number, number, number];
 export type Choice = 'information' | 'another' | 'again' | 'invite' | 'buy_sword' | 'buy_longbow' | 'buy_wand' | 'exit';
@@ -44,10 +44,11 @@ export interface PartState {
     max_hp: number;
     on_zero: 'disable' | 'stop' | 'block_attacks' | 'halve_speed' | 'remove';
 }
+export type Direction = 'overhead' | 'upper_left' | 'upper_right' | 'lower_left' | 'lower_right' | 'thrust' | 'punch';
 export interface EntityState {
     id: number;
     level: number;
-    stats: { strength: number; agility: number; intelligence: number; luck: number; vitality: number; dexterity: number };
+    stats: { strength: number; agility: number; intelligence: number; vitality: number; dexterity: number };
     character?: Character;
     derived?: {
         max_hp: number;
@@ -57,9 +58,7 @@ export interface EntityState {
         magic_defense: number;
         stamina_per_second: number;
         mana_per_second: number;
-        physical_cooldown: number;
         spell_cooldown: number;
-        critical_percent: number;
     };
     resistances: Record<string, number>;
     alias: string;
@@ -77,10 +76,17 @@ export interface EntityState {
     respawn_ticks: number;
     last_hit_tick: number | null;
     body_height: number;
-    control_radius: number;
-    hostile_zones: number[];
     in_combat: boolean;
-    slowed: boolean;
+    training: boolean;
+    combat: {
+        phase: 'ready' | 'preparing' | 'swing' | 'return' | 'guard' | 'draw' | 'evade';
+        direction: Direction | null;
+        started_tick: number;
+        guard_since: number | null;
+        riposte_until: number;
+        exhausted_until: number;
+        exhaustion_count: number;
+    };
     attack: { tick: number; kind: string; yaw: number; height: number } | null;
     adventurer?: {
         stamina: number;
@@ -103,7 +109,7 @@ export interface EntityState {
     mob?: {
         state: string;
         target_id: number | null;
-        push: { tick: number; direction: [number, number] } | null;
+        interrupted_at: number | null;
     };
 }
 export interface DebugState {
@@ -156,7 +162,7 @@ export interface PhysicsDebug {
 export interface CombatEvent {
     id: number;
     tick: number;
-    kind: Extract<CombatInput, { type: 'attack' }>['kind'];
+    kind: 'melee' | 'ranged' | 'lunge' | Extract<CombatInput, { type: 'attack' }>['kind'];
     source_id: number;
     source_type: EntityState['type'];
     origin: Position;
@@ -205,11 +211,13 @@ export type ServerMessage = Snapshot
     | { type: 'error'; code: string; message: string };
 export type CombatInput =
     | { type: 'talk'; yaw: number }
-    | { type: 'draw'; yaw: number; draw?: BowDraw; cancel?: boolean }
+    | { type: 'melee' | 'bow'; action: 'cancel' }
+    | { type: 'melee'; action: 'prepare' | 'release'; direction: Direction; yaw: number; height: number }
+    | { type: 'bow'; action: 'start' | 'aim' | 'release'; yaw: number; pitch: number }
+    | { type: 'guard'; active: boolean }
+    | { type: 'evade'; direction: 'left' | 'right' | 'back' }
+    | { type: 'lunge'; yaw: number }
     | ({ type: 'attack'; yaw: number } & (
-        | { kind: 'melee' | 'heavy_strike'; data?: never }
-        | { kind: 'ranged'; data: { strength: number; offset: number; pitch: number } }
-        | { kind: 'double_shot'; data: { strength: number; pitch: number } }
         | { kind: 'bolt' | 'fire_bolt'; data: { pitch: number; draw_started_at_ms: number; draw_ms: number } }
         | { kind: 'mend' | 'greater_mend'; data: { draw_started_at_ms: number; draw_ms: number } }
     ));

@@ -45,15 +45,6 @@ impl Shape {
         }
     }
 
-    pub fn at(self, center: Point, yaw: f32) -> Footprint {
-        let axis = scale(forward(yaw), self.half_length);
-        Footprint {
-            center,
-            axis,
-            radius: self.radius,
-        }
-    }
-
     pub fn half_extents(self) -> [f64; 3] {
         [
             f64::from(self.radius),
@@ -64,23 +55,5 @@ impl Shape {
 
     pub fn turn_radius(self) -> f32 {
         self.radius.hypot(self.radius + self.half_length)
-    }
-}
-
-#[derive(Clone, Copy)]
-pub struct Footprint {
-    pub center: Point,
-    axis: Point,
-    pub radius: f32,
-}
-
-impl Footprint {
-    pub fn nearest(self, point: Point) -> Point {
-        let length = dot(self.axis, self.axis);
-        if length == 0. {
-            return self.center;
-        }
-        let t = dot(sub(point, self.center), self.axis) / length;
-        add(self.center, scale(self.axis, t.clamp(-1., 1.)))
     }
 }

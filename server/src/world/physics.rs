@@ -589,6 +589,8 @@ fn nearby_objects<'a>(
 }
 
 pub(super) struct LungeHit {
+    pub guard: bool,
+    pub body_contact: bool,
     pub target: u32,
     pub parts: Vec<usize>,
 }
@@ -600,12 +602,46 @@ pub(super) fn lunge(
     map: &Map,
     entities: &Entities,
     delta: Point,
+    tick: u64,
 ) -> (Point, Option<LungeHit>) {
     let destination = forced_destination(body, map, super::shape::add(body.position, delta));
     let moving = motion(body.shape, body.position, body.yaw, destination, body.yaw);
     let (limit, blocker) = body_limit(body, map, entities, destination, &moving);
     let position = contact_position(body.position, &moving.pose(&limit.exact_value()).pivot);
-    let Some((time, Some(hit))) = attack_contact(map, entities, body.owner, &moving) else {
+    let contact = attack_contact(map, entities, body.owner, &moving);
+    let guard = nearby(
+        entities,
+        body.owner,
+        body.position,
+        destination,
+        body.shape.turn_radius() + 1.2,
+    )
+    .filter_map(|(id, _)| {
+        let time = super::weapons::lunge_guard(&moving, entities[&id].body(), tick)?;
+        (time <= limit).then_some((time, id))
+    })
+    .min_by(|a, b| a.0.cmp(&b.0));
+    if let Some((time, target)) = guard {
+        if contact
+            .as_ref()
+            .is_none_or(|(first, hit)| time < *first || (time == *first && hit.is_some()))
+        {
+            let parts = contact
+                .filter(|(_, hit)| hit.as_ref().is_some_and(|hit| hit.target == target))
+                .and_then(|(_, hit)| hit)
+                .map(|hit| hit.parts);
+            return (
+                contact_position(body.position, &moving.pose(&time.exact_value()).pivot),
+                Some(LungeHit {
+                    target,
+                    guard: true,
+                    body_contact: parts.is_some(),
+                    parts: parts.unwrap_or_default(),
+                }),
+            );
+        }
+    }
+    let Some((time, Some(hit))) = contact else {
         return (position, None);
     };
     if time <= limit {
@@ -649,7 +685,15 @@ fn attack_contact(
             continue;
         };
         if first.as_ref().is_none_or(|(earliest, _)| time < *earliest) {
-            first = Some((time, Some(LungeHit { target, parts })));
+            first = Some((
+                time,
+                Some(LungeHit {
+                    target,
+                    parts,
+                    guard: false,
+                    body_contact: true,
+                }),
+            ));
         }
     }
     first

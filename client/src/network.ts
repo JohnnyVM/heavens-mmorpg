@@ -1,9 +1,8 @@
-import { VERSION, type BowDraw, type ClientMessage, type CombatInput, type Role, type ServerMessage } from './protocol';
+import { VERSION, type ClientMessage, type CombatInput, type Role, type ServerMessage } from './protocol';
 
 export class Connection {
     private readonly socket: WebSocket;
     private moving = false;
-    private draw?: BowDraw;
     private angle = 0;
     private actor: string | null = null;
     private joined = false;
@@ -73,7 +72,6 @@ export class Connection {
         this.actor = actor;
         this.angle = angle;
         this.moving = false;
-        this.draw = undefined;
     }
 
     command(line: string): void {
@@ -93,41 +91,24 @@ export class Connection {
         }
     }
 
-    move(forward: number, strafe: number, yaw: number, draw: BowDraw | null = null): void {
+    move(forward: number, strafe: number, yaw: number): void {
         if (!this.joined || this.actor === null) return;
-        if (draw) {
-            if (yaw !== this.angle || draw.strength !== this.draw?.strength ||
-                draw.offset !== this.draw.offset || draw.pitch !== this.draw.pitch) {
-                this.act({ type: 'draw', yaw, draw });
-            }
-        } else {
-            this.aim(yaw);
-        }
+        this.aim(yaw);
         const moving = !!(forward || strafe);
         if (moving || this.moving) this.gameplay('/move', { forward, strafe });
         this.moving = moving;
     }
 
-    act(input: CombatInput, strikeHeight?: number): void {
+    act(input: CombatInput): void {
         if (!this.joined || this.actor === null) return;
-        if (input.type === 'draw') {
-            this.gameplay('/draw', { angle: input.yaw, ...input.draw, cancel: input.cancel });
-            this.draw = input.draw;
-            this.angle = input.yaw;
+        if (input.type === 'talk' || input.type === 'attack' || input.type === 'lunge') {
+            this.aim(input.yaw);
+            this.gameplay('/' + input.type, input.type === 'attack' ? { kind: input.kind, data: input.data } : {});
             return;
         }
-        this.draw = undefined;
-        this.aim(input.yaw);
-        if (input.type !== 'attack') {
-            this.gameplay('/talk', {});
-            return;
-        }
-        const target = strikeHeight === undefined ? undefined : { yaw: input.yaw, height: strikeHeight };
-        this.gameplay('/attack', {
-            kind: input.kind, data: input.data,
-            aim: input.kind === 'melee' ? target : undefined,
-            slash: input.kind === 'heavy_strike' ? target : undefined,
-        });
+        const { type, ...args } = input;
+        if ('yaw' in args) this.angle = args.yaw;
+        this.gameplay('/' + type, args);
     }
 
     close(): void { this.socket.close(); }

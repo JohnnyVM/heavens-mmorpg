@@ -51,7 +51,7 @@ form { margin-top: 20px; border-top: 1px solid var(--rule); padding-top: 16px; }
 label { font-size: 13px; display: block; margin: 7px 0; }
 input[type=password] { width: 100%; padding: 8px; border: 1px solid var(--rule); border-radius: 3px; background: #171412; }
 pre { font-size: 11px; white-space: pre-wrap; overflow-wrap: anywhere; }
-#aim-guide, #attack-effect, #combat-status, .combat-damage {
+#aim-guide, #attack-effect, #combat-status, #weapon-cue, #incoming-cue, #focus-marker, .combat-damage {
     position: absolute;
     left: 50%;
     top: 50%;
@@ -93,6 +93,21 @@ pre { font-size: 11px; white-space: pre-wrap; overflow-wrap: anywhere; }
     background: radial-gradient(transparent 25%, #ff984a 55%, transparent 70%);
 }
 #combat-status { top: 61%; color: #ffd2aa; font-size: 15px; text-shadow: 0 1px 3px black; }
+#weapon-cue, #incoming-cue {
+    font-weight: 600;
+    font-size: 15px;
+    text-shadow: 0 1px 3px black, 0 1px 6px black;
+    color: #fff0c7;
+}
+#weapon-cue { left: 61%; top: 66%; text-transform: capitalize; }
+#incoming-cue { top: 39%; color: #94f5d0; }
+#focus-marker {
+    width: 10px;
+    height: 10px;
+    transform: translate(-50%, -50%) rotate(45deg);
+    border: 2px solid #fff0c7;
+    box-shadow: 0 0 3px black;
+}
 .combat-damage { color: white; font: bold 18px sans-serif; text-shadow: 0 1px 4px black; }
 .combat-damage.critical { color: #ffce61; font-size: 22px; }
 
@@ -236,7 +251,7 @@ meter::-moz-meter-bar { background: var(--fill); }
     --touch-bottom: max(8px, env(safe-area-inset-bottom));
     --touch-left: max(8px, env(safe-area-inset-left));
 }
-.touch-player #viewport canvas.touch-view, #touch-stick, #touch-look, #touch-draw-zone {
+.touch-player #viewport canvas.touch-view, #touch-stick, #touch-look, #touch-draw-zone, #touch-actions button {
     touch-action: none;
     user-select: none;
 }
@@ -279,6 +294,26 @@ meter::-moz-meter-bar { background: var(--fill); }
 }
 #touch-stick { left: var(--touch-left); }
 #touch-look { right: var(--touch-right); }
+#touch-actions {
+    position: absolute;
+    z-index: 1;
+    right: calc(var(--touch-right) + max(var(--touch-stick-size), min(33dvh, 140px)) + 8px);
+    bottom: var(--touch-bottom);
+    display: grid;
+    gap: 5px;
+}
+#touch-actions button {
+    margin: 0;
+    padding: 6px;
+    width: 62px;
+    font-size: 13px;
+    background: #39281ddd;
+}
+#touch-actions button:active, #touch-actions button[aria-pressed=true] {
+    background: #31596b;
+    border-color: #b6edff;
+}
+.touch-player #weapon-cue { left: 50%; top: 29%; font-size: 13px; }
 #touch-thumb, #touch-look-thumb {
     width: 44%;
     aspect-ratio: 1;

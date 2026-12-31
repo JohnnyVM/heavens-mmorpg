@@ -107,6 +107,16 @@ impl Instance {
         if self.entities[&id].body().combat.health.hp == 0 || self.conversations.contains_key(&id) {
             return;
         }
+        let combat = &self.entities[&id].body().combat;
+        if combat.weapon.active() || combat.evade.is_some_and(|(end, _)| end > self.tick) {
+            self.entities
+                .get_mut(&id)
+                .unwrap()
+                .body_mut()
+                .combat
+                .report(self.tick, "talk", "busy", None, 0);
+            return;
+        }
         let target = self.talk_target(id);
         let result = match target {
             None => "out_of_reach",
@@ -135,6 +145,7 @@ impl Instance {
                 let body = self.entities.get_mut(&id).unwrap().body_mut();
                 body.movement = None;
                 body.draw = None;
+                body.combat.cancel_attack();
                 "started"
             }
         };

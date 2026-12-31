@@ -67,7 +67,7 @@ impl Route {
         let delta = [next[0] - from[0], next[1] - from[1]];
         let length = distance(from, next);
         body.yaw = (-delta[0]).atan2(-delta[1]);
-        let speed = body.slowed_speed(map, delta, speed);
+        let speed = speed * body.parts.movement_scale();
         // Avoid spending another tick on rounding error at the end of a leg.
         if length <= speed * DT + 0.00001 {
             body.move_to(next);

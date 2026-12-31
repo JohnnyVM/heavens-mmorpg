@@ -1,7 +1,7 @@
-import type { BowDraw, CombatInput } from './protocol';
-import { bowPull, recognizeBow, recognizeSpell } from './gestures';
+import type { CombatInput, Direction, EntityState, Gear } from './protocol';
+import { recognizeSpell } from './gestures';
 
-const keys = new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ShiftLeft', 'KeyQ', 'KeyE', 'KeyC', 'KeyF']);
+const keys = new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ShiftLeft', 'KeyQ', 'KeyE', 'KeyC', 'KeyR', 'Tab', 'Space']);
 const TOUCH_LOOK_SPEED = 2.5; // Radians per second at full deflection.
 
 interface TouchControls {
@@ -10,6 +10,10 @@ interface TouchControls {
     look: HTMLElement;
     lookThumb: HTMLElement;
     drawZone: HTMLElement;
+    guard: HTMLElement;
+    evade: HTMLElement;
+    thrust: HTMLElement;
+    spell: HTMLElement;
 }
 
 export class Input {
@@ -20,24 +24,37 @@ export class Input {
     private drawStarted = 0;
     private drawStartedAt = 0;
     private movedDuringDraw = false;
-    private drawBow = false;
     private drawTimer: number | undefined;
     private touchEnabled = false;
     private stickPointer: number | null = null;
-    private viewPointer: { id: number; target: HTMLElement; drawing: boolean; distance: number } | null = null;
+    private lookPointer: number | null = null;
+    private actionPointer: number | null = null;
+    private guardPointer: number | null = null;
+    private held: 'bow' | 'melee' | 'spell' | null = null;
+    private lastRefresh = 0;
+    private selection: [number, number] = [0, 0];
+    private focusTimer: number | undefined;
+    private spellSelected = false;
     private touchForward = 0;
     private touchStrafe = 0;
     private touchLookX = 0;
     private touchLookY = 0;
     private combatEnabled = false;
     bow = false;
-    private melee = false;
+    private weapon: Gear | null = null;
+    private canEvade = false;
+    private canStrike = false;
+    private canCast = false;
+    private monster = false;
+    direction: Direction = 'punch';
     yaw = 0;
     pitch = 0;
 
     constructor(private readonly canvas: HTMLCanvasElement, onCameraToggle: () => void,
         private readonly gesture: HTMLCanvasElement, private readonly act: (action: CombatInput) => void,
-        private readonly touch: TouchControls) {
+        private readonly touch: TouchControls,
+        private readonly strikeHeight: () => number,
+        private readonly target: (action: 'cycle' | 'clear' | 'pick', point?: [number, number]) => void) {
         this.ink = gesture.getContext('2d')!;
         this.ink.strokeStyle = '#b6edff';
         this.ink.lineWidth = 4;
@@ -45,41 +62,65 @@ export class Input {
         canvas.tabIndex = 0;
         this.bindTouch();
         canvas.addEventListener('pointerdown', event => {
-            if (event.pointerType === 'touch') return;
+            if (event.pointerType === 'touch') {
+                if (this.touchEnabled && this.canStrike && !this.bow) this.target('pick', [event.clientX, event.clientY]);
+                return;
+            }
             this.focus();
-            if (event.button === 2 && this.combatEnabled && !this.viewPointer && !this.drawing) this.startDrawing(event);
-            if (this.locked && event.button === 0) this.use('melee');
+            if (event.button === 2) this.begin(this.bow ? 'bow' : 'spell', event);
+            if (this.locked && event.button === 0) this.begin('melee', event);
         });
         canvas.addEventListener('contextmenu', event => event.preventDefault());
         window.addEventListener('pointerup', event => {
-            if (event.pointerType !== 'touch' && event.button === 2 && !this.viewPointer && this.drawing) {
-                this.finishDrawing();
-            }
+            if (event.pointerType === 'touch') return;
+            if (event.button === 2 && this.held !== 'melee') this.release();
+            if (event.button === 0 && this.held === 'melee' && !this.keys.has('Space')) this.release();
+        });
+        window.addEventListener('pointercancel', event => {
+            if (event.pointerType !== 'touch') this.cancelAction();
         });
         canvas.addEventListener('click', event => {
-            if (!this.touchEnabled && event.pointerType !== 'touch' && !this.drawing) void this.lockPointer();
+            if (!this.touchEnabled && event.pointerType !== 'touch' && !this.held) void this.lockPointer();
         });
         window.addEventListener('keydown', event => {
             if (!this.active || !keys.has(event.code)) return;
+            if (event.code === 'Tab' && (!this.canStrike || this.bow || this.monster)) return;
             event.preventDefault();
             if (event.repeat) return;
             this.keys.add(event.code);
             if (this.drawing && (this.forward || this.strafe)) this.movedDuringDraw = true;
             if (event.code === 'KeyC') onCameraToggle();
             if (event.code === 'KeyE') this.use('talk');
-            if (event.code === 'KeyF') this.use('melee');
+            if (event.code === 'KeyR') this.thrust();
+            if (event.code === 'KeyQ') this.guard(true);
+            if (event.code === 'ShiftLeft' || (this.fast && ['KeyA', 'KeyD', 'KeyS'].includes(event.code))) {
+                this.evade();
+            }
+            if (event.code === 'Space' && !this.locked) this.begin('melee');
+            if (event.code === 'Tab') {
+                this.focusTimer = window.setTimeout(() => {
+                    this.target('clear');
+                    this.focusTimer = undefined;
+                }, 300);
+            }
         });
-        window.addEventListener('keyup', event => { this.keys.delete(event.code); });
+        window.addEventListener('keyup', event => {
+            if (!this.keys.delete(event.code)) return;
+            if (event.code === 'KeyQ') this.guard(false);
+            if (event.code === 'Space' && this.held === 'melee') this.release();
+            if (event.code === 'Tab' && this.focusTimer !== undefined) {
+                window.clearTimeout(this.focusTimer);
+                this.focusTimer = undefined;
+                this.target('cycle');
+            }
+        });
         const clear = () => this.reset(this.yaw, this.pitch);
         window.addEventListener('blur', clear);
-        canvas.addEventListener('blur', () => {
-            this.keys.clear();
-            if (!this.viewPointer) this.clearDrawing();
-        });
+        canvas.addEventListener('blur', clear);
         document.addEventListener('visibilitychange', clear);
         document.addEventListener('pointerlockchange', clear);
         document.addEventListener('pointermove', event => {
-            if (event.pointerType === 'touch' || this.viewPointer) return;
+            if (event.pointerType === 'touch') return;
             if (this.drawing) {
                 const dx = this.locked ? event.movementX : event.clientX - this.pointer[0];
                 const dy = this.locked ? event.movementY : event.clientY - this.pointer[1];
@@ -87,8 +128,12 @@ export class Input {
                 this.draw(dx, dy);
                 return;
             }
-            // Drag to look when a browser does not allow pointer lock.
-            if (!this.locked && !(this.active && (event.buttons & 1))) return;
+            if (this.held === 'melee') {
+                this.selectDirection(event.movementX, event.movementY);
+                return;
+            }
+            // Drag to look without pointer lock. A drawn bow always accepts aim.
+            if (!this.locked && !(this.active && ((event.buttons & 1) || this.held === 'bow'))) return;
             this.look(event.movementX, event.movementY, 0.002);
         });
     }
@@ -100,21 +145,181 @@ export class Input {
         if (!enabled) this.reset(this.yaw, this.pitch);
     }
 
-    setCombatState(enabled: boolean, bow = false, melee = false): void {
-        if (this.drawing && (!enabled || bow !== this.drawBow)) this.clearDrawing();
+    setCombatState(enabled: boolean, player?: EntityState): void {
+        const equipment = player?.character?.equipment;
+        const weapon = equipment?.right ?? null;
+        const canStrike = enabled && !!player?.can_attack;
+        const canCast = enabled && (equipment?.left === 'book' || equipment?.left === 'wand');
+        if (!enabled || weapon !== this.weapon || (!canStrike && !this.drawing) || (!canCast && this.drawing)) {
+            this.cancelAction();
+            this.stopGuard();
+        }
+        if (weapon !== this.weapon) {
+            this.direction = weapon === 'dagger' ? 'thrust' : weapon === 'sword' || weapon === 'mace' ? 'overhead' : 'punch';
+            this.weapon = weapon;
+        }
         this.combatEnabled = enabled;
-        this.bow = bow;
-        this.melee = melee;
+        this.canStrike = canStrike;
+        this.canCast = canCast;
+        this.canEvade = enabled && !!player?.character && player.movement_scale > 0;
+        this.monster = !!player?.mob;
+        this.bow = equipment?.left === 'bow' || equipment?.left === 'longbow';
+        if (!canStrike || this.bow) this.target('clear');
+        this.touch.guard.hidden = !this.canGuard;
+        this.touch.evade.hidden = !this.canEvade;
+        this.touch.thrust.hidden = !canStrike || !this.canThrust;
+        this.touch.spell.hidden = !canCast;
+        if (!canCast) this.selectSpell(false);
+        this.touch.drawZone.hidden = !canStrike && !canCast;
+        const label = this.bow ? 'Hold to draw bow' : this.spellSelected || !canStrike ? 'Draw a spell' : 'Tap or swipe to strike';
+        if (this.touch.drawZone.getAttribute('aria-label') !== label) this.touch.drawZone.setAttribute('aria-label', label);
     }
+
+    private get canThrust(): boolean { return this.weapon === 'sword' || this.weapon === 'dagger'; }
+    private get canGuard(): boolean { return this.canStrike && (this.canThrust || this.weapon === 'mace'); }
+    get drawing(): boolean { return this.held === 'spell'; }
+    get preparing(): boolean { return this.held === 'melee'; }
+    get drawingBow(): boolean { return this.held === 'bow'; }
 
     update(dt: number): void {
         this.look(this.touchLookX, this.touchLookY, dt * TOUCH_LOOK_SPEED);
     }
 
-    use(action: 'talk' | 'melee'): void {
-        if (!this.combatEnabled || this.drawing) return;
-        if (action === 'talk') this.act({ type: 'talk', yaw: this.yaw });
-        else this.act({ type: 'attack', kind: 'melee', yaw: this.yaw });
+    refresh(): void {
+        if (performance.now() - this.lastRefresh < 90) return;
+        if (this.held === 'bow') this.sendBow('aim');
+        if (this.held === 'melee' && !this.monster) this.sendMelee('prepare');
+        if (this.guarding) this.sendGuard(true);
+    }
+
+    use(action: 'talk'): void {
+        if (this.combatEnabled && !this.held) this.act({ type: action, yaw: this.yaw });
+    }
+
+    private sendMelee(action: 'prepare' | 'release'): void {
+        this.lastRefresh = performance.now();
+        this.act({ type: 'melee', action, direction: this.direction, yaw: this.yaw, height: this.strikeHeight() });
+    }
+
+    private sendBow(action: 'start' | 'aim' | 'release'): void {
+        this.lastRefresh = performance.now();
+        this.act({ type: 'bow', action, yaw: this.yaw, pitch: this.pitch });
+    }
+
+    private selectDirection(dx: number, dy: number): void {
+        if (this.monster || !this.canGuard) return;
+        this.selection[0] += dx;
+        this.selection[1] += dy;
+        const [x, y] = this.selection;
+        if (Math.hypot(x, y) < 10) return;
+        this.selection = [0, 0];
+        const direction = y < -Math.abs(x) ? 'overhead'
+            : x < 0 ? (y > 0 ? 'lower_left' : 'upper_left')
+            : y > 0 ? 'lower_right' : 'upper_right';
+        if (direction === this.direction) return;
+        this.direction = direction;
+        this.sendMelee('prepare');
+    }
+
+    private thrust(): void {
+        if (this.drawingBow) {
+            this.cancelAction();
+            return;
+        }
+        if (!this.canStrike || !this.canThrust) return;
+        this.cancelAction();
+        this.stopGuard();
+        this.direction = 'thrust';
+        this.sendMelee('release');
+    }
+
+    private guarding = false;
+    private sendGuard(active: boolean): void {
+        this.lastRefresh = performance.now();
+        this.guarding = active;
+        this.act({ type: 'guard', active });
+    }
+
+    private guard(active: boolean): void {
+        if (!active) {
+            this.stopGuard();
+        } else if (this.canGuard && !this.guarding) {
+            this.cancelAction();
+            this.sendGuard(true);
+        }
+    }
+
+    private stopGuard(): void {
+        if (this.guarding) this.sendGuard(false);
+        this.guardPointer = null;
+    }
+
+    private evade(): void {
+        if (!this.canEvade) return;
+        const direction = this.forward < 0 && -this.forward >= Math.abs(this.strafe) ? 'back'
+            : this.strafe < 0 ? 'left' : this.strafe > 0 ? 'right' : null;
+        if (!direction) return;
+        this.cancelAction();
+        this.stopGuard();
+        this.act({ type: 'evade', direction });
+    }
+
+    private begin(kind: 'melee' | 'bow' | 'spell', event?: PointerEvent): void {
+        if (this.held || (kind === 'spell' ? !this.canCast : !this.canStrike || (kind === 'bow') !== this.bow)) return;
+        this.stopGuard();
+        this.held = kind;
+        this.selection = [0, 0];
+        if (kind === 'spell' && event) this.startDrawing(event);
+        if (kind === 'bow') {
+            this.target('clear');
+            this.sendBow('start');
+        }
+        if (kind === 'melee' && !this.monster) this.sendMelee('prepare');
+    }
+
+    private release(): void {
+        if (this.held === 'bow') this.sendBow('release');
+        if (this.held === 'melee') {
+            if (this.monster) this.act({ type: 'lunge', yaw: this.yaw });
+            else this.sendMelee('release');
+        }
+        if (this.drawing) this.finishDrawing();
+        this.clearAction();
+    }
+
+    private cancelAction(): void {
+        if (this.held === 'bow') this.act({ type: 'bow', action: 'cancel' });
+        if (this.held === 'melee' && !this.monster) this.act({ type: 'melee', action: 'cancel' });
+        this.clearAction();
+    }
+
+    private clearAction(): void {
+        this.held = null;
+        const id = this.actionPointer;
+        this.actionPointer = null;
+        if (id !== null && this.touch.drawZone.hasPointerCapture(id)) this.touch.drawZone.releasePointerCapture(id);
+        window.clearTimeout(this.drawTimer);
+        this.drawTimer = undefined;
+        this.gesture.hidden = true;
+        this.points = [];
+        if (this.spellSelected) this.selectSpell(false);
+    }
+
+    private selectSpell(selected: boolean): void {
+        if (this.spellSelected === selected) return;
+        this.spellSelected = selected;
+        this.touch.spell.setAttribute('aria-pressed', String(selected));
+    }
+
+    exhausted(player: EntityState): void {
+        // A release can fail just before the player starts another action.
+        // Only interrupt the held action that the server actually stopped.
+        const last = player.adventurer?.last_action;
+        if (last?.action === 'ranged' && this.drawingBow && !player.motion.draw) this.clearAction();
+        if (last?.action === 'guard' && player.combat.guard_since === null) {
+            this.guarding = false;
+            this.guardPointer = null;
+        }
     }
 
     private bindTouch(): void {
@@ -135,46 +340,77 @@ export class Input {
         stick.addEventListener('pointercancel', endStick);
         stick.addEventListener('lostpointercapture', endStick);
 
-        const bindView = (target: HTMLElement, drawing: boolean) => {
-            target.addEventListener('pointerdown', event => {
-                if (!this.touchEnabled || event.pointerType !== 'touch' || this.viewPointer || this.drawing || (drawing && !this.combatEnabled)) return;
-                target.setPointerCapture(event.pointerId);
-                this.pointer = [event.clientX, event.clientY];
-                this.viewPointer = { id: event.pointerId, target, drawing, distance: 0 };
-                if (drawing) this.startDrawing(event);
-                else this.moveLook(event);
-            });
-            target.addEventListener('pointermove', event => {
-                if (event.pointerId !== this.viewPointer?.id) return;
-                const dx = event.clientX - this.pointer[0];
-                const dy = event.clientY - this.pointer[1];
-                this.pointer = [event.clientX, event.clientY];
-                this.viewPointer.distance += Math.hypot(dx, dy);
-                if (drawing && this.drawing) {
-                    const scale = this.gesture.width / drawZone.getBoundingClientRect().width;
-                    this.draw(dx * scale, dy * scale);
-                } else if (!drawing) {
-                    this.moveLook(event);
-                }
-            });
-            target.addEventListener('pointerup', event => {
-                if (event.pointerId !== this.viewPointer?.id) return;
-                if (drawing && this.drawing && this.combatEnabled) {
-                    if (this.viewPointer.distance < 10 && performance.now() - this.drawStarted < 500 && this.melee) {
-                        this.clearDrawing();
-                        this.use('melee');
-                    } else this.finishDrawing();
-                }
-                this.clearView();
-            });
-            const cancel = (event: PointerEvent) => {
-                if (event.pointerId === this.viewPointer?.id) this.clearView();
-            };
-            target.addEventListener('pointercancel', cancel);
-            target.addEventListener('lostpointercapture', cancel);
+        look.addEventListener('pointerdown', event => {
+            if (!this.touchEnabled || event.pointerType !== 'touch' || this.lookPointer !== null) return;
+            this.lookPointer = event.pointerId;
+            look.setPointerCapture(event.pointerId);
+            this.moveLook(event);
+        });
+        look.addEventListener('pointermove', event => {
+            if (event.pointerId === this.lookPointer) this.moveLook(event);
+        });
+        const endLook = (event: PointerEvent) => {
+            if (event.pointerId === this.lookPointer) this.clearLook();
         };
-        bindView(look, false);
-        bindView(drawZone, true);
+        look.addEventListener('pointerup', endLook);
+        look.addEventListener('pointercancel', endLook);
+        look.addEventListener('lostpointercapture', endLook);
+
+        drawZone.addEventListener('pointerdown', event => {
+            if (!this.touchEnabled || event.pointerType !== 'touch' || this.held) return;
+            this.begin(this.bow ? 'bow' : this.spellSelected || !this.canStrike ? 'spell' : 'melee', event);
+            if (!this.held) return;
+            this.actionPointer = event.pointerId;
+            drawZone.setPointerCapture(event.pointerId);
+            this.pointer = [event.clientX, event.clientY];
+        });
+        drawZone.addEventListener('pointermove', event => {
+            if (event.pointerId !== this.actionPointer) return;
+            const dx = event.clientX - this.pointer[0];
+            const dy = event.clientY - this.pointer[1];
+            this.pointer = [event.clientX, event.clientY];
+            if (this.drawing) {
+                const scale = this.gesture.width / drawZone.getBoundingClientRect().width;
+                this.draw(dx * scale, dy * scale);
+            } else if (this.preparing) this.selectDirection(dx, dy);
+        });
+        drawZone.addEventListener('pointerup', event => {
+            if (event.pointerId !== this.actionPointer) return;
+            if (this.preparing) this.selectDirection(event.clientX - this.pointer[0], event.clientY - this.pointer[1]);
+            const rect = drawZone.getBoundingClientRect();
+            if (this.drawingBow && (event.clientX < rect.left || event.clientX > rect.right ||
+                event.clientY < rect.top || event.clientY > rect.bottom)) this.cancelAction();
+            else this.release();
+        });
+        const cancel = (event: PointerEvent) => {
+            if (event.pointerId === this.actionPointer) this.cancelAction();
+        };
+        drawZone.addEventListener('pointercancel', cancel);
+        drawZone.addEventListener('lostpointercapture', cancel);
+
+        const { guard, evade, thrust, spell } = this.touch;
+        guard.addEventListener('pointerdown', event => {
+            if (!this.touchEnabled || this.guardPointer !== null || !this.canGuard) return;
+            event.preventDefault();
+            this.guardPointer = event.pointerId;
+            guard.setPointerCapture(event.pointerId);
+            this.guard(true);
+        });
+        const endGuard = (event: PointerEvent) => {
+            if (event.pointerId === this.guardPointer) this.stopGuard();
+        };
+        guard.addEventListener('pointerup', endGuard);
+        guard.addEventListener('pointercancel', endGuard);
+        guard.addEventListener('lostpointercapture', endGuard);
+        for (const [button, action] of [
+            [evade, () => this.evade()], [thrust, () => this.thrust()],
+            [spell, () => this.selectSpell(!this.spellSelected)],
+        ] as const) {
+            button.addEventListener('pointerdown', event => {
+                event.preventDefault();
+                if (this.touchEnabled) action();
+            });
+        }
     }
 
     private moveLook(event: PointerEvent): void {
@@ -216,14 +452,12 @@ export class Input {
         if (id !== null && this.touch.stick.hasPointerCapture(id)) this.touch.stick.releasePointerCapture(id);
     }
 
-    private clearView(): void {
-        const pointer = this.viewPointer;
-        this.viewPointer = null;
+    private clearLook(): void {
+        const id = this.lookPointer;
+        this.lookPointer = null;
         this.touchLookX = this.touchLookY = 0;
-        if (!pointer) return;
-        if (pointer.drawing) this.clearDrawing();
         this.touch.lookThumb.style.transform = '';
-        if (pointer.target.hasPointerCapture(pointer.id)) pointer.target.releasePointerCapture(pointer.id);
+        if (id !== null && this.touch.look.hasPointerCapture(id)) this.touch.look.releasePointerCapture(id);
     }
 
     private look(dx: number, dy: number, sensitivity: number): void {
@@ -232,15 +466,13 @@ export class Input {
     }
 
     private startDrawing(event: PointerEvent): void {
-        this.drawBow = this.bow;
         this.drawStarted = performance.now();
         this.drawStartedAt = Date.now();
         this.movedDuringDraw = !!(this.forward || this.strafe);
         window.clearTimeout(this.drawTimer);
-        this.drawTimer = window.setTimeout(() => this.clearDrawing(), 3000);
+        this.drawTimer = window.setTimeout(() => this.cancelAction(), 3000);
         this.pointer = [event.clientX, event.clientY];
         this.points = [[0, 0]];
-        this.act({ type: 'draw', yaw: this.yaw, draw: this.bowDraw ?? undefined });
         this.ink.clearRect(0, 0, 360, 360);
         this.ink.beginPath();
         this.ink.moveTo(180, 180);
@@ -249,49 +481,16 @@ export class Input {
 
     private finishDrawing(): void {
         const duration = Math.round(performance.now() - this.drawStarted);
-        const gesture = this.combatEnabled && this.bow === this.drawBow && this.points.length >= 2 && duration <= 3000
-            ? this.drawBow ? recognizeBow(this.points) : recognizeSpell(this.points)
-            : null;
-        if (!gesture || (this.movedDuringDraw && !this.bow && gesture.kind !== 'heavy_strike')) {
-            this.clearDrawing();
-            return;
-        }
-        this.clearDrawing(false);
+        if (!this.canCast || this.movedDuringDraw || this.points.length < 2 || duration > 3000) return;
+        const gesture = recognizeSpell(this.points);
+        if (!gesture) return;
         const { yaw, pitch } = this;
-        if (gesture.kind === 'ranged' || gesture.kind === 'double_shot') {
-            const offset = gesture.kind === 'ranged' ? gesture.offset : 0;
-            this.act({ type: 'draw', yaw, draw: { strength: gesture.strength, offset, pitch } });
-        }
-        if (gesture.kind === 'ranged') {
-            this.act({ type: 'attack', kind: gesture.kind, yaw,
-                data: { strength: gesture.strength, offset: gesture.offset, pitch } });
-        } else if (gesture.kind === 'double_shot') {
-            this.act({ type: 'attack', kind: gesture.kind, yaw, data: { strength: gesture.strength, pitch } });
-        } else if (gesture.kind === 'heavy_strike') {
-            this.act({ type: 'attack', kind: gesture.kind, yaw });
+        const data = { draw_started_at_ms: this.drawStartedAt, draw_ms: duration };
+        if (gesture.kind === 'bolt' || gesture.kind === 'fire_bolt') {
+            this.act({ type: 'attack', kind: gesture.kind, yaw, data: { ...data, pitch } });
         } else {
-            const data = { draw_started_at_ms: this.drawStartedAt, draw_ms: duration };
-            if (gesture.kind === 'bolt' || gesture.kind === 'fire_bolt') {
-                this.act({ type: 'attack', kind: gesture.kind, yaw, data: { ...data, pitch } });
-            } else {
-                this.act({ type: 'attack', kind: gesture.kind, yaw, data });
-            }
+            this.act({ type: 'attack', kind: gesture.kind, yaw, data });
         }
-    }
-
-    get drawing(): boolean { return this.points.length > 0; }
-    get bowDraw(): BowDraw | null {
-        if (!this.drawing || !this.drawBow) return null;
-        const { strength, offset } = bowPull(this.points);
-        return { strength, offset, pitch: this.pitch };
-    }
-
-    private clearDrawing(cancel = true): void {
-        if (cancel && this.drawing) this.act({ type: 'draw', yaw: this.yaw, cancel: true });
-        window.clearTimeout(this.drawTimer);
-        this.drawTimer = undefined;
-        this.gesture.hidden = true;
-        this.points = [];
     }
 
     private draw(dx: number, dy: number): void {
@@ -331,8 +530,12 @@ export class Input {
     reset(yaw = 0, pitch = 0): void {
         this.keys.clear();
         this.clearStick();
-        this.clearView();
-        this.clearDrawing();
+        this.clearLook();
+        this.cancelAction();
+        this.stopGuard();
+        window.clearTimeout(this.focusTimer);
+        this.focusTimer = undefined;
+        this.target('clear');
         this.yaw = yaw;
         this.pitch = pitch;
     }

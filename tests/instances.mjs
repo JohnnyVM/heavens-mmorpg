@@ -97,7 +97,7 @@ async function checkPartyXp(portal) {
                 item: 'guard', alias: 'guard', position: [-20, -1.7], level: 1, peaceful: true,
             });
             await setup('set', { alias: 'guard', hp: 1 });
-            await command(killer, '/attack {"kind":"melee","slash":{"yaw":0,"height":0.496}}');
+            await command(killer, '/melee {"action":"release","direction":"thrust","yaw":0,"height":0.496}');
             for (const frame of await advance(7)) {
                 assert.equal(entity(frame, id).hp, 0, JSON.stringify(entity(frame, killer.id).adventurer.last_action));
                 assert.deepEqual(players.map(player => entity(frame, player.id).character.xp), expectedXp);
@@ -315,22 +315,38 @@ async function withDaggerParty(portal, positions, placements, flankStats, check)
                     frames[0].physics.actors.find(a => a.id === player.id).frame?.phase === 'Ready')) break;
                 await wait(1);
             }
-            for (const [player, target] of attacks) {
-                if (distanceXZ(actor(player.id), actor(target)) < 0.94 || actor(target).mob.state === 'flee') continue;
-                const [x, , z] = actor(player.id).position;
-                const [tx, , tz] = actor(target).position;
-                await command(player, '/aim ' + JSON.stringify({ angle: Math.atan2(x - tx, z - tz) }));
-                await command(player, '/move {"forward":1,"strafe":0}');
-                await wait(2);
-                await command(player, '/move {"forward":0,"strafe":0}');
+            // Track retreating targets before a strike. A thrust
+            // locks its aim, so close the gap before committing to it.
+            for (let step = 0; step < 15; step++) {
+                let approaching = false;
+                for (const [player, target] of attacks) {
+                    const [x, , z] = actor(player.id).position;
+                    const [tx, , tz] = actor(target).position;
+                    const yaw = Math.atan2(x - tx, z - tz);
+                    const close = distanceXZ(actor(player.id), actor(target)) < 0.94;
+                    await command(player, '/aim ' + JSON.stringify({ angle: yaw }));
+                    await command(player, '/move ' + JSON.stringify({ forward: close ? 0 : 1, strafe: 0 }));
+                    approaching ||= !close;
+                }
+                if (!approaching) break;
+                await wait(1);
             }
             for (const [player, target] of attacks) {
                 const [x, , z] = actor(player.id).position;
                 const [tx, , tz] = actor(target).position;
                 const yaw = Math.atan2(x - tx, z - tz);
                 await command(player, '/aim ' + JSON.stringify({ angle: yaw }));
-                if (actor(target).mob.state === 'flee') await command(player, '/move {"forward":1,"strafe":0}');
-                await command(player, '/attack ' + JSON.stringify({kind:'melee',slash:{yaw,height:0.16}}));
+                if (actor(target).hp <= 15) {
+                    await command(player, '/move {"forward":1,"strafe":0}');
+                    await command(player, '/melee ' + JSON.stringify({action:'prepare',direction:'thrust',yaw,height:0.16}));
+                }
+            }
+            if (attacks.some(([, target]) => actor(target).hp <= 15)) await wait(1);
+            for (const [player, target] of attacks) {
+                const [x, , z] = actor(player.id).position;
+                const [tx, , tz] = actor(target).position;
+                const yaw = Math.atan2(x - tx, z - tz);
+                await command(player, '/melee ' + JSON.stringify({action:'release',direction:'thrust',yaw,height:0.16}));
             }
             for (let i = 0; i < 7; i++) {
                 frames = await advance();
@@ -340,7 +356,7 @@ async function withDaggerParty(portal, positions, placements, flankStats, check)
                 await command(player, '/move {"forward":0,"strafe":0}');
                 const hit = actor(player.id).adventurer.last_action;
                 assert.equal(hit.action, 'melee');
-                assert.equal(hit.result, 'hit', JSON.stringify([hit, actor(player.id).position, actor(target).position]));
+                assert.equal(hit.result, 'hit', JSON.stringify([hit, actor(player.id).position, actor(target).position, actor(target).mob]));
                 assert.ok(attacks.some(([, id]) => id === hit.target_id), JSON.stringify([hit, actor(player.id).position, actor(target).position, actor(hit.target_id).position]));
                 assert.ok(hit.amount > 0);
                 const lastHit = frames[0].hits.findLast(h => h.target_id === hit.target_id);
@@ -360,21 +376,12 @@ async function withDaggerParty(portal, positions, placements, flankStats, check)
         }
 
         async function finish(...attacks) {
-            // A critical hit can finish the enemy before the third swing.
             for (let round = 0; round < 5; round++) {
                 const pending = attacks.filter(([, id]) => actor(id).hp > 0);
                 if (!pending.length) break;
                 await strike(...pending);
-                const fleeing = pending.filter(([, target]) => actor(target).mob.state === 'flee');
-                if (fleeing.length) await pursue(fleeing, 3);
             }
             for (const [, id] of attacks) assert.equal(actor(id).hp, 0);
-        }
-
-        async function pursue(attacks, ticks) {
-            for (const [player] of attacks) await command(player, '/move {"forward":1,"strafe":0}');
-            await wait(ticks);
-            for (const [player] of attacks) await command(player, '/move {"forward":0,"strafe":0}');
         }
 
         async function wait(ticks) {
@@ -384,7 +391,7 @@ async function withDaggerParty(portal, positions, placements, flankStats, check)
 
         async function waitForDefeat() {
             const interval = flankStats ? 8 : 12;
-            for (let i = 0; i < 2 && actor(center.id).hp > 0; i++) {
+            for (let i = 0; i < 3 && actor(center.id).hp > 0; i++) {
                 await wait(actor(center.id).last_hit_tick + interval - frames[0].tick);
             }
             assert.equal(actor(center.id).hp, 0);
@@ -436,7 +443,7 @@ async function checkPartyDefeat(portal) {
         const [east, west, center] = players;
         const [outerEast, outerWest, innerEast, innerWest, rear] = enemies;
         await strike([east, outerEast], [west, outerWest], [center, rear]);
-        assert.equal(actor(center.id).hp, 69);
+        assert.equal(actor(center.id).hp, 73);
         for (const id of [innerEast, innerWest, rear]) {
             assert.equal(actor(id).mob.target_id, center.id);
         }
@@ -463,12 +470,12 @@ async function checkPartyRevival(portal, [x, z], inRange) {
     await withDaggerParty(portal, positions, placements, null, async ({ players, enemies, actor, strike, finish, wait, waitForDefeat }) => {
         const [east, west, center] = players;
         const [outerEast, outerWest, innerEast, innerWest, rear] = enemies;
-        const defaults = { strength: 1, agility: 1, intelligence: 1, luck: 1, vitality: 1, dexterity: 1 };
+        const defaults = { strength: 1, agility: 1, intelligence: 1, vitality: 1, dexterity: 1 };
         for (const id of [...players.map(player => player.id), ...enemies]) {
             assert.deepEqual(actor(id).stats, defaults);
         }
         await strike([east, outerEast], [west, outerWest], [center, rear]);
-        assert.equal(actor(center.id).hp, 69);
+        assert.equal(actor(center.id).hp, 73);
         await finish([east, outerEast], [west, outerWest]);
         assert.equal(actor(center.id).character.xp, 16);
         assert.ok(actor(center.id).hp > 0);
@@ -576,7 +583,7 @@ try {
     await command(admin, '/control ' + JSON.stringify({ args: 'release', alias: novice.alias }));
     await snapshot(guest, s => s.controlled_id === guest.id);
     await command(admin, '/control {"args":"take","alias":"west"}');
-    await command(admin, '/attack {"kind":"ranged","data":{"strength":1,"offset":0,"pitch":0}}', /ability unavailable/);
+    await command(admin, '/bow {"action":"start","yaw":0,"pitch":0}', /ability unavailable/);
     await command(admin, '/control {"args":"release","alias":"west"}');
     await command(admin, '/control ' + JSON.stringify({ args: 'take', alias: novice.alias }));
     await snapshot(guest, s => s.controlled_id === null);

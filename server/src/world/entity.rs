@@ -1,11 +1,10 @@
 use super::{
     combat::{Combat, Strike, PLAYER_HP},
-    control::ControlZone,
     damage::Resistances,
     parts::Parts,
     physics,
     rpg::{Character, Derived},
-    shape::{Footprint, Shape},
+    shape::Shape,
     AreaKind, Controller, Input, Instance, Map, Rect, DT, INPUT_TIMEOUT_TICKS, PLAYER_SPEED,
 };
 use crate::{
@@ -99,20 +98,6 @@ pub(super) trait Entity: Send {
             return None;
         }
         match input {
-            Input::Draw(_, draw) => {
-                if let Some(draw) = draw {
-                    if body.parts.can_attack()
-                        && body.character.as_ref().is_some_and(|character| {
-                            character.change.is_none() && character.equipment.bow().is_some()
-                        })
-                    {
-                        let started = body.draw.map_or(tick, |(started, _)| started);
-                        body.draw = Some((started, draw));
-                    }
-                } else {
-                    body.draw = None;
-                }
-            }
             Input::Move(forward, strafe) => {
                 if !body.immobilized && body.parts.movement_scale() > 0. {
                     body.movement = Some((forward, strafe, tick));
@@ -128,6 +113,7 @@ pub(super) trait Entity: Send {
         body.controller = controller;
         body.movement = None;
         body.draw = None;
+        body.combat.cancel_attack();
         self.on_control_change();
     }
 
@@ -148,19 +134,22 @@ pub(super) trait Entity: Send {
         if let Some(character) = &mut body.character {
             character.advance();
         }
-        if body
-            .draw
-            .is_some_and(|(started, _)| tick - started >= 3 * u64::from(super::TICK_HZ))
-        {
-            body.draw = None;
-        }
+        body.advance_held(tick);
         let derived = body.derived();
-        body.combat.recover(tick, derived);
+        body.combat.recover(tick, derived, body.draw.is_some());
+        if let Some((end, step)) = body.combat.evade {
+            if tick <= end && !body.immobilized {
+                let step = super::shape::scale(step, body.parts.movement_scale());
+                body.move_to(body.sweep(map, others, step).0);
+                return;
+            }
+            body.combat.evade = None;
+        }
         let delta = body.requested_step(tick);
         if delta == [0.; 2] {
             return;
         }
-        body.move_to(body.walk(map, others, body.slowed_step(map, delta)));
+        body.move_to(body.walk(map, others, delta));
     }
 
     fn damage(&mut self, attacker: u32, amount: u32, tick: u64) -> u32 {
@@ -191,8 +180,8 @@ pub(super) struct Body {
     pub resistances: Resistances,
     pub level: NonZeroU32,
     pub shape: Shape,
-    pub zones: Vec<ControlZone>,
     pub(super) in_combat: bool,
+    pub(super) low_guard: bool,
     pub position: [f32; 2],
     pub spawn: [f32; 2],
     pub yaw: f32,
@@ -264,8 +253,8 @@ impl Body {
             stats: placement.stats,
             level,
             shape: Shape::new(placement.item),
-            zones: Vec::new(),
             in_combat: false,
+            low_guard: false,
             position: placement.position,
             spawn: placement.position,
             yaw: placement.angle,
@@ -290,7 +279,9 @@ impl Body {
         self.motion_start = None;
         self.travel_speed = 0.;
         self.draw = None;
+        let failures = self.combat.exhaustion_count;
         self.combat = Combat::new(self.max_hp());
+        self.combat.exhaustion_count = failures;
         self.parts.restore(self.combat.health.hp);
         if let Some(stats) = self.derived() {
             self.combat.stamina = stats.max_stamina;
@@ -383,10 +374,6 @@ impl Body {
             && (dx * cos - dz * sin).abs() <= width
             && map.clear_path(self.position, position, 0.))
         .then_some(distance)
-    }
-
-    pub fn footprint(&self) -> Footprint {
-        self.shape.at(self.position, self.yaw)
     }
 
     pub fn clear_step(&self, map: &Map, others: &Entities, from: [f32; 2], to: [f32; 2]) -> bool {
@@ -653,9 +640,8 @@ impl Body {
             last_hit_tick: health.last_hit,
             body_height: self.shape.height,
             attack: self.combat.animation.clone(),
-            control_radius: 0.,
-            hostile_zones: Vec::new(),
-            slowed: false,
+            training: map.area(AreaKind::Training, self.position).is_some(),
+            combat: self.combat.state(tick, self.draw.is_some()),
             in_combat: false,
             respawn_ticks: health.respawn_at.saturating_sub(tick),
             adventurer: None,
@@ -754,8 +740,8 @@ impl Entity for Npc {
                 | EntityKind::Bullseye
         )
     }
-    fn accepts(&self, _: &Input) -> bool {
-        true
+    fn accepts(&self, input: &Input) -> bool {
+        !matches!(input, Input::Lunge)
     }
     fn has_resources(&self) -> bool {
         true
@@ -817,9 +803,7 @@ impl Instance {
                     level: body.level,
                 })
             });
-            let zones = self.zones(id);
             let mut entity = self.entities.remove(&id).unwrap();
-            entity.body_mut().zones = zones;
             let attack = entity.autonomous_turn(&self.map, &self.entities, self.tick, target);
             self.entities.insert(id, entity);
             if let Some(strike) = attack {
