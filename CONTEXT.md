@@ -113,7 +113,7 @@ An adventurer's role, which helps determine their derived stats.
 A specialization a Novice can choose from level 5 and keep for the rest of the session. Warrior, Archer, Mage and Cleric retain basic abilities and spent attribute points.
 
 **Adventurer ability**:
-An action an adventurer can perform in combat. Melee, Ranged, Bolt, Mend, Heavy Strike, Double Shot, Fire Bolt and Greater Mend are the eight adventurer abilities.
+An action an adventurer can perform in combat. Adventurers can strike, shoot, guard, evade and cast spells.
 
 **Attack**:
 A combat action of a particular kind, including healing. Bow shots, Bolt and Fire Bolt launch projectiles that deliver their attacks on impact.
@@ -125,7 +125,7 @@ The result of a damaging attack that misses, hits a target or meets safe-zone pr
 Contact with a target that cannot take damage because it is in a safe zone or the attack originated in one. Practice targets are exempt, and a projectile stops on protected contact.
 
 **Projectile**:
-An independent object that travels until it strikes a surface or a living actor's collider, or reaches its flight limit. Arrows launch at 20 metres per second and magical projectiles at 8 metres per second, both from eye height along the chosen aim. Gravity pulls arrows down while magical projectiles travel straight.
+An independent object that travels until it strikes a surface or a living actor's collider, or reaches its flight limit. Arrows launch at up to 20 metres per second and magical projectiles at 8 metres per second, both from eye height along the chosen aim. Gravity pulls arrows down while magical projectiles travel straight.
 
 **Projectile origin**:
 The launch point in the planned skeleton-based combat rules. An arrow leaves the bow from its position at release and a magical projectile starts at the equipped crystal.
@@ -134,19 +134,19 @@ The launch point in the planned skeleton-based combat rules. An arrow leaves the
 Damage dealt when a melee attack or projectile hits a friendly NPC, including a party member.
 
 **Advanced skill**:
-An ability unlocked on choosing an advanced class and activated by dragging with the right mouse button held. Warriors use Heavy Strike, Archers use Double Shot, Mages use Fire Bolt and Clerics use Greater Mend.
+An ability unlocked on choosing an advanced class and activated by dragging with the right mouse button held. Mages use Fire Bolt and Clerics use Greater Mend.
 
 **Bow draw**:
-A line drawn with the right mouse button held that sets the shot's horizontal direction relative to the adventurer's facing. Its length determines the pull on the bowstring, the arrow's damage and its flight limit, up to 0.7 seconds at full draw. A bow shot requires a valid draw at release, even when the draw starts and ends in one tick.
+Holding the bowstring while aiming. The instance clock determines the draw fraction, which scales arrow speed and damage. Holding at full draw consumes stamina.
+
+**Guard**:
+A defensive weapon pose that can intercept a blade or lunge. A timed block gives the defender a short opportunity to riposte.
+
+**Exhaustion**:
+The six-tick pause in stamina recovery after failing to pay for an action. A fresh failed attempt restarts the pause.
 
 **Spell gesture**:
 An image drawn while stationary with the right mouse button held that determines which spell the adventurer attempts to cast. Each spell draw has a start time and a duration from press to release.
-
-**Heavy Strike**:
-A Warrior's stronger melee attack with an equipped weapon, triggered by a downward stroke.
-
-**Double Shot**:
-An Archer's attack that fires straight ahead with a bow and doubles the final damage of a single impact. The gesture is a line drawn from left to right and then back from right to left, with the outward stroke setting the strength.
 
 **Fire Bolt**:
 A Mage's attack that channels fire damage through a crystal, triggered by drawing a triangle.
@@ -191,7 +191,7 @@ An action that allows movement and aiming while blocking attacks and spells. Sto
 A point an adventurer can save or spend to raise one attribute by one. Each level gained grants three points.
 
 **Attribute**:
-One of six primary character values that a player can raise by spending attribute points. The attributes are Strength, Agility, Vitality, Intelligence, Dexterity and Luck.
+One of five primary character values that a player can raise by spending attribute points. The attributes are Strength, Agility, Vitality, Intelligence and Dexterity.
 
 **Derived stat**:
 A character value determined by class and attributes.
@@ -217,7 +217,7 @@ _Avoid_: Light as a separate damage type
 The bonus to a weapon's base damage from the wielder's attributes. Each weapon has its own multipliers.
 
 **Critical hit**:
-A hit that multiplies damage by 1.5 before defense. A hit from behind guarantees a critical hit. Other hits use the attacker's Luck. See the [combat rules](combat.md).
+A spell hitting from behind multiplies damage by 1.5 before defense. See the [combat rules](combat.md).
 
 **Login**:
 The process of preparing a user's NPC and granting the user control. A returning user's saved NPC includes its location and items. Without persistence, every login starts with a new novice.

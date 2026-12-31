@@ -1,9 +1,58 @@
 use crate::protocol::{AttackData, AttackKind, MobState, Stats};
+use crate::world::weapons::Direction;
 use crate::world::{
     damage::Resistances,
     rpg::{Attribute, Class, Gear},
 };
 use serde::Deserialize;
+
+#[derive(Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MeleeAction {
+    Prepare,
+    Release,
+    Cancel,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub enum Melee {
+    Prepare {
+        direction: Direction,
+        yaw: f32,
+        height: f32,
+    },
+    Release {
+        direction: Direction,
+        yaw: f32,
+        height: f32,
+    },
+    Cancel,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BowAction {
+    Start,
+    Aim,
+    Release,
+    Cancel,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub enum Bow {
+    Start { yaw: f32, pitch: f32 },
+    Aim { yaw: f32, pitch: f32 },
+    Release { yaw: f32, pitch: f32 },
+    Cancel,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Evade {
+    Left,
+    Right,
+    Back,
+}
 use std::num::NonZeroU32;
 
 pub type Result<T> = std::result::Result<T, String>;
@@ -182,7 +231,7 @@ commands! {
     "/stats" => Stats(StatsArgs, Superuser) {
         #[serde(flatten)] pub scope: Scope,
         pub strength: Option<u16>, pub agility: Option<u16>, pub intelligence: Option<u16>,
-        pub luck: Option<u16>, pub vitality: Option<u16>, pub dexterity: Option<u16>
+        pub vitality: Option<u16>, pub dexterity: Option<u16>
     }
     "/grant" => Grant(GrantArgs, Operator) {
         #[serde(flatten)] pub scope: Scope, pub alias: String, pub item: Gear
@@ -211,10 +260,22 @@ commands! {
     "/aim" => Aim(AimArgs, Guest) {
         #[serde(flatten)] pub scope: Scope, pub alias: Option<String>, pub angle: f32
     }
-    "/draw" => Draw(DrawArgs, Guest) {
-        #[serde(flatten)] pub scope: Scope, pub alias: Option<String>, pub angle: f32,
-        #[serde(default)] pub strength: f64, #[serde(default)] pub offset: f64,
-        #[serde(default)] pub pitch: f64, #[serde(default)] pub cancel: bool
+    "/melee" => Melee(MeleeArgs, Guest) {
+        #[serde(flatten)] pub scope: Scope, pub alias: Option<String>, pub action: MeleeAction,
+        pub direction: Option<Direction>, pub yaw: Option<f32>, pub height: Option<f32>
+    }
+    "/bow" => Bow(BowArgs, Guest) {
+        #[serde(flatten)] pub scope: Scope, pub alias: Option<String>, pub action: BowAction,
+        pub yaw: Option<f32>, pub pitch: Option<f32>
+    }
+    "/guard" => Guard(GuardArgs, Guest) {
+        #[serde(flatten)] pub scope: Scope, pub alias: Option<String>, pub active: bool
+    }
+    "/evade" => Evade(EvadeArgs, Guest) {
+        #[serde(flatten)] pub scope: Scope, pub alias: Option<String>, pub direction: Evade
+    }
+    "/lunge" => Lunge(LungeArgs, Guest) {
+        #[serde(flatten)] pub scope: Scope, pub alias: Option<String>
     }
     "/talk" => Talk(TalkArgs, Guest) {
         #[serde(flatten)] pub scope: Scope, pub alias: Option<String>
@@ -224,10 +285,44 @@ commands! {
     }
     "/attack" => Attack(AttackArgs, Guest) {
         #[serde(flatten)] pub scope: Scope, pub alias: Option<String>, pub kind: AttackKind,
-        pub data: Option<AttackData>, pub slash: Option<crate::world::weapons::Slash>,
-        pub aim: Option<crate::world::weapons::Slash>
+        pub data: AttackData
     }
 }
+impl MeleeArgs {
+    pub fn intent(&self) -> Result<Melee> {
+        match (&self.action, self.direction, self.yaw, self.height) {
+            (MeleeAction::Prepare, Some(direction), Some(yaw), Some(height)) => {
+                Ok(Melee::Prepare {
+                    direction,
+                    yaw,
+                    height,
+                })
+            }
+            (MeleeAction::Release, Some(direction), Some(yaw), Some(height)) => {
+                Ok(Melee::Release {
+                    direction,
+                    yaw,
+                    height,
+                })
+            }
+            (MeleeAction::Cancel, None, None, None) => Ok(Melee::Cancel),
+            _ => Err("invalid melee action".into()),
+        }
+    }
+}
+
+impl BowArgs {
+    pub fn intent(&self) -> Result<Bow> {
+        match (&self.action, self.yaw, self.pitch) {
+            (BowAction::Start, Some(yaw), Some(pitch)) => Ok(Bow::Start { yaw, pitch }),
+            (BowAction::Aim, Some(yaw), Some(pitch)) => Ok(Bow::Aim { yaw, pitch }),
+            (BowAction::Release, Some(yaw), Some(pitch)) => Ok(Bow::Release { yaw, pitch }),
+            (BowAction::Cancel, None, None) => Ok(Bow::Cancel),
+            _ => Err("invalid bow action".into()),
+        }
+    }
+}
+
 impl Command {
     pub fn scope(&self) -> Option<&Scope> {
         match self {
@@ -248,7 +343,11 @@ impl Command {
             Self::Verify(a) => Some(&a.scope),
             Self::Move(a) => Some(&a.scope),
             Self::Aim(a) => Some(&a.scope),
-            Self::Draw(a) => Some(&a.scope),
+            Self::Melee(a) => Some(&a.scope),
+            Self::Bow(a) => Some(&a.scope),
+            Self::Guard(a) => Some(&a.scope),
+            Self::Evade(a) => Some(&a.scope),
+            Self::Lunge(a) => Some(&a.scope),
             Self::Attack(a) => Some(&a.scope),
             _ => None,
         }

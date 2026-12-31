@@ -10,9 +10,9 @@ Press E at spawn to talk to the guide. Choose **Get information** with 1 or clic
 
 ## Practice in the Village
 
-Follow the road around the fountain to the training yard on the east side of town. Try F near a practice dummy or stand still and draw an upward stroke with the right mouse button held to cast Bolt. The dummies show damage without awarding XP.
+Follow the road around the fountain to the training yard on the east side of town. Try a thrust with R near a practice dummy or stand still and draw an upward stroke with the right mouse button held to cast Bolt. The dummies show damage without awarding XP.
 
-Press I and equip the bow. After the four-second swap, stand on the 5 m line facing the bullseye. Hold the right mouse button, drag upward and release. A longer line increases damage and range. Open the crystal book in the inventory for spell examples. Equip it again to cast.
+Press I and equip the bow. After the four-second swap, stand on the 5 m line facing the bullseye. Hold the right mouse button for one second to reach full draw. Aim slightly above the bullseye and release. Press R to cancel. Open the crystal book in the inventory for spell examples. Equip it again to cast.
 
 Fight Porings in the Meadow or Porings and cockroaches in the sewer to earn XP and gold. Talk to the smith opposite the pump house to buy a sword, longbow or wand for 50 gold each. Press Esc in town to spend points and choose a class at level 5. See the [combat rules](combat.md) for costs, targeting and cooldowns.
 
@@ -50,16 +50,18 @@ Compose runs the normal script and publishes its portal on **http://localhost:51
 | Mouse | Look / orbit (drag when unlocked) | Look (drag when unlocked) |
 | WASD | Move on ground | Fly |
 | E | Talk to a nearby NPC | Ascend |
-| F or left click while locked | Melee | — |
+| Left mouse while locked or Space while unlocked | Hold to prepare, move to choose a cut, release to strike | — |
+| R | Thrust or cancel bow draw | — |
+| Tab | Tap to cycle visible human opponents, hold to release focus | — |
 | I | Inventory, equipment and book | — |
-| Hold right click, draw, release | Aim a bow or draw a skill gesture | — |
-| Q | — | Descend |
-| Left Shift | — | Fly faster |
+| Hold right click, aim and release | Draw a bow or trace a spell gesture | — |
+| Q | Hold to guard | Descend |
+| Left Shift plus a side or back direction | Evade | Fly faster |
 | Esc | Exit dialogue or open the character menu | Release mouse |
 
 Normal players use first person in every zone. Superusers can press C to switch between first and third person anywhere. The game focuses the canvas when you join, so WASD works immediately without pointer lock. If the browser denies pointer lock, keep the canvas focused and drag the mouse to look around. The player menu shows the actual position reported by the server. Players start in the blue safe zone. Walking forward from spawn leaves it in roughly two seconds. Debug overlays display the map bounds, obstacles, safe zone, patrol route, entity markers, entity IDs/positions, mob AI state and simulation step duration. The observer never spawns or moves an entity.
 
-On a phone, open the game over HTTPS in a WebGPU-capable browser, rotate to landscape and choose **Join as player**. Use the left joystick to move and the right joystick to look. Draw in the gray area above the right joystick to use a bow or skill, or tap it to attack with an equipped melee weapon. Tap **Talk** when it appears to speak to a nearby NPC. The top-left menu opens character and inventory options. Spell gestures still require standing still.
+On a phone, open the game over HTTPS in a WebGPU-capable browser, rotate to landscape and choose **Join as player**. Use the left joystick to move and the right joystick to look. Tap or swipe in the gray area to strike. Hold it to draw a bow and aim with the right stick. Tap Spell before drawing a gesture. Tap an opponent to focus. Use the contextual buttons to thrust, guard and evade. Tap **Talk** when it appears to speak to a nearby NPC. The top-left menu opens character and inventory options. Spell gestures still require standing still.
 
 ## Verify
 

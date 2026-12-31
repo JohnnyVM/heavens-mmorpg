@@ -34,7 +34,6 @@ pub enum Attribute {
     Vitality,
     Intelligence,
     Dexterity,
-    Luck,
 }
 
 #[derive(Clone, Copy, Debug, Default, Serialize)]
@@ -168,7 +167,6 @@ impl Character {
             Attribute::Vitality => &mut stats.vitality,
             Attribute::Intelligence => &mut stats.intelligence,
             Attribute::Dexterity => &mut stats.dexterity,
-            Attribute::Luck => &mut stats.luck,
         };
         if self.points == 0 || *value == u16::MAX {
             return false;
@@ -240,9 +238,7 @@ pub struct Derived {
     pub magic_defense: f32,
     pub stamina_per_second: f32,
     pub mana_per_second: f32,
-    pub physical_cooldown: f32,
     pub spell_cooldown: f32,
-    pub critical_percent: u16,
 }
 
 impl Derived {
@@ -256,15 +252,9 @@ impl Derived {
             max_hp: 100 + 5 * vitality + 20 * u32::from(warrior),
             max_stamina: 100 + 5 * bonus(stats.strength),
             max_mana: 100 + 5 * intelligence + 20 * u32::from(character.class == Class::Mage),
-            physical_defense: vitality as f32 * 0.5
-                + if warrior { 2. } else { 0. }
-                + if character.equipment.has(Gear::Armor) {
-                    2.
-                } else {
-                    0.
-                },
+            physical_defense: vitality as f32 * 0.5 + if warrior { 2. } else { 0. },
             magic_defense: intelligence as f32 * 0.5,
-            stamina_per_second: 20.
+            stamina_per_second: 5.
                 + bonus(stats.agility) as f32 * 0.5
                 + if character.class == Class::Archer {
                     5.
@@ -272,9 +262,7 @@ impl Derived {
                     0.
                 },
             mana_per_second: 10. + intelligence as f32 * 0.5,
-            physical_cooldown: cooldown(stats.agility),
             spell_cooldown: cooldown(stats.dexterity),
-            critical_percent: stats.luck.clamp(1, 100),
         }
     }
 }

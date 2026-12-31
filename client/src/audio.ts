@@ -218,26 +218,23 @@ export class GameAudio {
         const cue = { position: event.origin, priority };
         switch (event.kind) {
             case 'melee':
-            case 'heavy_strike': {
-                const heavy = event.kind === 'heavy_strike';
+            case 'lunge': {
                 if (event.source_type !== 'adventurer') {
                     this.play(creature(event.source_type), { ...cue, rate: 1.35 });
                 } else if (event.weapon === null) {
                     this.play('punch', cue);
                 } else {
                     const rate = event.weapon === 'dagger' ? 1.35 : event.weapon === 'mace' ? .74 : 1;
-                    this.play('swing', { ...cue, rate: heavy ? rate * .8 : rate });
-                    if (heavy || event.weapon === 'mace') this.play('punch', { ...cue, rate: .65 });
+                    this.play('swing', { ...cue, rate });
+                    if (event.weapon === 'mace') this.play('punch', { ...cue, rate: .65 });
                 }
                 break;
             }
-            case 'ranged':
-            case 'double_shot': {
+            case 'ranged': {
                 const strength = event.strength ?? 1;
                 const rate = (.82 + .25 * strength) * (event.weapon === 'longbow' ? .8 : 1);
                 const release = { ...cue, rate, volume: .25 + .38 * strength };
                 this.play('release', release);
-                if (event.kind === 'double_shot') this.play('release', { ...release, delay: .07 });
                 break;
             }
             case 'bolt':
@@ -258,7 +255,7 @@ export class GameAudio {
         if (event.surface === 'ground' || event.surface === 'obstacle') {
             const clip = event.kind === 'bolt' ? 'bolt' : event.kind === 'fire_bolt' ? 'fire'
                 : event.surface === 'ground' ? 'ground' : 'stone';
-            this.play(clip, { position: event.position, priority, rate: event.kind === 'double_shot' ? .78 : 1 });
+            this.play(clip, { position: event.position, priority });
             return;
         }
         const cue = { position: event.position, priority };
@@ -266,18 +263,17 @@ export class GameAudio {
             this.play('tap', { ...cue, volume: .22 });
             return;
         }
-        const rate = event.kind === 'double_shot' || event.kind === 'heavy_strike' ? .78 : 1;
         if (event.kind === 'bolt' || event.kind === 'fire_bolt') {
             this.play(event.kind === 'bolt' ? 'bolt' : 'fire', { ...cue, rate: .72 });
         }
         if (event.target_type === 'dummy' || event.target_type === 'bullseye') {
-            this.play('wood', { ...cue, rate });
+            this.play('wood', cue);
         } else if (event.target_type === 'adventurer') {
-            this.play('body', { ...cue, rate });
+            this.play('body', cue);
             if (event.armored) this.play('armor', { ...cue, volume: .21 });
             if (event.killed) this.play('death', { ...cue, volume: .2, delay: .1 });
         } else if (event.target_type) {
-            this.play(event.target_type === 'cockroach' ? 'shell' : 'impact', { ...cue, rate });
+            this.play(event.target_type === 'cockroach' ? 'shell' : 'impact', cue);
             this.play(creature(event.target_type), {
                 ...cue, rate: event.killed ? .65 : 1.45, volume: .32, delay: .09,
             });
@@ -289,7 +285,7 @@ export class GameAudio {
         const player = frame.controlled_id;
         const id = 'projectile_id' in projectile ? projectile.projectile_id : projectile.id;
         if (id === null || projectile.source_id === player || this.passed.has(id) ||
-            (projectile.kind !== 'ranged' && projectile.kind !== 'double_shot')) return;
+            projectile.kind !== 'ranged') return;
         if ('target_id' in projectile && player !== null && projectile.target_id === player) return;
         const prior = previous.projectiles.find(p => p.id === id);
         if (!prior && !frame.combat_events.some(e => e.projectile_id === id && e.result === 'launched' && e.tick > previous.tick)) return;

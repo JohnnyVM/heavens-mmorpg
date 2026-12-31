@@ -1,4 +1,4 @@
-"""Exercise gesture recognition and projectile snapshots with two Chrome clients."""
+"""Exercise melee, spell and bow controls in desktop and touch Chrome sessions."""
 import json
 
 from playwright.sync_api import sync_playwright
@@ -18,22 +18,18 @@ def run(page, witness, url):
     canvas.focus()
     assert page.locator("#crosshair").count() == 0
     assert page.locator("#aim-guide").is_hidden()
-    assert guard["control_radius"] == 1
     assert guard["body_height"] == 0.5
 
     def current():
         return entity(messages, player)
 
-    def draw(*path, check_pull=False):
+    def draw(*path):
         page.mouse.move(500, 350)
         page.mouse.down(button="right")
         page.locator("#gesture").wait_for()
         page.locator("#aim-guide").wait_for()
         for x, y in path:
             page.mouse.move(x, y, steps=6)
-        if check_pull:
-            wait_for(page, lambda: (current()["motion"]["draw"] or {}).get("strength", 0) > 0)
-            wait_for(witness, lambda: (entity(remote, player)["motion"]["draw"] or {}).get("strength", 0) > 0)
         page.mouse.up(button="right")
         page.locator("#gesture").wait_for(state="hidden")
         page.locator("#aim-guide").wait_for(state="hidden")
@@ -44,6 +40,21 @@ def run(page, witness, url):
     finally:
         page.keyboard.up("w")
     page.wait_for_timeout(500)
+
+    page.keyboard.down("q")
+    wait_for(page, lambda: current()["combat"]["phase"] == "guard")
+    page.keyboard.up("q")
+    wait_for(page, lambda: current()["combat"]["guard_since"] is None)
+    page.mouse.move(500, 300)
+    page.keyboard.down("Space")
+    wait_for(page, lambda: current()["combat"]["phase"] == "preparing")
+    page.mouse.move(550, 280)
+    wait_for(page, lambda: current()["combat"]["direction"] == "upper_right")
+    page.keyboard.up("Space")
+    wait_for(page, lambda: current()["combat"]["phase"] == "swing")
+    wait_for(page, lambda: current()["combat"]["phase"] == "ready")
+    assert current()["adventurer"]["stamina"] < 100
+    print("PASS: held guard, directional preparation and release without mouse lock.")
 
     # Drag the view down to the slime before drawing the upward Bolt gesture.
     page.mouse.move(500, 280)
@@ -80,14 +91,18 @@ def run(page, witness, url):
     page.keyboard.press("i")
     page.locator("#inventory .rpg-row").filter(has_text="Basic bow").get_by_role("button", name="Equip").click()
     wait_for(page, lambda: current()["character"]["equipment"]["left"] == "bow", timeout_ms=10000)
-    assert current()["control_radius"] == 0
     page.keyboard.press("Escape")
     canvas.focus()
     page.wait_for_timeout(300)
-    draw((500, 260), check_pull=True)
+    page.mouse.down(button="right")
+    wait_for(page, lambda: (current()["motion"]["draw"] or {}).get("strength", 0) >= 0.5)
+    wait_for(witness, lambda: (entity(remote, player)["motion"]["draw"] or {}).get("strength", 0) > 0)
+    assert page.locator("#gesture").is_hidden()
+    assert page.locator("#aim-guide").is_hidden()
+    page.mouse.up(button="right")
     wait_for(page, lambda: current()["motion"]["draw"] is None)
     wait_for(page, lambda: any(
-        message.get("type") == "command" and '"kind":"ranged"' in message.get("line", "")
+        message.get("type") == "command" and message["line"].startswith("/bow ") and '"action":"release"' in message["line"]
         for message in sent
     ))
     wait_for(page, lambda: any(
@@ -99,6 +114,52 @@ def run(page, witness, url):
     wait_for(page, lambda: page.locator("#attack-effect").get_attribute("data-kind") == "arrow")
 
 
+def check_touch(page, url):
+    messages, actor = start(page, url)
+    session = page.context.new_cdp_session(page)
+    session.send("Network.enable")
+    session.send("Runtime.enable")
+    errors = []
+    session.on("Runtime.exceptionThrown", lambda event: errors.append(event["exceptionDetails"]["text"]))
+
+    def current():
+        return entity(messages, actor)
+
+    def center(selector):
+        box = page.locator(selector).bounding_box()
+        return dict(x=box["x"] + box["width"] / 2, y=box["y"] + box["height"] / 2)
+
+    def touch(kind, *points):
+        session.send("Input.dispatchTouchEvent", {"type": kind, "touchPoints": list(points)})
+
+    page.locator("#menu-toggle").tap()
+    page.locator("#menu-inventory").tap()
+    page.locator("#inventory .rpg-row").filter(has_text="Basic bow").get_by_role("button", name="Equip").tap()
+    wait_for(page, lambda: current()["character"]["equipment"]["left"] == "bow", timeout_ms=10000)
+    page.locator("#resume").tap()
+    page.locator("#touch-draw-zone").wait_for()
+    stick = dict(id=0, **center("#touch-stick"))
+    stick["y"] -= 41
+    touch("touchStart", stick)
+    wait_for(page, lambda: not current()["safe_zone"])
+    touch("touchEnd")
+    wait_for(page, lambda: current()["motion"]["speed"] == 0)
+    zone = dict(id=1, **center("#touch-draw-zone"))
+    look = dict(id=2, **center("#touch-look"))
+    touch("touchStart", zone)
+    wait_for(page, lambda: current()["motion"]["draw"] is not None)
+    yaw = current()["yaw"]
+    touch("touchStart", zone, look)
+    look["x"] += 30
+    touch("touchMove", zone, look)
+    wait_for(page, lambda: abs(current()["yaw"] - yaw) > .05)
+    assert current()["motion"]["draw"]["strength"] > 0
+    touch("touchCancel")
+    wait_for(page, lambda: current()["motion"]["draw"] is None)
+    assert not errors, errors
+    print("PASS: Chrome touch held a bow draw while the look stick turned, then canceled the draw.")
+
+
 def main():
     args = browser_options(__doc__)
     with sync_playwright() as playwright:
@@ -107,6 +168,10 @@ def main():
         witness = browser.new_page(viewport={"width": 1000, "height": 700})
         try:
             run(page, witness, args.url)
+            page.close()
+            witness.close()
+            page = browser.new_page(viewport={"width": 844, "height": 390}, has_touch=True, is_mobile=True)
+            check_touch(page, args.url)
         except Exception:
             page.screenshot(path="target/browser-combat-failure.png")
             raise

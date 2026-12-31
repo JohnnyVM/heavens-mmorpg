@@ -29,24 +29,7 @@ A push, stop or reversal changes the path immediately. Physics solves the remain
 
 ## Client aim and server validation
 
-The client locks the slash height and direction **at attack input**, before preparation. The selected enemy determines height only. The arc stays centered on the player's initial horizontal aim while the player looks or walks elsewhere.
-
-```mermaid
-flowchart TD
-    Aim["Read current view, torso and weapon poses"] --> Enemy{"Visible enemy in front?"}
-    Enemy -->|Yes| Pick["Smallest angle to view center, then nearest distance"]
-    Enemy -->|No| Own["Use the attacker's own torso"]
-    Pick --> Height["Use the selected torso center as target height"]
-    Own --> Height
-    Height --> Reach{"Reachable height along the whole preparation path?"}
-    Reach -->|No| Reject["Client keeps current pose and allows retry"]
-    Reach -->|Yes| Lock["Lock nearest reachable height relative to shoulder and initial horizontal aim"]
-    Lock --> Check{"Server confirms reach from its own poses?"}
-    Check -->|No| Correct["Reject and send confirmed pose to client"]
-    Check -->|Yes| Prepare["Keep client aim and begin preparation"]
-```
-
-The client considers the entire preparation path when choosing the nearest reachable height. The server validates the actor, equipment and requested path using its own confirmed poses and weapon data. If the enemy moves, the server keeps the valid locked aim. Physics determines whether the weapon connects. Future weapons may allow per-tick angle corrections.
+The player selects a direction while preparing the weapon. A release supplies yaw and height. The Heavens server checks reach and equipment and locks the path at commitment. A later change of view steers movement. A target that moves away can escape the strike.
 
 ## Preparation and attack phases
 
@@ -55,7 +38,7 @@ Each weapon definition provides a fixed starting side and default speeds. The ga
 | Motion | Timing |
 | --- | --- |
 | Preparation | Linear speed for the grip and angular speed for the weapon |
-| Outward slash | Angular speed along the attack arc |
+| Outward stroke | Angular speed along the attack arc |
 | Return | Independent angular speed back along the traveled arc |
 | Torso alignment | Normal limited turning speed, independent of weapon preparation |
 
@@ -65,7 +48,7 @@ The grip travels directly from its current position to the starting position rel
 
 The weapon drives the wrist and arm. Its grip determines the wrist pose, and inverse kinematics solves the arm pose. Physics checks the swept space of all moving boxes, including the blade as it rotates.
 
-The torso turns toward the locked direction while the weapon prepares. Whichever finishes first holds its pose. The slash begins only when both are ready.
+The torso turns toward the locked direction while the weapon prepares. Whichever finishes first holds its pose. The strike begins only when both are ready.
 
 ```mermaid
 stateDiagram-v2
@@ -79,7 +62,7 @@ stateDiagram-v2
     Recovering --> Preparing: New attack
 ```
 
-The slash sweeps **120° about the shoulder**, from 60° on the weapon's starting side to 60° on the other side of the locked aim. The arc follows the shoulder's position. The torso stays aligned with the attack through the return.
+A directional cut pivots around the shoulder. A thrust or punch translates the grip forward. Each path follows the moving shoulder. The server supplies the arm pose for the browser to render.
 
 When the outward swing stops, the weapon immediately retraces its arc from the contact point. A swing that travels 75° returns through 75°. With no obstruction, return time is the angle traveled divided by return angular speed. The next attack waits for the weapon to reach its starting pose.
 
@@ -87,7 +70,7 @@ Only preparation can be canceled. Terrain or loss of reach cancels it, and a wea
 
 ## Walking, looking and recovery
 
-Walking remains available during preparation, the slash and the return. Movement follows the current view direction. The camera turns freely. Walking speed stays normal by default, with any slowdown determined by the game engine for the weapon and phase.
+Walking remains available during preparation, the strike and the return. Movement follows the current view direction. The camera turns freely. Leg injuries reduce walking and evade speed.
 
 Physics solves walking, torso rotation, shoulder motion, the arm and the weapon together. If walking causes the weapon to hit a wall during preparation, cancel the attack and solve the remaining movement with the weapon held at its last clear pose. During return or after cancellation, block movement that would force the weapon through terrain. Allow movement away or along the wall wherever the body and weapon fit.
 
@@ -149,7 +132,7 @@ The solver represents the return's starting pose with polynomials evaluated at t
 
 For a new path, the prototype samples the grip and orientation at contact as floating-point values. It uses those values as the new starting pose and solves the next path's contacts exactly from that input. The [two-segment arm solver](../physics/src/arm.rs) calculates the elbow and wrist from each sampled pose and reports unreachable grips.
 
-Every instance uses the box solver for movement, projectiles, lunges and [weapon sweeps](../server/src/world/weapons.rs). Each tick checks one piece of the outward arc against moving skeleton parts, single-body targets, other outward blades and terrain. A stopped blade cannot clash later in the same tick. The return retraces the recorded poses relative to the moving shoulder. The arena accepts a numeric `team` on scripted placements. A teammate stops the weapon without taking damage.
+Every instance uses the box solver for movement, projectiles, lunges and [weapon sweeps](../server/src/world/weapons.rs). Each tick checks one piece of the outward arc against moving skeleton parts, single-body targets, other outward blades and terrain. A stopped blade cannot clash later in the same tick. The return retraces the recorded poses relative to the moving shoulder. The arena accepts a numeric `team` on scripted placements. Different teams are opposing sparring partners from the start. A teammate stops the weapon without taking damage.
 
 Run the same cases natively and in WebAssembly from the repository root with the [README toolchain](../README.md#start-natively-on-windows).
 

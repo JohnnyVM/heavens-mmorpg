@@ -1,5 +1,5 @@
 import * as THREE from 'three/webgpu';
-import type { BowDraw, EntityState, Motion, PhysicsFrame } from './protocol';
+import type { EntityState, Motion, PhysicsFrame } from './protocol';
 import { createAdventurer, cockroachModel, slimeModel, dummyModel, bullseyeModel } from './models';
 import { jointTransforms, type WorldDisplay } from './world-display';
 import { eyeHeight } from './camera';
@@ -19,7 +19,6 @@ export interface Prediction {
     forward: number;
     strafe: number;
     yaw: number;
-    draw: BowDraw | null;
 }
 
 export interface Landmarks {
@@ -76,8 +75,6 @@ export class Actor {
     private chasing = false;
     private attacking = false;
     private lungeTime = 1;
-    private pushTick = -1;
-    private pushTime = 1;
     private previousArm?: Float64Array;
     private impactArm?: Float64Array;
     private armElapsed = 0;
@@ -150,7 +147,6 @@ export class Actor {
             this.restoreMaterials();
             this.body.rotation.set(0, 0, 0);
             this.body.position.y = 0;
-            this.pushTick = -1;
             this.body.scale.setScalar(1);
             this.corpseAge = 0;
         }
@@ -233,16 +229,9 @@ export class Actor {
         const action = state.attack;
         if (action && action.tick !== this.actionTick) {
             this.actionTick = action.tick;
-            if (state.mob && action.kind === 'melee') this.lungeTime = (tick - action.tick) / 10;
+            if (state.mob && action.kind === 'lunge') this.lungeTime = (tick - action.tick) / 10;
         }
-        const push = state.mob?.push;
-        if (push) {
-            this.lungeTime = 1;
-            if (push.tick !== this.pushTick) {
-                this.pushTick = push.tick;
-                this.pushTime = (tick - push.tick) / 10;
-            }
-        }
+        if (state.mob?.interrupted_at != null) this.lungeTime = 1;
         if (state.last_hit_tick === null && this.root.position.distanceTo(this.target) > 8) {
             this.root.position.copy(this.target);
             this.hitTime = this.lungeTime = 1;
@@ -380,7 +369,7 @@ export class Actor {
                 grip.x = .14 + lateral * .92;
                 // A forward thrust crosses the center of the screen. Keep the
                 // grip above the resource bars with the point aimed inward.
-                const thrust = this.frame.blade.label === 'Dagger'
+                const thrust = this.state.combat.direction === 'thrust'
                     ? THREE.MathUtils.clamp(1 - lateral / .18, 0, 1) : 0;
                 grip.x += .25 * thrust;
                 grip.z = -.46 + grip.z * .53;
@@ -461,7 +450,7 @@ export class Actor {
     private predict(input: Prediction, seconds: number) {
         const { forward, strafe, yaw } = input;
         const magnitude = Math.hypot(forward, strafe);
-        const speed = 4.5 * this.state.movement_scale * Math.min(1, magnitude) * (this.state.slowed ? .5 : 1);
+        const speed = 4.5 * this.state.movement_scale * Math.min(1, magnitude);
         const travel = speed * seconds;
         const scale = magnitude ? travel / magnitude : 0;
         this.root.position.copy(this.target);
@@ -470,9 +459,8 @@ export class Actor {
         // Keep the locked attack direction while the shoulder moves.
         this.root.rotation.y = this.frame && this.frame.phase !== 'Ready' ? this.yaw : yaw;
         const motion = this.state.motion;
-        const draw = this.bow && this.state.can_attack ? input.draw : null;
-        this.setTransforms(this.transforms({ ...motion, distance: motion.distance + travel, speed, draw }));
-        if (this.bow) this.drawBow(this.bow, draw?.strength ?? 0);
+        this.setTransforms(this.transforms({ ...motion, distance: motion.distance + travel, speed }));
+        if (this.bow) this.drawBow(this.bow, motion.draw?.strength ?? 0);
     }
 
     animate(dt: number, viewPitch: number | undefined, prediction?: Prediction) {
@@ -490,7 +478,6 @@ export class Actor {
         this.elapsed += dt;
         this.sinceSnapshot = Math.min(tickSeconds, this.sinceSnapshot + dt);
         this.lungeTime += dt;
-        this.pushTime += dt;
         this.hitTime += dt;
         if (!this.joints.length) {
             const blend = this.display.display_blend(dt);
@@ -506,17 +493,7 @@ export class Actor {
             this.pace += (Math.min(1, speed / 3) - this.pace) * (1 - Math.exp(-dt * 10));
             this.stride += dt * (5 + this.pace * 6);
         }
-        // The root already includes the server's displacement. Tip the model
-        // along the incoming push in its local axes, then settle back on its feet.
-        const push = this.state.mob?.push;
-        const recoil = push && this.pushTime < .3 ? Math.sin(Math.PI * this.pushTime / .3) : 0;
-        if (push && recoil) {
-            const [dx, dz] = push.direction;
-            const sin = Math.sin(this.root.rotation.y), cos = Math.cos(this.root.rotation.y);
-            this.body.rotation.x = .48 * recoil * (dx * sin + dz * cos);
-            this.body.rotation.z = .48 * recoil * (dz * sin - dx * cos);
-            this.body.position.y = .16 * recoil;
-        } else if (this.state.mob) {
+        if (this.state.mob) {
             this.body.rotation.set(0, 0, 0);
             this.body.position.y = 0;
         }
@@ -524,11 +501,11 @@ export class Actor {
             const phase = (this.stride / (2 * Math.PI)) % 1;
             const lift = 4 * phase * (1 - phase);
             const hurt = Math.max(0, 1 - this.hitTime / 0.28);
-            const squash = 0.78 + 0.3 * lift - 0.18 * hurt + .2 * recoil;
+            const squash = 0.78 + 0.3 * lift - 0.18 * hurt;
             this.body.scale.set(1 / Math.sqrt(squash), squash, 1 / Math.sqrt(squash));
             const jump = this.lungeTime < .2 ? Math.max(0, 1 - this.lungeTime / .2) * .17
                 : Math.max(0, Math.sin(Math.PI * Math.min(1, (this.lungeTime - .2) / .2))) * .15;
-            if (!recoil) this.body.position.y = this.lungeTime < .4 ? jump : lift * (0.08 + 0.22 * this.pace);
+            this.body.position.y = this.lungeTime < .4 ? jump : lift * (0.08 + 0.22 * this.pace);
             this.core!.rotation.y = this.elapsed * 1.7;
             this.core!.position.y = 0.235 - 0.03 * Math.sin(phase * 2 * Math.PI);
             this.gel.material.emissive.setHex(this.chasing ? 0xff2351 : 0x94104b);
@@ -537,14 +514,16 @@ export class Actor {
         }
 
         if (!this.torso || !this.state.character) {
-            if (recoil) return;
             this.body.rotation.x = Math.max(0, 1 - this.hitTime / 0.3) * -0.07;
             if (this.joints.length && this.lungeTime < .4) {
                 this.body.rotation.x -= .12 * Math.sin(this.lungeTime * Math.PI * 5);
             }
             return;
         }
-        this.prediction = prediction && this.root.visible && !this.state.adventurer?.dialogue ? prediction : undefined;
+        // Evade follows a server-selected direction for two ticks, independent
+        // of subsequent movement input. Predicting ordinary walking would drift.
+        this.prediction = prediction && this.root.visible && !this.state.adventurer?.dialogue &&
+            this.state.combat.phase !== 'evade' ? prediction : undefined;
         if (this.prediction) {
             this.predict(this.prediction, this.sinceSnapshot);
         } else {

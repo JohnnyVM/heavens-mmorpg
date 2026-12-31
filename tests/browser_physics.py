@@ -163,7 +163,12 @@ def issue_orders(command, sample, fighters, fallen, returns):
             returns[npc] = progress
             continue
         returns.pop(npc, None)
-        if actor["frame"]["phase"] != "Ready":
+        # A failed strike returns to preparation. Wait for enough stamina
+        # before committing again so a retry does not restart exhaustion.
+        exhausted = soldier["adventurer"]["last_action"]
+        retry = (actor["frame"]["phase"] == "Preparing" and exhausted
+                 and exhausted["result"] == "exhausted")
+        if actor["frame"]["phase"] != "Ready" and not retry:
             continue
         enemies = [e for e in living if e["alias"].split("-")[0] != alias.split("-")[0]]
         yaw, distance = choose_target(soldier, enemies)
@@ -171,11 +176,13 @@ def issue_orders(command, sample, fighters, fallen, returns):
         reach = {"sword": 1.3, "dagger": 1.1, "mace": 1.2}[weapon]
         if distance > reach:
             command("move", alias=alias, forward=min(1, (distance - 0.9) / 0.45), strafe=0)
-        elif soldier["adventurer"]["cooldown_ticks"] == 0:
+        elif (soldier["adventurer"]["cooldown_ticks"] == 0
+              and soldier["adventurer"]["stamina"] >= {"dagger": 8, "sword": 12, "mace": 16}[weapon]):
             # Step into the strike while circling the opponent.
             side = 1 if npc % 2 == 0 else -1
             command("move", alias=alias, forward=min(0.35, max(0, distance - 0.85)), strafe=side * 0.7)
-            command("attack", alias=alias, kind="melee", slash={"yaw": yaw, "height": 1.2})
+            direction = "thrust" if weapon == "dagger" else "upper_left" if side == 1 else "upper_right"
+            command("melee", alias=alias, action="release", direction=direction, yaw=yaw, height=1.2)
     return None
 
 

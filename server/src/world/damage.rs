@@ -65,13 +65,15 @@ pub struct Damage {
 }
 
 impl Damage {
-    pub fn weapon(item: Option<Gear>, stats: Stats) -> Self {
+    pub fn weapon(item: Option<Gear>, stats: Stats, thrust: bool) -> Self {
         let strength = f64::from(stats.strength.saturating_sub(1));
         let dexterity = f64::from(stats.dexterity.saturating_sub(1));
         let (kind, base, str_scale, dex_scale) = match item {
-            Some(Gear::Dagger) => (DamageType::Slash, 24., 0.8, 0.3),
+            Some(Gear::Dagger) if thrust => (DamageType::Piercing, 24., 0.8, 0.3),
+            Some(Gear::Dagger) => (DamageType::Slash, 18., 0.8, 0.3),
             Some(Gear::Bow) => (DamageType::Piercing, 15., 0.2, 0.9),
             Some(Gear::Longbow) => (DamageType::Piercing, 20., 0.2, 0.9),
+            Some(Gear::Sword) if thrust => (DamageType::Piercing, 26., 1.2, 0.3),
             Some(Gear::Sword) => (DamageType::Slash, 30., 1.2, 0.3),
             Some(Gear::Mace) => (DamageType::Blunt, 22., 1.1, 0.),
             _ => (DamageType::Blunt, 8., 0.5, 0.),
@@ -100,13 +102,24 @@ impl Damage {
         defense: Option<Derived>,
         resistances: Resistances,
         critical: bool,
+        armored: bool,
     ) -> u32 {
         let fixed = defense.map_or(0., |stats| match self.kind {
             DamageType::Piercing | DamageType::Slash | DamageType::Blunt => stats.physical_defense,
             _ => stats.magic_defense,
         });
         let scaled = self.power * if critical { 1.5 } else { 1. };
-        let remaining = (scaled - f64::from(fixed)).max(0.);
+        let protection = if armored {
+            match self.kind {
+                DamageType::Slash => 0.4,
+                DamageType::Piercing => 0.25,
+                DamageType::Blunt => 0.1,
+                _ => 0.,
+            }
+        } else {
+            0.
+        };
+        let remaining = (scaled - f64::from(fixed)).max(0.) * (1. - protection);
         (remaining * f64::from(100 - resistances.percent(self.kind)) / 100.).floor() as u32
     }
 }

@@ -27,11 +27,11 @@ The local operator can issue all commands. A superuser can create, remove, take 
 
 In the superuser terminal, enter `/stats {"strength":4}` to push strength-1 Porings. The command changes only the supplied attributes of your controlled adventurer. Each value must be an integer from 0 to 65535. Press F3 to see the current values.
 
-The [Entity interface](server/src/world/entity.rs) handles movement and aim for every actor. Each type defines its abilities. An NPC can use ranged attacks and gestures. A guard, patrol monster or cockroach can use melee. Both accept the same commands from a script or a user in control.
+The [Entity interface](server/src/world/entity.rs) handles movement and aim for every actor. Each type defines its abilities. An NPC can use ranged attacks and gestures. A guard, patrol monster or cockroach can use a lunge. Both accept the same commands from a script or a user in control.
 
 Login creates a basic novice at the instance spawn and assigns control in the same instance task. Disconnect removes that novice. An operator or superuser must specify exactly one entity ID or local alias for each takeover or release. For example, `/control {"args":"take","id":3}` and `/control {"args":"release","alias":"west"}` target the same guard if its ID is 3. A takeover clears pending input and suspends autonomous behavior. The previous user can watch until control returns. An operator-created adventurer starts under script control. Guards and patrols start with autonomous behavior.
 
-Every instance starts paused at tick zero. `/time` accepts `stop`, `resume` and `advance` with 1–1000 `ticks` while paused. At 10 Hz the [runtime](server/src/runtime.rs) prioritizes due ticks over commands. During a pause, joins, setup changes and control transfers publish new snapshot revisions immediately. Gameplay commands wait for the next tick. Each actor keeps its latest movement, facing, and choice of attack, equipment change or conversation start. A later aim or draw cancels a pending attack. The remaining orders run in arrival order before movement and autonomous behavior.
+Every instance starts paused at tick zero. `/time` accepts `stop`, `resume` and `advance` with 1–1000 `ticks` while paused. At 10 Hz the [runtime](server/src/runtime.rs) prioritizes due ticks over commands. During a pause, joins, setup changes and control transfers publish new snapshot revisions immediately. Gameplay commands wait for the next tick. Each actor keeps its latest movement, facing, and choice of attack, equipment change or conversation start. A strike or shot carries its own aim. Later look updates steer movement while the committed path stays locked. The remaining orders run in arrival order before movement and autonomous behavior.
 
 ## Scripted encounters
 
@@ -66,13 +66,13 @@ Movement uses the [actor's body dimensions](combat.md#bodies-and-movement). Each
 
 ## Combat and gestures
 
-The [combat rules](combat.md) list weapon reach, control zones, attack timing, damage, knockback, resources and projectile lifetimes.
+The [combat rules](combat.md) list weapon reach, defense, attack timing, damage, knockback, resources and projectile lifetimes.
 
-The server checks cooldown, plaza protection and resources before spending the cost. Safe areas permit healing. The training yard also permits attacks against practice targets. Accepted abilities share a cooldown, including misses. The base is six ticks. Agility shortens physical cooldowns and Dexterity shortens spell cooldowns. Stamina and mana recover from the ready tick. Adventurers recover one HP every ten seconds while wounded.
+The server checks cooldown, plaza protection and resources before spending the cost. Safe areas permit healing. The training yard also permits attacks against practice targets. Agility shortens weapon recovery and Dexterity shortens spell cooldowns. Exhaustion stops stamina recovery for six ticks. Mana recovers independently. Adventurers recover one HP every ten seconds while wounded.
 
-The server resolves melee and projectiles after movement, then advances monster lunges. The browser recognizes gestures, records the spell draw's start and duration, and cancels draws after three seconds. The server checks movement when a spell is cast.
+The server resolves melee and projectiles after movement, then advances monster lunges. The browser recognizes gestures, records the spell draw's start and duration, and cancels spell gestures after three seconds. The server checks movement when a spell is cast.
 
-The [damage calculation](server/src/world/damage.rs) applies weapon scaling and critical hits, subtracts fixed defense, then applies resistance and rounds down. A hit can deal zero damage. Practice targets report damage without losing HP or awarding XP.
+The [damage calculation](server/src/world/damage.rs) applies weapon scaling and rear spell criticals, subtracts fixed defense, then applies part armor and resistance before rounding down. A hit can deal zero damage. Practice targets report damage without losing HP or awarding XP.
 
 The last hit awards XP and gold. Living party members in the same instance within 20 metres share both, with the remainder going to the killer. Each level grants three points. Players can spend them and choose a class from level 5 in the safe plaza. The cap is level 10. An operator can grant equipment with `/grant {"world":"live","instance":"village","alias":"novice-9","item":"sword"}`.
 

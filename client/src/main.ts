@@ -9,7 +9,7 @@ import { Connection } from './network';
 import { RpgMenu, attributes, gearNames } from './rpg';
 import type { Choice, Dialogue, EntityState, Role, ServerMessage, Snapshot } from './protocol';
 import { WorldRenderer } from './rendering';
-import { strikeHeight } from './physics';
+import { CombatAim } from './physics';
 
 function element<T extends HTMLElement>(id: string): T {
     const result = document.getElementById(id);
@@ -36,6 +36,10 @@ async function main(): Promise<void> {
     const controls = element('controls');
     const cameraButton = element<HTMLButtonElement>('camera');
     const aimGuide = element('aim-guide');
+    const weaponCue = element('weapon-cue');
+    const incomingCue = element('incoming-cue');
+    const focusMarker = element('focus-marker');
+    const aim = new CombatAim();
     const attackEffect = element('attack-effect');
     const combatStatus = element('combat-status');
     let attackTick = -1;
@@ -114,18 +118,15 @@ async function main(): Promise<void> {
         peak.classList.toggle('over-budget', peaks[key] >= 100);
     }
     let showBoxes = true;
-    const input = new Input(world.renderer.domElement, toggleCamera,
-        element<HTMLCanvasElement>('gesture'), action => {
-            const snapshot = snapshots.snapshot;
-            if (!snapshot) return;
-            const physics = snapshot.physics ?? snapshot.debug?.physics;
-            const id = snapshot.controlled_id;
-            const height = physics && id != null && action.type === 'attack' && (action.kind === 'melee' || action.kind === 'heavy_strike')
-                ? strikeHeight(physics, id, action.yaw, input.pitch) : undefined;
-            connection?.act(action, height);
-        }, {
+    const input: Input = new Input(world.renderer.domElement, toggleCamera,
+        element<HTMLCanvasElement>('gesture'), action => connection?.act(action), {
             stick: element('touch-stick'), thumb: element('touch-thumb'),
             look: element('touch-look'), lookThumb: element('touch-look-thumb'), drawZone: element('touch-draw-zone'),
+            guard: element('touch-guard'), thrust: element('touch-thrust'), evade: element('touch-evade'),
+            spell: element('touch-spell'),
+        }, () => aim.height(input), (action, point) => {
+            if (action === 'clear') aim.clear();
+            else aim.select(cameras.camera, point);
         });
     const cameras = new CameraManager(input, world.map);
     world.attachCamera(cameras.camera);
@@ -161,18 +162,17 @@ async function main(): Promise<void> {
         const snapshot = snapshots.snapshot;
         cameraButton.hidden = role !== 'superuser' || !snapshot;
         cameraButton.textContent = cameras.mode === 'third_person' ? 'First person (C)' : 'Third person (C)';
-        aimGuide.hidden = !input.drawing || snapshot?.controlled_id == null || role === 'observer' ||
-            cameras.mode !== 'first_person' || !dialogue.hidden || !hud.hidden;
         const player = snapshot?.entities.find(entity => entity.id === snapshot?.controlled_id);
         prompt.hidden = !player?.adventurer?.can_talk || !dialogue.hidden || !terminal.hidden ||
-            (role === 'player' && !hud.hidden) || input.drawing;
+            (role === 'player' && !hud.hidden) || input.drawing || input.drawingBow || input.preparing;
         controls.textContent = role === 'player' && touchDevice.matches
-            ? 'Use the left joystick to move and the right joystick to look. Draw in the gray area, or tap it to attack with a melee weapon.'
+            ? 'Move and look with the sticks. Tap or swipe the attack zone to strike. Select Spell to draw a gesture. Hold the zone to draw a bow and aim with the right stick.'
             : role === 'observer'
             ? 'WASD fly · Q/E down/up · Shift boost · Click scene to lock mouse, or drag to look · Esc unlock'
             : 'WASD move · Click to lock mouse or drag to look · Esc menu · E talk\n' +
-              'F or left click · Melee   I · Inventory\\n' +
-              'Hold right click to draw a spell or aim a bow. Release to use.';
+              'Hold left click and move to select a cut. Release to strike. Use Space without mouse lock.\n' +
+              'R thrust · Q guard · Shift + side or back evade · Tab focus · I inventory\n' +
+              'Hold right click to draw a spell or bow. Release to use. R cancels a bow draw.';
         if (role === 'superuser') controls.textContent += '\nC switch camera · ~ console';
     }
     function releaseInput(): void {
@@ -270,12 +270,8 @@ async function main(): Promise<void> {
             bodyHealth.style.setProperty('--hp', 100 * player.hp / player.max_hp + '%');
             bodyHealth.setAttribute('aria-label', player.hp + ' of ' + player.max_hp + ' HP');
         }
-        input.setCombatState(
-            controlled && player.hp > 0 && !player.character?.change,
-            controlled && (player.character?.equipment.left === 'bow' || player.character?.equipment.left === 'longbow'),
-            controlled && [player.character?.equipment.left, player.character?.equipment.right]
-                .some(item => item === 'dagger' || item === 'sword' || item === 'mace'),
-        );
+        input.setCombatState(controlled && player.hp > 0 && !player.character?.change, player);
+        if (controlled) aim.apply(frame, player);
         if (controlled) rpg.update(player, frame);
         else rpg.clear();
         inviter = controlled ? status?.invitation ?? null : null;
@@ -309,7 +305,7 @@ async function main(): Promise<void> {
                     (last.result === 'healed' ? ' · +' + last.amount + ' HP' : '')
             : '';
         feedback.textContent = player.hp === 0 ? `Respawning in ${Math.ceil(player.respawn_ticks / 10)}s`
-            : input.drawing ? input.bow ? 'Draw a line · Release to fire' : 'Draw a gesture · Release to use' : result;
+            : input.drawing ? 'Draw a gesture · Release to use' : result;
         if (last?.action === 'talk' && frame.tick - last.tick < 25) {
             if (last.result === 'party_unavailable') feedback.textContent = 'Party full or player already grouped.';
             if (last.result === 'busy') feedback.textContent = 'Already in conversation.';
@@ -327,17 +323,16 @@ async function main(): Promise<void> {
         }
         if (status?.dialogue) feedback.textContent = '';
         if (!controlled && role !== 'observer') feedback.textContent = 'Another controller has taken over this NPC.';
-        combatStatus.hidden = !controlled || !(player.in_combat || player.slowed);
-        const statusText = player.slowed ? 'In combat · Slowed' : 'In combat';
+        combatStatus.hidden = !controlled || !player.in_combat;
+        const statusText = 'In combat';
         if (combatStatus.textContent !== statusText) combatStatus.textContent = statusText;
         const attack = player.attack;
         if (controlled && attack && frame.tick - attack.tick < 3 && attack.tick !== attackTick) {
             attackTick = attack.tick;
-            const weapon = player.character?.equipment.right;
+            const direction = player.combat.direction;
             const effect = attack.kind === 'melee'
-                ? weapon === 'sword' || weapon === 'mace' ? 'overhead' : 'thrust'
-                : attack.kind === 'heavy_strike' ? 'slash'
-                : attack.kind === 'ranged' || attack.kind === 'double_shot' ? 'arrow' : attack.kind;
+                ? direction === 'overhead' ? 'overhead' : direction === 'thrust' || direction === 'punch' ? 'thrust' : 'slash'
+                : attack.kind === 'ranged' ? 'arrow' : attack.kind;
             attackEffect.dataset.kind = effect;
             attackEffect.getAnimations().forEach(animation => animation.cancel());
             attackEffect.animate([
@@ -347,6 +342,38 @@ async function main(): Promise<void> {
             ], { duration: 270, easing: 'ease-out' });
         }
     }
+    const directions = {
+        overhead: '↓', upper_left: '↘', upper_right: '↙', lower_left: '↗', lower_right: '↖',
+        thrust: '↑', punch: '↑',
+    };
+
+    function updateWeaponCues(frame: Snapshot | null, dt: number): number {
+        const player = frame?.entities.find(e => e.id === frame.controlled_id);
+        if (!frame || !player?.hp || !dialogue.hidden || !terminal.hidden || !hud.hidden) {
+            aimGuide.hidden = weaponCue.hidden = incomingCue.hidden = focusMarker.hidden = true;
+            return 0;
+        }
+        const { combat, motion } = player;
+        if (!input.preparing && !input.drawing && !input.drawingBow && combat.phase !== 'swing' && combat.phase !== 'return') {
+            aim.follow(input, dt);
+        }
+        const draw = input.drawingBow ? motion.draw : null;
+        aimGuide.hidden = cameras.mode !== 'first_person' || !(input.drawing || (player.training && input.drawingBow));
+        const direction = input.preparing ? input.direction : combat.phase === 'preparing' ? combat.direction : null;
+        const cue = input.drawingBow ? Math.round((draw?.strength ?? 0) * 100) + '%'
+            : direction ? directions[direction] + ' ' + direction.replace('_', ' ')
+            : combat.riposte_until > frame.tick ? 'Riposte' : combat.phase === 'guard' ? 'Guard' : '';
+        weaponCue.hidden = !cue;
+        if (weaponCue.textContent !== cue) weaponCue.textContent = cue;
+        const incoming = !input.bow && player.can_attack ? aim.incoming(input, frame.tick) : undefined;
+        incomingCue.hidden = !incoming?.combat.direction;
+        if (incoming?.combat.direction) {
+            const text = 'Block ' + directions[incoming.combat.direction];
+            if (incomingCue.textContent !== text) incomingCue.textContent = text;
+        }
+        return draw?.strength ?? 0;
+    }
+
     function toggleCamera(): void {
         if (role !== 'superuser' || !snapshots.snapshot) return;
         cameras.toggle();
@@ -358,8 +385,9 @@ async function main(): Promise<void> {
     }
     function resetControl(actor: string | null, angle: number): void {
         cameras.shake(false);
-        for (const effect of [damageFlash, rearHit]) effect.getAnimations().forEach(animation => animation.cancel());
+        for (const effect of [damageFlash, rearHit, meters[2]]) effect.getAnimations().forEach(animation => animation.cancel());
         input.reset(angle);
+        weaponCue.hidden = incomingCue.hidden = focusMarker.hidden = aimGuide.hidden = true;
         input.setCombatState(false);
         connection?.resetInput(actor, angle);
         rpg.clear();
@@ -443,6 +471,20 @@ async function main(): Promise<void> {
             input.focus();
         }
         updateDamage(message, previous);
+        if (player && message.controlled_id === player.id && previous?.controlled_id === player.id) {
+            const prior = previous.entities.find(e => e.id === player.id)?.combat.exhaustion_count ?? 0;
+            const failures = player.combat.exhaustion_count - prior;
+            if (failures > 0) {
+                input.exhausted(player);
+                const stamina = meters[2];
+                stamina.getAnimations().forEach(animation => animation.cancel());
+                stamina.animate([
+                    { background: 'transparent', boxShadow: 'none' },
+                    { background: '#ffcb67', boxShadow: '0 0 12px 3px #ffae46' },
+                    { background: 'transparent', boxShadow: 'none' },
+                ], { duration: 220, iterations: failures });
+            }
+        }
         if (physics && role === 'observer') {
             observerStats.hidden = false;
             playerStats.hidden = true;
@@ -665,18 +707,18 @@ async function main(): Promise<void> {
         }
         if (!snapshots.joined || snapshot) {
             input.update(dt);
-            aimGuide.hidden = !input.drawing || cameras.mode !== 'first_person';
-            const draw = input.bowDraw;
+            const strength = updateWeaponCues(snapshot, dt);
             world.update(dt, control.viewedId, cameras.mode === 'first_person' ? input.pitch : undefined, {
-                forward: input.forward, strafe: input.strafe, yaw: input.yaw, draw,
+                forward: input.forward, strafe: input.strafe, yaw: input.yaw,
             });
             cameras.update(dt, world.position(control.viewedId));
-            const drawing = draw && snapshot?.entities.some(entity =>
-                entity.id === snapshot?.controlled_id && entity.can_attack);
-            audio.update(cameras.camera, snapshot, lastSnapshotTime, drawing ? draw.strength : 0);
+            audio.update(cameras.camera, snapshot, lastSnapshotTime, strength);
         }
         try {
             world.renderDamage(cameras.camera);
+            if (snapshot?.controlled_id != null && hud.hidden && terminal.hidden && dialogue.hidden) {
+                aim.marker(cameras.camera, focusMarker);
+            }
             world.renderer.render(world.scene, cameras.camera);
         } catch (error) {
             renderFailed = true;
@@ -698,7 +740,8 @@ async function main(): Promise<void> {
     });
     window.setInterval(() => {
         if (dialogue.hidden && snapshots.snapshot?.controlled_id != null) {
-            connection?.move(input.forward, input.strafe, input.yaw, input.bowDraw);
+            input.refresh();
+            connection?.move(input.forward, input.strafe, input.yaw);
         }
     }, 50);
     status.textContent = 'WebGPU ready. Choose a session.';

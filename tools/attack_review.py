@@ -46,7 +46,7 @@ def capture_script():
     ], cwd=ROOT / "client")
 
 
-def encounter(server, page, weapon, target, distance, height, title, spacing=1.6, slash=False):
+def encounter(server, page, weapon, target, distance, height, title, spacing=1.6, direction=None):
     def issue(name, **args):
         return command(server, name, **args)
 
@@ -56,8 +56,7 @@ def encounter(server, page, weapon, target, distance, height, title, spacing=1.6
 
     ranged = weapon == "Bow"
     x, z = -2, 5.2
-    attacker = issue("create", alias="Player", item="adventurer", position=[x, z],
-                     stats={"luck": 100})["id"]
+    attacker = issue("create", alias="Player", item="adventurer", position=[x, z])["id"]
     if weapon in ("Mace", "Sword"):
         issue("grant", alias="Player", item=weapon.lower())
     if weapon != "Dagger":
@@ -76,15 +75,14 @@ def encounter(server, page, weapon, target, distance, height, title, spacing=1.6
     if ranged:
         pitch += .5 * 9.81 * distance / 20**2
     snapshots = [advance()]
-    for strength in (.2, .4, .6, .8, 1) if ranged else ():
-        data = {"strength": strength, "offset": 0, "pitch": pitch}
-        issue("draw", alias="Player", angle=0, **data)
-        snapshots.append(advance())
     if ranged:
-        issue("attack", alias="Player", kind="ranged", data=data)
+        issue("bow", alias="Player", action="start", yaw=0, pitch=pitch)
+        for _ in range(10):
+            snapshots.append(advance())
+        issue("bow", alias="Player", action="release", yaw=0, pitch=pitch)
     else:
-        aim = {"yaw": 0, "height": height}
-        issue("attack", alias="Player", kind="melee", **({"slash": aim} if slash else {"aim": aim}))
+        direction = direction or ("thrust" if weapon == "Dagger" else "overhead")
+        issue("melee", alias="Player", action="release", direction=direction, yaw=0, height=height)
     for _ in range(13 if ranged else 17):
         snapshots.append(advance())
     for name in ["Player", *TARGETS]:
@@ -159,7 +157,7 @@ def generate(binary, output):
                     clips.append(encounter(server, page, weapon, "Poring", 4.2, 1.35, "High shot"))
                 else:
                     clips.append(encounter(server, page, weapon, "Poring", 1, .25, "Crowded swing", 1.05))
-                    clips.append(encounter(server, page, weapon, "Poring", 1, .25, "Crowded slash", 1.05, slash=True))
+                    clips.append(encounter(server, page, weapon, "Poring", 1, .25, "Crowded diagonal cut", 1.05, direction="upper_left"))
                     clips.append(encounter(server, page, weapon, "Human", 1.85, 1.2, "Out of reach"))
             clips.append(encounter(server, page, "Dagger", "Poring", .9, .25, "Poring"))
             clips.append(encounter(server, page, "Dagger", "Human", .95, 1.2, "Human"))

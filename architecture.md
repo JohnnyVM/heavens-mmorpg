@@ -57,7 +57,7 @@ Entity IDs and parties span a world. Each session receives snapshots of its curr
 
 The current encounter values are provisional. The following decisions remain open.
 
-- Further skill progression, directional melee and class balance.
+- Further skill progression, weapon proficiency and class balance.
 - Gesture sampling, recognition tolerances and accessibility, spell selection, failure effects, costs and balance.
 - Monster threat, cooperation and encounter balance.
 - Loot contention and pickup, professions, recipes, trading, repairs and death penalties.
