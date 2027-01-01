@@ -885,17 +885,17 @@ mod tests {
         }
     }
 
-    fn equip_dagger(world: &mut Instance, id: u32) {
-        world.act(id, Input::Equip(rpg::Gear::Dagger, true));
-        advance(world, 40);
-    }
-
-    fn melee_encounter(position: [f32; 2]) -> (Instance, u32) {
-        let mut world = village();
-        let id = world.login().unwrap();
-        equip_dagger(&mut world, id);
-        world.entities.get_mut(&id).unwrap().body_mut().position = position;
-        (world, id)
+    fn equip(world: &mut Instance, id: u32, item: rpg::Gear) {
+        world
+            .entities
+            .get_mut(&id)
+            .unwrap()
+            .body_mut()
+            .character
+            .as_mut()
+            .unwrap()
+            .equipment
+            .equip(item);
     }
 
     fn thrust(yaw: f32, height: f32) -> Input {
@@ -920,6 +920,75 @@ mod tests {
         advance(world, 5);
         world.act(id, Input::Bow(command::Bow::Aim { yaw: 0., pitch: 0. }));
         advance(world, 5);
+    }
+
+    #[test]
+    fn novice_starts_with_a_dagger_and_swaps_to_a_bow_in_twenty_ticks() {
+        let (mut world, id) = encounter([-20., 4.]);
+        world.entities.retain(|&other, _| other == id);
+        let character = world.entities[&id].body().character.as_ref().unwrap();
+        assert_eq!(character.equipment.right, Some(rpg::Gear::Dagger));
+        assert_eq!(character.equipment.left, None);
+        assert!(character.change.is_none());
+        assert!(character.inventory.contains(&rpg::Gear::Book));
+        assert!(character.inventory.contains(&rpg::Gear::Bow));
+
+        world.act(id, Input::Equip(rpg::Gear::Bow, true));
+        advance(&mut world, 5);
+        let body = world.entities[&id].body();
+        assert_eq!(body.motion().gear, -0.5);
+        let character = body.character.as_ref().unwrap();
+        assert_eq!(character.equipment.right, Some(rpg::Gear::Dagger));
+        assert_eq!(character.change.as_ref().unwrap().total, 20);
+        advance(&mut world, 5);
+        let body = world.entities[&id].body();
+        assert_eq!(body.motion().gear, -1.);
+        let equipment = body.character.as_ref().unwrap().equipment;
+        assert_eq!((equipment.left, equipment.right), (None, None));
+
+        world.act(id, Input::Bow(command::Bow::Start { yaw: 0., pitch: 0. }));
+        advance(&mut world, 5);
+        assert!(world.entities[&id].body().draw.is_none());
+        assert_eq!(world.entities[&id].body().motion().gear, 0.5);
+        advance(&mut world, 4);
+        let character = world.entities[&id].body().character.as_ref().unwrap();
+        assert_eq!(character.change.as_ref().unwrap().remaining, 1);
+        assert_eq!(character.equipment.right, None);
+        world.step();
+        let body = world.entities[&id].body();
+        assert_eq!(body.motion().gear, 0.);
+        let character = body.character.as_ref().unwrap();
+        assert!(character.change.is_none());
+        assert_eq!(character.equipment.left, Some(rpg::Gear::Bow));
+        assert_eq!(character.equipment.right, Some(rpg::Gear::Bow));
+        draw(&mut world, id);
+        world.step();
+        assert!(world.entities[&id].body().draw.is_some());
+    }
+
+    #[test]
+    fn equipping_and_unequipping_each_take_ten_ticks() {
+        let mut character = rpg::Character::new(1);
+        assert!(character.switch(rpg::Gear::Dagger, false));
+        for _ in 0..9 {
+            character.advance();
+        }
+        assert_eq!(character.equipment.right, Some(rpg::Gear::Dagger));
+        assert_eq!(character.change.as_ref().unwrap().remaining, 1);
+        character.advance();
+        assert!(character.change.is_none());
+        assert_eq!(character.equipment.right, None);
+
+        assert!(character.switch(rpg::Gear::Book, true));
+        for _ in 0..9 {
+            character.advance();
+        }
+        assert_eq!(character.equipment.right, None);
+        assert_eq!(character.change.as_ref().unwrap().remaining, 1);
+        character.advance();
+        assert!(character.change.is_none());
+        assert_eq!(character.equipment.left, Some(rpg::Gear::Book));
+        assert_eq!(character.equipment.right, Some(rpg::Gear::Book));
     }
 
     #[test]
@@ -952,8 +1021,7 @@ mod tests {
             .character
             .as_mut()
             .unwrap();
-        character.equipment.left = Some(rpg::Gear::Bow);
-        character.equipment.right = Some(rpg::Gear::Bow);
+        character.equipment.equip(rpg::Gear::Bow);
         let send = |world: &mut Instance, line: &str| {
             let command = Command::parse(line, crate::command::Privilege::Guest).unwrap();
             world.execute(command, Controller::User(id), true)
@@ -1027,7 +1095,6 @@ mod tests {
         let (mut world, attacker) = encounter([-20., 4.]);
         world.entities.retain(|&id, _| id == attacker);
         let target = world.login().unwrap();
-        world.act(target, Input::Equip(rpg::Gear::Dagger, true));
         let defender = world.entities.get_mut(&target).unwrap().body_mut();
         defender.position = [-20., 0.];
         defender.yaw = std::f32::consts::PI;
@@ -1039,7 +1106,7 @@ mod tests {
         world
             .execute(equip, Controller::User(attacker), true)
             .unwrap();
-        advance(&mut world, 40);
+        advance(&mut world, 20);
         full_draw(&mut world, attacker);
         let fire = Command::parse(
             r#"/bow {"action":"release","yaw":0,"pitch":0}"#,
@@ -1083,8 +1150,7 @@ mod tests {
         let body = world.entities.get_mut(&attacker).unwrap().body_mut();
         let character = body.character.as_mut().unwrap();
         character.class = rpg::Class::Archer;
-        character.equipment.left = Some(rpg::Gear::Bow);
-        character.equipment.right = Some(rpg::Gear::Bow);
+        character.equipment.equip(rpg::Gear::Bow);
         full_draw(&mut world, attacker);
         let command = Command::parse(
             r#"/bow {"action":"release","yaw":0,"pitch":0}"#,
@@ -1110,7 +1176,7 @@ mod tests {
 
     #[test]
     fn absorbed_thrust_keeps_its_damage_type_without_inflicting_damage() {
-        let (mut world, attacker) = melee_encounter([-20., 1.]);
+        let (mut world, attacker) = encounter([-20., 1.]);
         world.entities.retain(|&id, _| id == attacker);
         let target = world.login().unwrap();
         let victim = world.entities.get_mut(&target).unwrap().body_mut();
@@ -1141,6 +1207,7 @@ mod tests {
 
     fn bolt_encounter() -> (Instance, u32, u32) {
         let (mut world, attacker) = encounter([-20., 7.8]);
+        equip(&mut world, attacker, rpg::Gear::Book);
         world.entities.retain(|&id, _| id == attacker);
         let target = world.login().unwrap();
         world.entities.get_mut(&target).unwrap().body_mut().position = [-20., 3.8];
@@ -1211,6 +1278,7 @@ mod tests {
     #[test]
     fn projectile_stops_on_protected_adventurer() {
         let (mut world, attacker) = encounter([-20., 7.]);
+        equip(&mut world, attacker, rpg::Gear::Book);
         world.entities.retain(|&id, _| id == attacker);
         world.entities.get_mut(&attacker).unwrap().body_mut().yaw = std::f32::consts::PI;
         let target = world.login().unwrap();
@@ -1243,19 +1311,11 @@ mod tests {
         let height_after_three_ticks = |bow: bool| {
             let (mut world, attacker) = encounter([-20., 4.]);
             world.entities.retain(|&id, _| id == attacker);
-            if bow {
-                let equipment = &mut world
-                    .entities
-                    .get_mut(&attacker)
-                    .unwrap()
-                    .body_mut()
-                    .character
-                    .as_mut()
-                    .unwrap()
-                    .equipment;
-                equipment.left = Some(rpg::Gear::Bow);
-                equipment.right = Some(rpg::Gear::Bow);
-            }
+            equip(
+                &mut world,
+                attacker,
+                if bow { rpg::Gear::Bow } else { rpg::Gear::Book },
+            );
             let line = if bow {
                 full_draw(&mut world, attacker);
                 r#"/bow {"action":"release","yaw":0,"pitch":0}"#
@@ -1276,6 +1336,7 @@ mod tests {
     #[test]
     fn greater_mend_heals_an_aimed_party_member() {
         let (mut world, healer) = encounter([-20., 4.]);
+        equip(&mut world, healer, rpg::Gear::Book);
         world.entities.retain(|&id, _| id == healer);
         let recipient = world.login().unwrap();
         let target = world.entities.get_mut(&recipient).unwrap().body_mut();
@@ -1320,8 +1381,7 @@ mod tests {
         body.position = [6., 16.];
         let character = body.character.as_mut().unwrap();
         character.class = rpg::Class::Archer;
-        character.equipment.left = Some(rpg::Gear::Bow);
-        character.equipment.right = Some(rpg::Gear::Bow);
+        character.equipment.equip(rpg::Gear::Bow);
         full_draw(&mut world, attacker);
         let command = Command::parse(
             r#"/bow {"action":"release","yaw":0,"pitch":0}"#,
@@ -1425,7 +1485,7 @@ mod tests {
 
     #[test]
     fn dagger_misses_beyond_reach_and_keeps_locked_aim() {
-        let (mut world, attacker) = melee_encounter([-20., -2.]);
+        let (mut world, attacker) = encounter([-20., -2.]);
         world.entities.retain(|&id, _| id == attacker);
         let target = world.login().unwrap();
         let other = world.login().unwrap();
@@ -1448,7 +1508,7 @@ mod tests {
 
     #[test]
     fn melee_does_not_push_a_target_at_the_map_edge() {
-        let (mut world, attacker) = melee_encounter([-29., -5.]);
+        let (mut world, attacker) = encounter([-29., -5.]);
         world.entities.retain(|&id, _| id == attacker);
         let target = world.login().unwrap();
         world.entities.get_mut(&target).unwrap().body_mut().position = [-29.7, -5.];
@@ -1469,7 +1529,7 @@ mod tests {
 
     #[test]
     fn melee_does_not_push_monsters_into_safe_zones() {
-        let (mut world, attacker) = melee_encounter([-20., 7.2]);
+        let (mut world, attacker) = encounter([-20., 7.2]);
         world.entities.retain(|&id, _| id == attacker);
         let guard = world
             .create(
@@ -1494,10 +1554,9 @@ mod tests {
 
     #[test]
     fn earlier_lethal_contact_cancels_the_other_swing() {
-        let (mut world, first) = melee_encounter([-20., -1.]);
+        let (mut world, first) = encounter([-20., -1.]);
         world.entities.retain(|&id, _| id == first);
         let second = world.login().unwrap();
-        equip_dagger(&mut world, second);
         world.entities.get_mut(&second).unwrap().body_mut().position = [-20., -2.];
         for (id, yaw) in [(first, 0.), (second, std::f32::consts::PI)] {
             world
@@ -1526,7 +1585,7 @@ mod tests {
 
     #[test]
     fn equipped_dagger_reaches_a_cockroach_in_front() {
-        let (mut world, attacker) = melee_encounter([-20., -1.]);
+        let (mut world, attacker) = encounter([-20., -1.]);
         world.entities.retain(|&id, _| id == attacker);
         let roach = world
             .create(
@@ -1555,7 +1614,7 @@ mod tests {
 
     #[test]
     fn melee_can_damage_another_adventurer_without_awarding_xp() {
-        let (mut world, attacker) = melee_encounter([-20., 1.]);
+        let (mut world, attacker) = encounter([-20., 1.]);
         let target = world.login().unwrap();
         world.entities.get_mut(&target).unwrap().body_mut().position = [-20., 0.];
         world
@@ -1592,7 +1651,7 @@ mod tests {
 
     #[test]
     fn safe_zone_protects_an_adventurer_from_melee() {
-        let (mut world, attacker) = melee_encounter([-20., 7.5]);
+        let (mut world, attacker) = encounter([-20., 7.5]);
         world.entities.get_mut(&attacker).unwrap().body_mut().yaw = std::f32::consts::PI;
         let target = world.login().unwrap();
         world.entities.get_mut(&target).unwrap().body_mut().position = [-20., 8.5];
@@ -1632,7 +1691,7 @@ mod tests {
 
     #[test]
     fn malformed_attack_preserves_a_pending_attack() {
-        let (mut world, id) = melee_encounter([-20., 4.]);
+        let (mut world, id) = encounter([-20., 4.]);
         let user = Controller::User(id);
         let melee = Command::parse(
             r#"/melee {"action":"release","direction":"thrust","yaw":0,"height":0.885}"#,
@@ -1654,9 +1713,8 @@ mod tests {
 
     #[test]
     fn later_facing_preserves_both_locked_attacks() {
-        let (mut world, first) = melee_encounter([-20., 4.]);
+        let (mut world, first) = encounter([-20., 4.]);
         let second = world.login().unwrap();
-        equip_dagger(&mut world, second);
         world.entities.get_mut(&second).unwrap().body_mut().position = [-16., 4.];
         for id in [first, second] {
             let melee = Command::parse(
@@ -1695,6 +1753,7 @@ mod tests {
     #[test]
     fn spell_command_validates_draw_and_records_timing() {
         let (mut world, id) = encounter([-20., 4.]);
+        equip(&mut world, id, rpg::Gear::Book);
         let invalid = Command::parse(
             r#"/attack {"kind":"bolt","data":{"pitch":0,"draw_started_at_ms":42,"draw_ms":3001}}"#,
             crate::command::Privilege::Guest,
@@ -1727,6 +1786,7 @@ mod tests {
     #[test]
     fn level_bolt_passes_over_a_slime() {
         let (mut world, attacker) = encounter([-20., 5.]);
+        equip(&mut world, attacker, rpg::Gear::Book);
         let command = Command::parse(
             r#"/attack {"kind":"bolt","data":{"pitch":0,"draw_started_at_ms":1,"draw_ms":200}}"#,
             crate::command::Privilege::Guest,
@@ -1743,8 +1803,9 @@ mod tests {
 
     #[test]
     fn allies_assist_and_damage_threat_outweighs_proximity() {
-        let (mut world, second) = melee_encounter([-20., 16.]);
+        let (mut world, second) = encounter([-20., 16.]);
         let first = world.login().unwrap();
+        equip(&mut world, first, rpg::Gear::Book);
         world.entities.get_mut(&first).unwrap().body_mut().position = [-20., 5.];
         world
             .entities
@@ -1796,7 +1857,7 @@ mod tests {
 
     #[test]
     fn defeat_locks_actions_and_respawns_both_sides() {
-        let (mut world, id) = melee_encounter([-20., -4.3]);
+        let (mut world, id) = encounter([-20., -4.3]);
         world.entities.remove(&3);
         world.entities.get_mut(&2).unwrap().body_mut().immobilized = true;
         // The guard turns to face the attacker after the first hit.
@@ -1825,7 +1886,6 @@ mod tests {
 
         world.entities.get_mut(&2).unwrap().body_mut().immobilized = false;
         let id = world.login().unwrap();
-        equip_dagger(&mut world, id);
         world.entities.get_mut(&id).unwrap().body_mut().position = [-20., -4.];
         let deadline = world.tick + 180;
         while world.entities[&id].body().combat.health.hp > 0 && world.tick < deadline {
@@ -1844,7 +1904,7 @@ mod tests {
 
     #[test]
     fn failed_execution_drains_stamina_restarts_exhaustion_and_recovers() {
-        let (mut world, id) = melee_encounter([-20., 4.]);
+        let (mut world, id) = encounter([-20., 4.]);
         world.entities.retain(|&other, _| other == id);
         let source = world.entities.get_mut(&id).unwrap().body_mut();
         source.combat.stamina = 7;
@@ -1871,7 +1931,7 @@ mod tests {
 
     #[test]
     fn feint_and_cancel_do_not_spend_stamina_and_release_locks_the_new_direction() {
-        let (mut world, id) = melee_encounter([-20., 4.]);
+        let (mut world, id) = encounter([-20., 4.]);
         world.entities.retain(|&other, _| other == id);
         let prepare = |direction| {
             Input::Melee(command::Melee::Prepare {
@@ -1907,9 +1967,11 @@ mod tests {
         let (mut world, id) = encounter([-20., 4.]);
         world.entities.retain(|&other, _| other == id);
         let body = world.entities.get_mut(&id).unwrap().body_mut();
-        let equipment = &mut body.character.as_mut().unwrap().equipment;
-        equipment.left = Some(rpg::Gear::Longbow);
-        equipment.right = Some(rpg::Gear::Longbow);
+        body.character
+            .as_mut()
+            .unwrap()
+            .equipment
+            .equip(rpg::Gear::Longbow);
         body.combat.stamina = 12;
         full_draw(&mut world, id);
         let body = world.entities[&id].body();
@@ -1927,7 +1989,7 @@ mod tests {
 
     #[test]
     fn malformed_weapon_commands_cannot_replace_valid_orders() {
-        let (mut world, id) = melee_encounter([-20., 4.]);
+        let (mut world, id) = encounter([-20., 4.]);
         let send = |world: &mut Instance, line: &str| {
             Command::parse(line, crate::command::Privilege::Guest)
                 .and_then(|command| world.execute(command, Controller::User(id), true))

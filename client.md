@@ -24,11 +24,12 @@ The [npm scripts](client/package.json) run [build-wasm.mjs](client/scripts/build
 
 The portal serves the browser bundle, map assets, `/portal`, `/ws` and `/health`. [Vite](client/vite.config.ts) proxies those routes during development. The browser requests these paths from the page's origin.
 
-Before enabling the join buttons, `WorldRenderer.create` completes three checks.
+Before enabling the join buttons, the client displays both build versions and loads the entry map.
 
-1. Load `/world-display.wasm` and verify the three display exports.
-2. Obtain a WebGPU adapter in a secure context, initialize Three.js and verify that the active backend is WebGPU.
-3. Read the entry map ID from `/portal`, then fetch the corresponding JSON and GLB. Compare the GLB's embedded map ID and revision with the JSON, then attach the renderer canvas.
+1. Read the client version from `client/package.json` and request [GET /portal](Protocol.md). The response body supplies the entry map ID. The `X-Heavens-Server-Version` header supplies the running Heavens server's Cargo package version, including the leading `v` and any prerelease suffix. A missing header displays **Server Unknown**.
+2. Load `/world-display.wasm` and verify the three display exports.
+3. Obtain a WebGPU adapter in a secure context, initialize Three.js and verify that the active backend is WebGPU.
+4. Fetch the entry map JSON and GLB. Compare the GLB's embedded map ID and revision with the JSON, then attach the renderer canvas.
 
 Startup errors appear in the status panel. A later snapshot with a different map ID or revision closes the connection. Reload the page after reloading the world to fetch the new resources.
 
@@ -40,7 +41,11 @@ Only superusers can open the terminal with `~`. Enter a command such as `/help` 
 
 The browser sends `/move` every 50 ms while moving and sends zero axes on release. Opposing keys cancel each other. A focused canvas accepts WASD even when pointer lock is unavailable. Drag with the left button to look in that case. Blur, visibility changes and pointer-lock changes clear held keys and the local drawing.
 
-Mouse movement changes yaw and pitch. Hold left mouse while locked or Space while unlocked to prepare a melee strike. Move to select direction and release to commit. Q guards, R thrusts and Shift plus a side or back direction evades. Tab cycles visible human opponents within 6 m. Hold Tab to release focus.
+Mouse movement changes yaw and pitch. Hold left mouse while locked or Space while unlocked to prepare a melee strike. On touch, hold and swipe in the attack zone. Both inputs use the [same five direction sectors](combat.md#direction-and-aim). A tap uses the current direction. Release commits the selected direction, yaw and height.
+
+In first person the star appears during preparation and when a melee weapon is ready in the training yard or outside a safe zone. A red point marks the selected cut. The red center indicates a thrust. Hide the star during equipment changes, bow draws, spell gestures and menus. The local selection updates immediately. Use the server's combat state and hit records for the outcome.
+
+Hold Q to guard, press R to thrust and use Left Shift with a side or back direction to evade. Tap Tab to cycle visible adventurers within 6 m. Hold Tab for 300 ms to release focus. On touch, tap an adventurer to focus and tap again to release.
 
 Holding right mouse with a bow starts a timed draw. The client sends live aim while held. Release fires and R cancels. On touch, the drawing area and look stick accept separate pointers. With a book or wand, trace a spell gesture while standing still. The client recognizes the stroke and sends the attack with its aim and spell draw timing. Spell gestures expire after three seconds.
 

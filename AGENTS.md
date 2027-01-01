@@ -2,7 +2,9 @@
 
 Heavens is a browser-based first-person fantasy MMORPG. Read [architecture.md](architecture.md) and [README.md](README.md) before changing the project. Consult the relevant [server](server.md), [client](client.md) and [protocol](Protocol.md) guides.
 
-For the physics and combat redesign, read [docs/physics.md](docs/physics.md) before changing movement, collision, attack timing or client prediction. It records the agreed design, open solver questions and future work.
+Before changing combat, read [combat.md](combat.md) for the current rules and [verification cases](combat.md#verification). This includes changes to controls, weapon indicators, equipment, stamina, movement, collision and prediction. Check the rules against the [protocol](Protocol.md) when changing commands or snapshots. Update the combat guide when approved behavior changes.
+
+Read [docs/physics.md](docs/physics.md) before changing movement, collision, attack timing or client prediction. It records the redesign, open solver questions and future work.
 
 `server/` contains the Heavens server, which owns simulation and networking. `client/` contains the browser client and `world-display/` provides its WebAssembly transforms. `resources/maps/` holds shared assets. `tests/` and `tools/` contain validation and asset tooling.
 

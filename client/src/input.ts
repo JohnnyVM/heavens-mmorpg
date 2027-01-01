@@ -170,8 +170,8 @@ export class Input {
         this.touch.guard.hidden = !this.canGuard;
         this.touch.evade.hidden = !this.canEvade;
         this.touch.thrust.hidden = !canStrike || !this.canThrust;
-        this.touch.spell.hidden = !canCast;
-        if (!canCast) this.selectSpell(false);
+        this.touch.spell.hidden = !canCast || !canStrike;
+        if (this.touch.spell.hidden) this.selectSpell(false);
         this.touch.drawZone.hidden = !canStrike && !canCast;
         const label = this.bow ? 'Hold to draw bow' : this.spellSelected || !canStrike ? 'Draw a spell' : 'Tap or swipe to strike';
         if (this.touch.drawZone.getAttribute('aria-label') !== label) this.touch.drawZone.setAttribute('aria-label', label);
@@ -180,6 +180,7 @@ export class Input {
     private get canThrust(): boolean { return this.weapon === 'sword' || this.weapon === 'dagger'; }
     private get canGuard(): boolean { return this.canStrike && (this.canThrust || this.weapon === 'mace'); }
     get drawing(): boolean { return this.held === 'spell'; }
+    get meleeDirection(): Direction | null { return this.canGuard && !this.monster ? this.direction : null; }
     get preparing(): boolean { return this.held === 'melee'; }
     get drawingBow(): boolean { return this.held === 'bow'; }
 
@@ -199,7 +200,13 @@ export class Input {
     }
 
     get practiceHint(): string {
-        if (!this.canStrike || this.spellSelected || this.drawing) return '';
+        if (this.drawing || this.spellSelected) return '';
+        if (this.canCast && this.weapon === 'book') {
+            return this.touchEnabled
+                ? 'Stand still and swipe up in the attack zone to cast Bolt. Open Menu → Inventory to equip the dagger or bow.'
+                : 'Stand still and draw upward with right click to cast Bolt. Press I to equip the dagger or bow.';
+        }
+        if (!this.canStrike) return '';
         if (this.bow) {
             return this.touchEnabled
                 ? 'Hold the attack zone to draw. Aim with the right stick and release to shoot.'
@@ -232,9 +239,13 @@ export class Input {
         const [x, y] = this.selection;
         if (Math.hypot(x, y) < 10) return;
         this.selection = [0, 0];
-        const direction = y < -Math.abs(x) ? 'overhead'
-            : x < 0 ? (y > 0 ? 'lower_left' : 'upper_left')
-            : y > 0 ? 'lower_right' : 'upper_right';
+        // The markers sit at 0°, ±60° and ±135° from up. Split the space
+        // between adjacent markers at their angular midpoints.
+        const angle = Math.atan2(Math.abs(x), -y) * 180 / Math.PI;
+        const left = x < 0 || (x === 0 && this.direction === 'lower_left');
+        const direction = angle < 30 ? 'overhead'
+            : angle < 97.5 ? (left ? 'upper_left' : 'upper_right')
+            : left ? 'lower_left' : 'lower_right';
         if (direction === this.direction) return;
         this.direction = direction;
         this.sendMelee('prepare');

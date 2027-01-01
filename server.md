@@ -66,15 +66,15 @@ Movement uses the [actor's body dimensions](combat.md#bodies-and-movement). Each
 
 ## Combat and gestures
 
-The [combat rules](combat.md) list weapon reach, defense, attack timing, damage, knockback, resources and projectile lifetimes.
+The [combat guide](combat.md) defines the action sequence, resource costs, contact rules and [verification cases](combat.md#verification).
 
-The server checks cooldown, plaza protection and resources before spending the cost. Safe areas permit healing. The training yard also permits attacks against practice targets. Agility shortens weapon recovery and Dexterity shortens spell cooldowns. Exhaustion stops stamina recovery for six ticks. Mana recovers independently. Adventurers recover one HP every ten seconds while wounded.
+The server checks eligibility when an action executes. A melee release spends stamina when the strike starts. A bow release spends stamina when the shot fires. A failed payment drains the remaining stamina and starts [exhaustion](combat.md#stamina-and-exhaustion). Mana recovers independently.
 
 The server resolves melee and projectiles after movement, then advances monster lunges. The browser recognizes gestures, records the spell draw's start and duration, and cancels spell gestures after three seconds. The server checks movement when a spell is cast.
 
 The [damage calculation](server/src/world/damage.rs) applies weapon scaling and rear spell criticals, subtracts fixed defense, then applies part armor and resistance before rounding down. A hit can deal zero damage. Practice targets report damage without losing HP or awarding XP.
 
-The last hit awards XP and gold. Living party members in the same instance within 20 metres share both, with the remainder going to the killer. Each level grants three points. Players can spend them and choose a class from level 5 in the safe plaza. The cap is level 10. An operator can grant equipment with `/grant {"world":"live","instance":"village","alias":"novice-9","item":"sword"}`.
+The last hit on a monster awards XP and gold. Living party members in the same instance within 20 metres of the monster share both, with the remainder going to the killer. Each level grants three points. Players can spend them and choose a class from level 5 in the safe plaza. The cap is level 10. An operator can grant equipment with `/grant {"world":"live","instance":"village","alias":"novice-9","item":"sword"}`.
 
 ## Monster decisions
 

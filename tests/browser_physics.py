@@ -91,8 +91,8 @@ def setup(command):
             fighters[npc["id"]] = (alias, weapon)
             if weapon != "dagger":
                 command("grant", alias=alias, item=weapon)
-            command("equip", alias=alias, item=weapon, equip=True)
-    command("time", args="advance", ticks=40)
+                command("equip", alias=alias, item=weapon, equip=True)
+    command("time", args="advance", ticks=20)
     return fighters
 
 

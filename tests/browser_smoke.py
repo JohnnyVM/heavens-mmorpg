@@ -2,6 +2,10 @@
 
 Requires Python Playwright and installed Chrome. No mocked services.
 """
+import json
+from pathlib import Path
+import tomllib
+
 from playwright.sync_api import sync_playwright
 from browser_common import browser_options, launch, start
 from browser_multiplayer import wait_for
@@ -30,7 +34,20 @@ def check_webgpu(page):
 
 
 def run(page, url):
-    messages, player_id = start(page, url)
+    root = Path(__file__).resolve().parents[1]
+    server = tomllib.loads((root / "server/Cargo.toml").read_text(encoding="utf-8"))
+    client = json.loads((root / "client/package.json").read_text(encoding="utf-8"))
+    version = "v" + server["package"]["version"]
+
+    def check_versions():
+        for selector, expected in (("#server-version", version), ("#client-version", "v" + client["version"])):
+            label = page.locator(selector)
+            assert label.is_visible() and label.inner_text() == expected
+
+    with page.expect_response("**/portal") as portal:
+        messages, player_id = start(page, url, before_join=check_versions)
+    assert portal.value.header_value("x-heavens-server-version") == version
+    print("PASS: portal header and displayed server and client builds match their packages.")
     check_webgpu(page)
 
     def current_player():

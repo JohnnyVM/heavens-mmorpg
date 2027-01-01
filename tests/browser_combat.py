@@ -41,13 +41,18 @@ def run(page, witness, url):
         page.keyboard.press("Escape")
         canvas.focus()
 
-    equip("Dagger", "dagger")
+    assert current()["character"]["equipment"] == {"left": None, "right": "dagger", "armor": None}
+    star = page.locator("#attack-star")
+    assert star.is_hidden()
     page.keyboard.down("w")
     try:
         wait_for(page, lambda: current()["position"][2] < 6)
     finally:
         page.keyboard.up("w")
     page.wait_for_timeout(500)
+    star.wait_for()
+    assert star.get_attribute("data-direction") == "thrust"
+    assert star.evaluate("el => getComputedStyle(el, '::before').backgroundColor") == "rgb(255, 56, 56)"
 
     page.keyboard.down("q")
     wait_for(page, lambda: current()["combat"]["phase"] == "guard")
@@ -56,15 +61,34 @@ def run(page, witness, url):
     page.mouse.move(500, 300)
     page.keyboard.down("Space")
     wait_for(page, lambda: current()["combat"]["phase"] == "preparing")
-    page.mouse.move(550, 280)
-    wait_for(page, lambda: current()["combat"]["direction"] == "upper_right")
+    # Follow the five markers in one preparation, changing direction before release.
+    x, y = 500, 300
+    for dx, dy, direction in (
+        (0, -30, "overhead"),
+        (-18, -26, "upper_left"),
+        (-24, 24, "lower_left"),
+        (24, 24, "lower_right"),
+        (18, -26, "upper_right"),
+    ):
+        x += dx
+        y += dy
+        page.mouse.move(x, y)
+        wait_for(page, lambda: current()["combat"]["direction"] == direction)
+        assert star.is_visible() and star.get_attribute("data-direction") == direction
+        selected = star.locator("span").evaluate_all(
+            "points => points.filter(p => getComputedStyle(p).backgroundColor === 'rgb(255, 56, 56)').map(p => p.className)"
+        )
+        assert selected == [direction.replace("_", "-")]
+        assert current()["adventurer"]["stamina"] == 100
     page.keyboard.up("Space")
     wait_for(page, lambda: current()["combat"]["phase"] == "swing")
+    assert current()["combat"]["direction"] == "upper_right"
     wait_for(page, lambda: current()["combat"]["phase"] == "ready")
     assert current()["adventurer"]["stamina"] < 100
-    print("PASS: held guard, directional preparation and release without mouse lock.")
+    print("PASS: held guard, all five cut directions, feints and release without mouse lock.")
 
     equip("Crystal book", "book")
+    assert star.is_hidden()
     # Drag the view down to the slime before drawing the upward Bolt gesture.
     page.mouse.move(500, 280)
     page.mouse.down()
@@ -99,6 +123,7 @@ def run(page, witness, url):
 
     equip("Basic bow", "bow")
     page.wait_for_timeout(300)
+    assert star.is_hidden()
     page.mouse.down(button="right")
     wait_for(page, lambda: (current()["motion"]["draw"] or {}).get("strength", 0) >= 0.5)
     wait_for(witness, lambda: (entity(remote, player)["motion"]["draw"] or {}).get("strength", 0) > 0)
@@ -137,18 +162,56 @@ def check_touch(page, url):
     def touch(kind, *points):
         session.send("Input.dispatchTouchEvent", {"type": kind, "touchPoints": list(points)})
 
-    page.locator("#menu-toggle").tap()
-    page.locator("#menu-inventory").tap()
-    page.locator("#inventory .rpg-row").filter(has_text="Basic bow").get_by_role("button", name="Equip").tap()
-    wait_for(page, lambda: current()["character"]["equipment"]["left"] == "bow", timeout_ms=10000)
-    page.locator("#resume").tap()
-    page.locator("#touch-draw-zone").wait_for()
+    assert current()["character"]["equipment"]["right"] == "dagger"
     stick = dict(id=0, **center("#touch-stick"))
     stick["y"] -= 41
     touch("touchStart", stick)
     wait_for(page, lambda: not current()["safe_zone"])
     touch("touchEnd")
     wait_for(page, lambda: current()["motion"]["speed"] == 0)
+
+    zone = dict(id=1, **center("#touch-draw-zone"))
+    touch("touchStart", zone)
+    wait_for(page, lambda: current()["combat"]["phase"] == "preparing")
+    zone["x"] += 18
+    zone["y"] -= 26
+    touch("touchMove", zone)
+    wait_for(page, lambda: current()["combat"]["direction"] == "upper_right")
+    assert page.locator("#attack-star").get_attribute("data-direction") == "upper_right"
+    assert page.locator("#attack-star .upper-right").evaluate(
+        "el => getComputedStyle(el).backgroundColor"
+    ) == "rgb(255, 56, 56)"
+    touch("touchCancel")
+    wait_for(page, lambda: current()["combat"]["phase"] == "ready")
+    assert current()["adventurer"]["stamina"] == 100
+
+    print("PASS: touch selected an upper-right cut and canceled without spending stamina.")
+    page.locator("#menu-toggle").tap()
+    page.locator("#menu-inventory").tap()
+    bow = page.locator("#inventory .rpg-row").filter(has_text="Basic bow")
+    label = bow.get_by_text("Basic bow", exact=True)
+    for width, height in ((667, 375), (844, 390)):
+        page.set_viewport_size({"width": width, "height": height})
+        label.scroll_into_view_if_needed()
+        assert label.is_visible()
+        # The badge ignores pointer events, so a successful tap can still hide the text.
+        text = label.bounding_box()
+        assert 0 <= text["x"] < text["x"] + text["width"] <= width
+        assert 0 <= text["y"] < text["y"] + text["height"] <= height
+        badge = page.locator("#body-status").bounding_box()
+        if badge:
+            overlap = all(
+                text[axis] < badge[axis] + badge[size] and badge[axis] < text[axis] + text[size]
+                for axis, size in (("x", "width"), ("y", "height"))
+            )
+            assert not overlap, f"Badge covers Basic bow at {width}x{height}"
+        assert page.locator("#combat").is_hidden()
+    bow.get_by_role("button", name="Equip").tap()
+    wait_for(page, lambda: current()["character"]["equipment"]["left"] == "bow", timeout_ms=10000)
+    page.locator("#resume").tap()
+    page.locator("#touch-draw-zone").wait_for()
+    assert page.locator("#body-status").is_visible()
+    assert page.locator("#combat").is_visible()
     zone = dict(id=1, **center("#touch-draw-zone"))
     look = dict(id=2, **center("#touch-look"))
     touch("touchStart", zone)

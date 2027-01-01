@@ -43,11 +43,12 @@ A successful command returns `{"type":"command_result","result":{"queued":4}}` f
 
 Forward and strafe accept values from -1 to 1. Yaw is in radians around Y in [-2π, 2π]. At yaw zero, forward means -Z and right means +X. Pitch accepts [-1.5, 1.5] radians.
 
-- `/melee` accepts `prepare` and `release` with yaw, height in metres and a direction. The available directions are `overhead`, `upper_left`, `upper_right`, `lower_left`, `lower_right`, `thrust` and `punch`. The server checks the weapon and reachable height. A release can be sent alone for a tap. A new aim cannot redirect a committed strike.
-- `/bow` accepts `start`, `aim` and `release` with yaw and pitch. A release consumes the live draw. The server computes strength and sway from the draw clock and movement. A same-tick press and release cancels.
+- `/melee` accepts `prepare` and `release` with yaw, height in metres and a direction. The available directions are `overhead`, `upper_left`, `upper_right`, `lower_left`, `lower_right`, `thrust` and `punch`. The server checks the weapon and reachable height. A release can be sent alone for a tap. A new aim cannot redirect a committed strike. See [melee direction and aim](combat.md#direction-and-aim) for the mapping and weapon restrictions.
+- `/bow` accepts `start`, `aim` and `release` with yaw and pitch. A release consumes the live draw. The server computes strength and sway from the draw clock and movement. A same-tick press and release cancels. See [bow draw and release](combat.md#bow-draw-and-release) for the firing threshold and stamina costs.
 - Both weapon commands accept `cancel` without aim fields. A connected controller refreshes held preparation, draw or guard within five ticks. Scripts hold until a state change, cancellation or exhaustion.
 - `/guard` sets `active` to true or false. `/evade` takes `left`, `right` or `back`. `/lunge` is for controlled monsters.
-- `/attack` accepts spells. Bolt and Fire Bolt supply pitch, draw_started_at_ms and draw_ms. Mend and Greater Mend supply the two draw timing fields. Spell draw durations must be at most 3000 ms. Wait for character.change to become null before using equipment.
+- `/attack` accepts spells. Bolt and Fire Bolt supply pitch, draw_started_at_ms and draw_ms. Mend and Greater Mend supply the two draw timing fields. Spell draw durations must be at most 3000 ms.
+- `/equip` takes 10 ticks to stow or draw a weapon and 20 ticks to replace one. Wait for `character.change` to become null before using equipment.
 
 The Village passage sets `requires_interaction` in the map JSON. The owner of a living adventurer can send `/enter` while facing the door from the marked approach. The Heavens server checks eligibility again before transferring the character. The sewer stairs use proximity for the return trip.
 
@@ -65,7 +66,7 @@ Players receive `physics` with the current terrain, body and weapon boxes. Obser
 
 Each entity supplies `body_height`, `training` and `in_combat`. A ready weapon lifts near a visible opponent. The `Guard` frame shows an active defense. The `Preparing` frame shows the current direction, which locks on release.
 
-The `combat` object reports `phase`, `direction`, `started_tick`, `guard_since`, `riposte_until`, `exhausted_until` and `exhaustion_count`. Phases are ready, preparing, swing, return, guard, draw and evade. The exhaustion count advances on each failed execution so clients can flash the stamina meter even after skipped revisions.
+The `combat` object reports `phase`, `direction`, `started_tick`, `guard_since`, `riposte_until`, `exhausted_until` and `exhaustion_count`. Phases are ready, preparing, swing, return, guard, draw and evade. The exhaustion count advances on each failed stamina payment so clients can flash the stamina meter even after skipped revisions. A failed melee release can leave the phase at `preparing` while the exhaustion timer runs.
 
 On the contact tick, `frame.impact` supplies the shoulder, elbow, grip, blade rotation in WXYZ order and the elapsed fraction of that tick at contact. This lets the client show a reversal even when the weapon has already returned to `Ready` by the end of the tick.
 
