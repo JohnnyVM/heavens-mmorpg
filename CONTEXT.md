@@ -32,7 +32,7 @@ The spatial layout of an instance, including its terrain, zones and obstacles.
 An area of a map with attributes that affect the rules for elements inside it. Overlapping zones combine their attributes.
 
 **Safe zone**:
-A zone where NPCs ignore all damage and monsters cannot enter. Damaging attacks cannot originate there, and an incoming projectile stops on contact with a protected NPC.
+A zone where ordinary actors are protected from damage and monsters cannot enter. The training yard permits practice attacks. An incoming projectile stops on contact with a protected NPC.
 
 **Spawn zone**:
 A zone for arriving or respawning actors. When it is full, the search extends to nearby free positions outside the zone.
@@ -185,7 +185,7 @@ A gem that lets an adventurer channel magic when equipped. The small crystal in 
 An item containing a crystal and examples of spell gestures. The Novice's book illustrates Bolt and Mend without limiting which spells the adventurer can cast.
 
 **Equipment change**:
-An action that allows movement and aiming while blocking attacks and spells. Stowing and drawing gear each take one second. Replacing a weapon takes two seconds.
+An action that allows movement and aiming while blocking attacks, guard, evasion and spells. Stowing and drawing gear each take one second. Replacing a weapon takes two seconds.
 
 **Attribute point**:
 A point an adventurer can save or spend to raise one attribute by one. Each level gained grants three points.

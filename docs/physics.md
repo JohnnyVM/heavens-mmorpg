@@ -1,6 +1,6 @@
 # 3D physics and game engine
 
-This is the agreed design for the Heavens redesign. Each instance has one 3D physics world. **Physics determines what touches, where and when. The game engine decides what happens next.** The Heavens server validates actions and publishes the authoritative result.
+This is the agreed design for the Heavens redesign. See [combat rules](../combat.md) for current gameplay and [melee timing](../combat.md#preparation-release-and-contact) for the implemented preparation and return phases. Each instance has one 3D physics world. **Physics determines what touches, where and when. The game engine decides what happens next.** The Heavens server validates actions and publishes the authoritative result.
 
 ## One interval, one timeline
 

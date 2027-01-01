@@ -4,7 +4,7 @@ The Heavens server starts with a terminal and an empty world registry. A startup
 
 For local setup and controls, see the [README](README.md).
 
-For the planned redesign, see the [3D physics and game engine design](docs/physics.md). The [server guide](server.md#map-and-movement) describes the current movement and collision rules.
+The [combat guide](combat.md) specifies current gameplay, timing and verification cases. The [server guide](server.md#map-and-movement) covers movement and collision. The [3D physics and game engine design](docs/physics.md) describes the redesign and solver work.
 
 ## System diagram
 
@@ -29,6 +29,7 @@ flowchart LR
 | Guide | Responsibility | Entry point |
 | --- | --- | --- |
 | [Server](server.md) | Instance ownership, entity lifetimes, movement, combat and monster behavior | [server/src/main.rs](server/src/main.rs) |
+| [Combat](combat.md) | Weapon actions, defenses, hit resolution, resources and verification | [Instance tick](server/src/world.rs) and [combat](server/src/world/combat.rs) |
 | [Client](client.md) | Input, session UI, camera, entity presentation and WebGPU rendering | [client/src/main.ts](client/src/main.ts) |
 | [Protocol](Protocol.md) | Handshake, message fields, validation, snapshots and errors | [Server types](server/src/protocol.rs) and [Client types](client/src/protocol.ts) |
 
