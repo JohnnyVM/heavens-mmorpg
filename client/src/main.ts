@@ -374,15 +374,16 @@ async function main(): Promise<void> {
         const draw = input.drawingBow ? motion.draw : null;
         aimGuide.hidden = cameras.mode !== 'first_person' || !(input.drawing || (player.training && input.drawingBow));
         const direction = input.preparing ? input.direction : combat.phase === 'preparing' ? combat.direction : null;
+        const ready = combat.phase === 'ready' && (player.training || !player.safe_zone);
         const posture = cameras.mode === 'first_person' && !player.mob && !input.drawing && !input.drawingBow
-            ? direction : null;
+            ? direction ?? (ready ? input.meleeDirection : null) : null;
         attackStar.hidden = !posture;
         if (posture && attackStar.dataset.direction !== posture) {
             attackStar.dataset.direction = posture;
             attackStar.setAttribute('aria-label', posture.replace('_', ' '));
         }
         const cue = input.drawingBow ? Math.round((draw?.strength ?? 0) * 100) + '%'
-            : posture ? ''
+            : posture && direction ? ''
             : direction ? directions[direction] + ' ' + direction.replace('_', ' ')
             : combat.riposte_until > frame.tick ? 'Riposte' : combat.phase === 'guard' ? 'Guard' : '';
         weaponCue.hidden = !cue;

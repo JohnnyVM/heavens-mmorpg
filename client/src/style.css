@@ -67,6 +67,7 @@ pre { font-size: 11px; white-space: pre-wrap; overflow-wrap: anywhere; }
     box-shadow: 0 0 3px #000;
 }
 #attack-star {
+    --selected-direction: #ff3838;
     display: grid;
     place-items: center;
     filter: drop-shadow(0 1px 2px #160e09) drop-shadow(0 0 1px #160e09);
@@ -80,11 +81,11 @@ pre { font-size: 11px; white-space: pre-wrap; overflow-wrap: anywhere; }
 }
 #attack-star span {
     position: absolute;
-    bottom: calc(50% + 10px);
-    width: 8px;
-    height: 17px;
-    transform-origin: 50% calc(100% + 10px);
-    background: #fff6dbb3;
+    bottom: calc(50% + 7px);
+    width: 7px;
+    height: 13px;
+    transform-origin: 50% calc(100% + 7px);
+    background: #fff6dbe0;
     clip-path: polygon(50% 0, 100% 100%, 50% 77%, 0 100%);
 }
 #attack-star .upper-left { transform: rotate(-60deg); }
@@ -96,15 +97,15 @@ pre { font-size: 11px; white-space: pre-wrap; overflow-wrap: anywhere; }
 #attack-star[data-direction="upper_right"] .upper-right,
 #attack-star[data-direction="lower_left"] .lower-left,
 #attack-star[data-direction="lower_right"] .lower-right {
-    width: 14px;
-    height: 26px;
-    background: #ffbf48;
+    width: 10px;
+    height: 17px;
+    background: var(--selected-direction);
 }
 #attack-star[data-direction="thrust"]::before,
 #attack-star[data-direction="punch"]::before {
-    width: 12px;
-    height: 12px;
-    background: #ffbf48;
+    width: 9px;
+    height: 9px;
+    background: var(--selected-direction);
 }
 #attack-effect { opacity: 0; width: 36px; height: 36px; color: #fff4d1; }
 #attack-effect[data-kind="slash"] {

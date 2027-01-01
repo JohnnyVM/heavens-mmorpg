@@ -180,6 +180,7 @@ export class Input {
     private get canThrust(): boolean { return this.weapon === 'sword' || this.weapon === 'dagger'; }
     private get canGuard(): boolean { return this.canStrike && (this.canThrust || this.weapon === 'mace'); }
     get drawing(): boolean { return this.held === 'spell'; }
+    get meleeDirection(): Direction | null { return this.canGuard && !this.monster ? this.direction : null; }
     get preparing(): boolean { return this.held === 'melee'; }
     get drawingBow(): boolean { return this.held === 'bow'; }
 

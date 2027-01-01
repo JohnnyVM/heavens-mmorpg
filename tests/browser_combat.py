@@ -42,12 +42,17 @@ def run(page, witness, url):
         canvas.focus()
 
     assert current()["character"]["equipment"] == {"left": None, "right": "dagger", "armor": None}
+    star = page.locator("#attack-star")
+    assert star.is_hidden()
     page.keyboard.down("w")
     try:
         wait_for(page, lambda: current()["position"][2] < 6)
     finally:
         page.keyboard.up("w")
     page.wait_for_timeout(500)
+    star.wait_for()
+    assert star.get_attribute("data-direction") == "thrust"
+    assert star.evaluate("el => getComputedStyle(el, '::before').backgroundColor") == "rgb(255, 56, 56)"
 
     page.keyboard.down("q")
     wait_for(page, lambda: current()["combat"]["phase"] == "guard")
@@ -57,7 +62,6 @@ def run(page, witness, url):
     page.keyboard.down("Space")
     wait_for(page, lambda: current()["combat"]["phase"] == "preparing")
     # Follow the five markers in one preparation, changing direction before release.
-    star = page.locator("#attack-star")
     x, y = 500, 300
     for dx, dy, direction in (
         (0, -30, "overhead"),
@@ -71,6 +75,10 @@ def run(page, witness, url):
         page.mouse.move(x, y)
         wait_for(page, lambda: current()["combat"]["direction"] == direction)
         assert star.is_visible() and star.get_attribute("data-direction") == direction
+        selected = star.locator("span").evaluate_all(
+            "points => points.filter(p => getComputedStyle(p).backgroundColor === 'rgb(255, 56, 56)').map(p => p.className)"
+        )
+        assert selected == [direction.replace("_", "-")]
         assert current()["adventurer"]["stamina"] == 100
     page.keyboard.up("Space")
     wait_for(page, lambda: current()["combat"]["phase"] == "swing")
@@ -80,6 +88,7 @@ def run(page, witness, url):
     print("PASS: held guard, all five cut directions, feints and release without mouse lock.")
 
     equip("Crystal book", "book")
+    assert star.is_hidden()
     # Drag the view down to the slime before drawing the upward Bolt gesture.
     page.mouse.move(500, 280)
     page.mouse.down()
@@ -114,6 +123,7 @@ def run(page, witness, url):
 
     equip("Basic bow", "bow")
     page.wait_for_timeout(300)
+    assert star.is_hidden()
     page.mouse.down(button="right")
     wait_for(page, lambda: (current()["motion"]["draw"] or {}).get("strength", 0) >= 0.5)
     wait_for(witness, lambda: (entity(remote, player)["motion"]["draw"] or {}).get("strength", 0) > 0)
@@ -168,6 +178,9 @@ def check_touch(page, url):
     touch("touchMove", zone)
     wait_for(page, lambda: current()["combat"]["direction"] == "upper_right")
     assert page.locator("#attack-star").get_attribute("data-direction") == "upper_right"
+    assert page.locator("#attack-star .upper-right").evaluate(
+        "el => getComputedStyle(el).backgroundColor"
+    ) == "rgb(255, 56, 56)"
     touch("touchCancel")
     wait_for(page, lambda: current()["combat"]["phase"] == "ready")
     assert current()["adventurer"]["stamina"] == 100
