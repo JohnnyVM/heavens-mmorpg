@@ -84,7 +84,7 @@ The arrow shaft shows the launch direction. A temporary bow guide appears in the
 | Mend | Left-to-right V | 20 mana | Restore up to 30 HP to the caster |
 | Greater Mend | Cleric, heart | 35 mana | Restore up to 60 HP to an aimed party member or the caster |
 
-Spell gestures require standing still and expire after 3 seconds. Equipment changes take 4 seconds. Healing works in safe areas. Damaging attacks require an unprotected source and target. The training yard permits practice hits. Friendly fire applies to melee and projectiles, including party members.
+Spell gestures require standing still and expire after 3 seconds. Stowing or drawing a weapon takes 1 second. Replacing one takes 2 seconds. Healing works in safe areas. Damaging attacks require an unprotected source and target. The training yard permits practice hits. Friendly fire applies to melee and projectiles, including party members.
 
 Adventurers start with 100 HP, stamina and mana. Monsters start with 60 HP. Each point above 1 grants 5 HP for Vitality, 5 stamina for Strength or 5 mana for Intelligence. Warriors gain 20 HP and Mages gain 20 mana. Spell cooldown starts at 0.6 seconds and decreases by 0.012 seconds per Dexterity point above 1 to a minimum of 0.3 seconds. Fractional ticks carry forward.
 

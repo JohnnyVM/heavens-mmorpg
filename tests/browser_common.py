@@ -40,7 +40,7 @@ def launch(playwright, options, *, capture_frames=False):
     )
 
 
-def start(page, url):
+def start(page, url, *, before_join=None):
     messages = []
     wasm = []
     page.on("websocket", lambda ws: ws.on("framereceived", lambda frame: messages.append(json.loads(frame))))
@@ -52,6 +52,8 @@ def start(page, url):
         raise AssertionError(f"Client startup failed: {page.locator('#status').inner_text()}") from exc
     assert wasm == [200], f"WebAssembly response: {wasm}"
     assert "WebGPU ready" in page.locator("#status").inner_text()
+    if before_join:
+        before_join()
     page.get_by_role("button", name="Join as player").click()
     page.locator("#combat").wait_for(state="visible", timeout=15000)
     page.wait_for_function("document.getElementById('metrics').textContent.includes('Position')")

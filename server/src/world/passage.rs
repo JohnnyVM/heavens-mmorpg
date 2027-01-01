@@ -191,7 +191,9 @@ impl Instance {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::world::{entity::distance, orders::Attack, Definition, Input, Rect, WorldActors};
+    use crate::world::{
+        entity::distance, orders::Attack, rpg::Gear, Definition, Input, Rect, WorldActors,
+    };
 
     fn instances() -> (Instance, Instance) {
         let actors = WorldActors::default();
@@ -355,7 +357,9 @@ mod tests {
         let id = village.login().unwrap();
         let partner = village.login().unwrap();
         assert!(village.parties.join(id, partner));
-        village.entities.get_mut(&id).unwrap().body_mut().position = [-4., 16.];
+        let body = village.entities.get_mut(&id).unwrap().body_mut();
+        body.position = [-4., 16.];
+        body.character.as_mut().unwrap().equipment.equip(Gear::Book);
         village.act(
             id,
             Input::Attack(Attack::Bolt {

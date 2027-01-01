@@ -319,6 +319,8 @@ meter::-moz-meter-bar { background: var(--fill); }
     overflow-y: auto;
 }
 .touch-player #hud { top: var(--touch-top); left: var(--touch-left); }
+.touch-player #hud:not([hidden]) ~ #body-status,
+.touch-player #hud:not([hidden]) ~ #combat { display: none; }
 .touch-player #dialogue { top: 50%; }
 .touch-player #invitation { top: var(--touch-top); }
 .touch-player #combat { bottom: var(--touch-bottom); width: clamp(110px, 28vw, 220px); }

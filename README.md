@@ -10,9 +10,9 @@ Press E at spawn to talk to the guide. Choose **Get information** with 1 or clic
 
 ## Practice in the Village
 
-Go around the fountain and enter the fenced yard through the **Combat practice** gate to the east. You start with the crystal book in both hands. Stand still and draw an upward stroke with the right mouse button held to cast Bolt. To try a thrust, press I, equip the dagger and press R near a practice dummy. The dummies show damage without awarding XP.
+Go around the fountain and enter the fenced yard through the **Combat practice** gate to the east. You start with a dagger. Press R near a practice dummy to thrust. Hold Space or use the left mouse button with mouse lock, move toward a highlighted direction and release to cut. To cast Bolt, equip the crystal book from the inventory, stand still and draw an upward stroke with the right mouse button held. The dummies show damage without awarding XP.
 
-Press I and equip the bow. After the four-second swap, stand on the 5 m line facing the bullseye. Hold the right mouse button for one second to reach full draw. Aim slightly above the bullseye and release. Press R to cancel. Open the crystal book in the inventory for spell examples. Equip it again to cast.
+Press I and equip the bow. After the two-second swap, stand on the 5 m line facing the bullseye. Hold the right mouse button for one second to reach full draw. Aim slightly above the bullseye and release. Press R to cancel. Open the crystal book in the inventory for spell examples. Equip it again to cast.
 
 Fight Porings and cockroaches in the sewer to earn XP and gold. Talk to the smith opposite the pump house to buy a sword, longbow or wand for 50 gold each. Press Esc in town to spend points and choose a class at level 5. See the [combat rules](combat.md) for costs, targeting and cooldowns.
 
@@ -61,7 +61,7 @@ Compose runs the normal script and publishes its portal on **http://localhost:51
 
 Normal players use first person in every zone. Superusers can press C to switch between first and third person anywhere. The game focuses the canvas when you join, so WASD works immediately without pointer lock. If the browser denies pointer lock, keep the canvas focused and drag the mouse to look around. The player menu shows the actual position reported by the server. Players start in the safe town square. Debug overlays display the map bounds, obstacles, safe zone, patrol route, entity markers, entity IDs/positions, mob AI state and simulation step duration. The observer never spawns or moves an entity.
 
-On a phone, open the game over HTTPS in a WebGPU-capable browser, rotate to landscape and choose **Join as player**. Use the left joystick to move and the right joystick to look. Tap or swipe in the gray area to strike. Hold it to draw a bow and aim with the right stick. Tap Spell before drawing a gesture. Tap an opponent to focus. Use the contextual buttons to thrust, guard and evade. Tap **Talk** to speak to a nearby NPC or **Enter sewer** at the pump house. The top-left menu opens character and inventory options. Spell gestures still require standing still.
+On a phone, open the game over HTTPS in a WebGPU-capable browser, rotate to landscape and choose **Join as player**. Use the left joystick to move and the right joystick to look. Tap or swipe in the gray area to strike. Hold it to draw a bow and aim with the right stick. With the crystal book, draw a spell directly in the gray area. With a wand and melee weapon, tap Spell first. Tap an opponent to focus. Use the contextual buttons to thrust, guard and evade. Tap **Talk** to speak to a nearby NPC or **Enter sewer** at the pump house. The top-left menu opens character and inventory options. Spell gestures still require standing still.
 
 ## Verify
 

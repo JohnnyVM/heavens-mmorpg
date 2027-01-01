@@ -142,7 +142,7 @@ export class RpgMenu {
             const cover = document.createElement('summary');
             cover.textContent = 'Open crystal book';
             book.append(cover);
-            paragraph(book, 'Hold right click while standing still. Draw a spell and release.');
+            paragraph(book, 'Equip the crystal book in both hands and stand still. Draw a spell with right click or use the attack zone on touch. Release to cast.');
             row(book, '↑ Bolt · Electric', '25 mana');
             row(book, 'V Mend · Heal yourself', '20 mana');
             this.inventory.append(book);

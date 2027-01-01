@@ -2244,10 +2244,6 @@ mod tests {
                 false,
             )
             .unwrap();
-        world.act(attacker, Input::Equip(Gear::Dagger, true));
-        for _ in 0..40 {
-            world.step();
-        }
         strike(&mut world, attacker, Direction::Thrust, 0., 1.2);
         for _ in 0..4 {
             world.step();

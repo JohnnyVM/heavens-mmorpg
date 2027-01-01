@@ -61,7 +61,7 @@ def encounter(server, page, weapon, target, distance, height, title, spacing=1.6
         issue("grant", alias="Player", item=weapon.lower())
     if weapon != "Dagger":
         issue("equip", alias="Player", item=weapon.lower(), equip=True)
-        advance(40)
+        advance(20)
 
     # Keep the other two targets in view. A tighter group lets the first contact
     # interrupt a swing aimed at the center target.

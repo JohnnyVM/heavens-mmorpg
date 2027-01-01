@@ -47,7 +47,8 @@ Forward and strafe accept values from -1 to 1. Yaw is in radians around Y in [-2
 - `/bow` accepts `start`, `aim` and `release` with yaw and pitch. A release consumes the live draw. The server computes strength and sway from the draw clock and movement. A same-tick press and release cancels.
 - Both weapon commands accept `cancel` without aim fields. A connected controller refreshes held preparation, draw or guard within five ticks. Scripts hold until a state change, cancellation or exhaustion.
 - `/guard` sets `active` to true or false. `/evade` takes `left`, `right` or `back`. `/lunge` is for controlled monsters.
-- `/attack` accepts spells. Bolt and Fire Bolt supply pitch, draw_started_at_ms and draw_ms. Mend and Greater Mend supply the two draw timing fields. Spell draw durations must be at most 3000 ms. Wait for character.change to become null before using equipment.
+- `/attack` accepts spells. Bolt and Fire Bolt supply pitch, draw_started_at_ms and draw_ms. Mend and Greater Mend supply the two draw timing fields. Spell draw durations must be at most 3000 ms.
+- `/equip` takes 10 ticks to stow or draw a weapon and 20 ticks to replace one. Wait for `character.change` to become null before using equipment.
 
 The Village passage sets `requires_interaction` in the map JSON. The owner of a living adventurer can send `/enter` while facing the door from the marked approach. The Heavens server checks eligibility again before transferring the character. The sewer stairs use proximity for the return trip.
 

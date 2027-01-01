@@ -91,9 +91,6 @@ async function checkPartyXp(portal) {
         const [killer, partner] = players;
         checkParty(await invite(killer, partner, -Math.PI / 2), players);
 
-        await command(killer, '/equip {"item":"dagger","equip":true}');
-        const [equipped] = await advance(40);
-        assert.equal(entity(equipped, killer.id).character.equipment.right, 'dagger');
         await command(killer, '/aim {"angle":0}');
         async function defeatGuard(expectedXp) {
             const { id } = await setup('create', {
@@ -175,9 +172,11 @@ async function checkPassages() {
         assert.equal(entity(stillHere, player.id).adventurer.can_enter, false);
 
         await village('set', { alias, position: [-6, 18] });
+        await command(player, '/equip {"item":"book","equip":true}');
+        await village('time', { args: 'advance', ticks: 20 });
         await command(player, '/attack {"kind":"bolt","data":{"pitch":0,"draw_started_at_ms":1,"draw_ms":100}}');
-        await village('time', { args: 'advance', ticks: 1 });
-        const launch = await snapshot(player, s => s.tick === 6);
+        const { tick: launchTick } = await village('time', { args: 'advance', ticks: 1 });
+        const launch = await snapshot(player, s => s.tick === launchTick);
         assert.equal(launch.projectiles.length, 1);
         await village('set', { alias, position: [-25.5, 15.2] });
         await village('set', { alias: partnerAlias, position: [-24.5, 15.2] });
@@ -240,7 +239,7 @@ async function checkPassages() {
         const revival = await player.waitFor(m => m.type === 'joined');
         assert.equal(revival.npc_id, player.id);
         assert.equal(revival.instance_id, 'village');
-        const home = await snapshot(player, s => s.instance_id === 'village' && s.controlled_id === player.id && s.tick === 8);
+        const home = await snapshot(player, s => s.instance_id === 'village' && s.controlled_id === player.id && s.tick === launchTick + 2);
         assert.ok(home.paused);
         assert.equal(entity(home, player.id).hp, entity(home, player.id).max_hp);
         assert.deepEqual(failures, ['travel_unavailable']);
@@ -288,11 +287,7 @@ async function withDaggerParty(portal, positions, placements, flankStats, check)
         const party = await invite(center, west, Math.PI / 2);
         checkParty(party, [center, east, west]);
         for (const player of players) {
-            await command(player, '/equip {"item":"dagger","equip":true}');
-        }
-        const [equipped] = await advance(40);
-        for (const player of players) {
-            assert.equal(entity(equipped, player.id).character.equipment.right, 'dagger');
+            assert.equal(entity(party[0], player.id).character.equipment.right, 'dagger');
         }
         if (flankStats) {
             for (const player of [east, west]) {

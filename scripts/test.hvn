@@ -68,8 +68,6 @@
 /instance {"world":"test","args":"create","alias":"knockback","map":"test_world","spawn":[-20,16]}
 /create {"world":"test","instance":"knockback","alias":"hero","item":"adventurer","position":[-20,-2.3],"stats":{"strength":6}}
 /create {"world":"test","instance":"knockback","alias":"guard","item":"guard","position":[-20,-3],"peaceful":true}
-/equip {"world":"test","instance":"knockback","alias":"hero","item":"dagger","equip":true}
-/time {"world":"test","instance":"knockback","args":"advance","ticks":40}
 /melee {"world":"test","instance":"knockback","alias":"hero","action":"release","direction":"thrust","yaw":0,"height":0.25}
 /time {"world":"test","instance":"knockback","args":"advance","ticks":5}
 /verify {"world":"test","instance":"knockback","alias":"hero","hp":100,"result":"hit"}
@@ -83,6 +81,8 @@
 /create {"world":"test","instance":"combat","alias":"witness","item":"adventurer","position":[-20,16]}
 /create {"world":"test","instance":"combat","alias":"guard","item":"guard","position":[-20,-5],"level":3}
 /set {"world":"test","instance":"combat","alias":"guard","hp":45,"immobilized":true}
+/equip {"world":"test","instance":"combat","alias":"hero","item":"book","equip":true}
+/time {"world":"test","instance":"combat","args":"advance","ticks":20}
 /attack {"world":"test","instance":"combat","alias":"hero","kind":"bolt","data":{"pitch":-0.14,"draw_started_at_ms":1,"draw_ms":200}}
 /time {"world":"test","instance":"combat","args":"advance","ticks":16}
 /verify {"world":"test","instance":"combat","alias":"guard","target":"hero"}
@@ -102,7 +102,7 @@
 /grant {"world":"test","instance":"archer_vs_soldier","alias":"soldier","item":"sword"}
 /equip {"world":"test","instance":"archer_vs_soldier","alias":"soldier","item":"sword","equip":true}
 /equip {"world":"test","instance":"archer_vs_soldier","alias":"archer","item":"bow","equip":true}
-/time {"world":"test","instance":"archer_vs_soldier","args":"advance","ticks":40}
+/time {"world":"test","instance":"archer_vs_soldier","args":"advance","ticks":20}
 
 # Draw at rest, then shoot while the soldier closes. A full arrow deals
 # 15 piercing damage before the warrior's two points of defense.
@@ -239,6 +239,8 @@
 
 # The training fence stops movement. The gate admits a player to practice.
 /create {"world":"test","instance":"practice","item":"adventurer","alias":"trainee","position":[-8,12],"angle":-1.5707963}
+/equip {"world":"test","instance":"practice","alias":"trainee","item":"book","equip":true}
+/time {"world":"test","instance":"practice","args":"advance","ticks":20}
 /attack {"world":"test","instance":"practice","alias":"trainee","kind":"bolt","data":{"pitch":0,"draw_started_at_ms":1,"draw_ms":200}}
 /move {"world":"test","instance":"practice","alias":"trainee","forward":1,"strafe":0}
 /time {"world":"test","instance":"practice","args":"advance","ticks":4}

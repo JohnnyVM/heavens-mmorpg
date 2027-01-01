@@ -1497,10 +1497,6 @@ mod tests {
     #[test]
     fn timed_guard_refresh_does_not_extend_window_and_break_exhausts() {
         let (mut world, id) = encounter();
-        world.act(id, Input::Equip(Gear::Dagger, true));
-        for _ in 0..40 {
-            world.step();
-        }
         world.act(id, Input::Guard(true));
         world.step();
         let combat = &mut world.entities.get_mut(&id).unwrap().body_mut().combat;
@@ -1544,6 +1540,7 @@ mod tests {
     fn mend_works_at_full_actor_hp_and_revival_restores_all_parts() {
         let (mut world, id) = encounter();
         let body = world.entities.get_mut(&id).unwrap().body_mut();
+        body.character.as_mut().unwrap().equipment.equip(Gear::Book);
         body.parts.damage(&[2, 4], 40, None);
         world.act(
             id,

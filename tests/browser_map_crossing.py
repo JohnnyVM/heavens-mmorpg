@@ -180,15 +180,12 @@ def run(args, portal, command):
         try:
             messages, player_id = start(page, portal)
             page.locator("#viewport canvas").focus()
-            # The training yard check expects the melee hint for the equipped dagger.
-            page.evaluate("line => window.gameSocket.send(JSON.stringify({type: 'command', line}))",
-                          '/equip {"item":"dagger","equip":true}')
-            page.locator("#body-status").filter(has_text="Dagger").wait_for(timeout=15000)
             checked = set()
             for waypoint in ROUTE:
                 location = walk(page, messages, player_id, *waypoint)
                 name = waypoint[0]
                 if name == "Training yard":
+                    assert page.locator("#held-weapon").inner_text() == "Dagger"
                     page.locator("#practice").filter(has_text="Release to strike").wait_for(timeout=5000)
                 # The pump house and stairs are transfer points with nearby walls.
                 if name not in checked and name not in {"Pump house", "Sewer", "Sewer stairs"}:

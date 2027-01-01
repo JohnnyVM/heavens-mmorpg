@@ -2,6 +2,9 @@ use crate::protocol::Stats;
 use serde::{Deserialize, Serialize};
 use std::num::NonZeroU32;
 
+// Stowing and drawing each take one second of simulation time.
+const EQUIP_TICKS: u64 = super::TICK_HZ as u64;
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Class {
@@ -104,10 +107,10 @@ pub struct Change {
 
 impl Change {
     pub fn motion(&self) -> f64 {
-        if self.stowing && (self.total == 20 || self.remaining >= 20) {
-            -((self.total - self.remaining) as f64) / 20.
+        if self.stowing && (self.total == EQUIP_TICKS || self.remaining >= EQUIP_TICKS) {
+            -((self.total - self.remaining) as f64) / EQUIP_TICKS as f64
         } else {
-            1. - self.remaining as f64 / 20.
+            1. - self.remaining as f64 / EQUIP_TICKS as f64
         }
     }
 }
@@ -135,7 +138,7 @@ fn threshold(level: u32) -> Option<u32> {
 impl Character {
     pub fn new(level: u32) -> Self {
         let mut equipment = Equipment::default();
-        equipment.equip(Gear::Book);
+        equipment.equip(Gear::Dagger);
         Self {
             class: Class::Novice,
             gold: 0,
@@ -203,7 +206,7 @@ impl Character {
             .into_iter()
             .flatten()
             .any(|old| !target.has(old));
-        let total = 20 * (u64::from(removing) + u64::from(equip));
+        let total = EQUIP_TICKS * (u64::from(removing) + u64::from(equip));
         self.change = Some(Change {
             target,
             total,
@@ -221,7 +224,7 @@ impl Character {
         if change.remaining == 0 {
             self.equipment = change.target;
             self.change = None;
-        } else if change.remaining == 20 {
+        } else if change.remaining == EQUIP_TICKS {
             for item in [
                 self.equipment.left,
                 self.equipment.right,

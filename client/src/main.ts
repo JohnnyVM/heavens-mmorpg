@@ -176,12 +176,16 @@ async function main(): Promise<void> {
             (role === 'player' && !hud.hidden) || input.drawing || input.drawingBow || input.preparing;
         if (!prompt.hidden) text(interactionLabel, canEnter ? 'Enter sewer' : 'Talk');
         controls.textContent = role === 'player' && touchDevice.matches
-            ? 'Move and look with the sticks. Tap or swipe the attack zone to strike. Select Spell to draw a gesture. Hold the zone to draw a bow and aim with the right stick.'
+            ? 'Move and look with the sticks. Open Menu → Inventory to change equipment.\n' +
+              'Dagger · Tap the attack zone to strike, swipe to choose a cut or tap Thrust to stab.\n' +
+              'Bow · Hold the zone, aim with the right stick and release.\n' +
+              'Crystal book · Stand still and draw a spell in the zone. With a wand and weapon, tap Spell first.'
             : role === 'observer'
             ? 'WASD fly · Q/E down/up · Shift boost · Click scene to lock mouse, or drag to look · Esc unlock'
             : 'WASD move · Click to lock mouse or drag to look · Esc menu · E interact\n' +
+              'Press I to equip the crystal book, bow or another weapon.\n' +
               'Hold left click and move to select a cut. Release to strike. Use Space without mouse lock.\n' +
-              'R thrust · Q guard · Shift + side or back evade · Tab focus · I inventory\n' +
+              'R thrust · Q guard · Shift + side or back evade · Tab focus\n' +
               'Hold right click to draw a spell or bow. Release to use. R cancels a bow draw.';
         if (role === 'superuser') controls.textContent += '\nC switch camera · ~ console';
     }
@@ -356,7 +360,7 @@ async function main(): Promise<void> {
 
     function updateWeaponCues(frame: Snapshot | null, dt: number): number {
         const player = frame?.entities.find(e => e.id === frame.controlled_id);
-        if (!frame || !player?.hp || !dialogue.hidden || !terminal.hidden || !hud.hidden) {
+        if (!frame || !player?.hp || player.character?.change || !dialogue.hidden || !terminal.hidden || !hud.hidden) {
             aimGuide.hidden = attackStar.hidden = weaponCue.hidden = incomingCue.hidden = focusMarker.hidden = practice.hidden = true;
             return 0;
         }
