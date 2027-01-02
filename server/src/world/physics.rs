@@ -494,7 +494,12 @@ pub(super) fn within_lunge(body: &Body, target: &Body) -> bool {
 }
 
 // Intersect the segment with both slabs, including a graze at a corner.
-fn segment_interval(rect: &Rect, start: Point, end: Point, margin: f32) -> Option<[f64; 2]> {
+pub(super) fn segment_interval(
+    rect: &Rect,
+    start: Point,
+    end: Point,
+    margin: f32,
+) -> Option<[f64; 2]> {
     let mut enter = 0_f64;
     let mut exit = 1_f64;
     for axis in 0..2 {

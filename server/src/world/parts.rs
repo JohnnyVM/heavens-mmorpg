@@ -10,6 +10,7 @@ pub(super) struct Parts {
 impl Parts {
     pub fn new(item: Item, actor_max: u32) -> Self {
         let kind = match item {
+            Item::Goblin => Some(Kind::Goblin),
             Item::Adventurer => Some(Kind::Adventurer),
             Item::Cockroach => Some(Kind::Cockroach),
             _ => None,

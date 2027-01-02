@@ -4,7 +4,7 @@ use crate::world::{
 };
 use serde::{Deserialize, Serialize};
 
-pub const VERSION: u32 = 12;
+pub const VERSION: u32 = 13;
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -53,6 +53,7 @@ pub enum MobState {
     Patrol,
     Guard,
     Chase,
+    Investigate,
     Attack,
     Flee,
     Return,
@@ -118,6 +119,8 @@ pub struct MobStatus {
     pub state: MobState,
     pub target_id: Option<u32>,
     pub interrupted_at: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stamina: Option<u32>,
 }
 
 #[derive(Clone, Copy, Debug, Serialize, PartialEq, Eq)]
@@ -127,6 +130,7 @@ pub enum EntityKind {
     Guard,
     Patrol,
     Cockroach,
+    Goblin,
     Dummy,
     Bullseye,
 }

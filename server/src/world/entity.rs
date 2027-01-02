@@ -3,7 +3,7 @@ use super::{
     damage::Resistances,
     parts::Parts,
     physics,
-    rpg::{Character, Derived},
+    rpg::{Character, Derived, Equipment, Gear},
     shape::Shape,
     AreaKind, Controller, Input, Instance, Map, Rect, DT, INPUT_TIMEOUT_TICKS, PLAYER_SPEED,
 };
@@ -67,7 +67,7 @@ pub(super) trait Entity: Send {
     fn select_target(&self, _map: &Map, _entities: &Entities) -> Option<u32> {
         None
     }
-    fn can_assist(&self, _map: &Map, _ally: &Body, _target: &dyn Entity) -> bool {
+    fn can_assist(&self, _map: &Map, _ally: &dyn Entity, _target: &dyn Entity) -> bool {
         false
     }
     fn autonomous_turn(
@@ -76,7 +76,7 @@ pub(super) trait Entity: Send {
         _others: &Entities,
         _tick: u64,
         _target: Option<Target>,
-    ) -> Option<Strike> {
+    ) -> Option<Input> {
         None
     }
 
@@ -137,6 +137,10 @@ pub(super) trait Entity: Send {
         body.advance_held(tick);
         let derived = body.derived();
         body.combat.recover(tick, derived, body.draw.is_some());
+        if body.fixed_weapon.is_some() {
+            body.combat
+                .recover_stamina(tick, false, super::combat::MAX_RESOURCE, 5.);
+        }
         if let Some((end, step)) = body.combat.evade {
             if tick <= end && !body.immobilized {
                 let step = super::shape::scale(step, body.parts.movement_scale());
@@ -177,6 +181,7 @@ pub(super) struct Body {
     pub dialogue: Option<DialogueKind>,
     pub stats: Stats,
     pub character: Option<Character>,
+    fixed_weapon: Option<Gear>,
     pub resistances: Resistances,
     pub level: NonZeroU32,
     pub shape: Shape,
@@ -246,6 +251,7 @@ impl Body {
         }
         Self {
             team: placement.team,
+            fixed_weapon: matches!(placement.item, Item::Goblin).then_some(Gear::Mace),
             character,
             resistances: placement.resistances,
             alias: placement.alias,
@@ -296,6 +302,16 @@ impl Body {
             self.combat.stamina = self.combat.stamina.min(stats.max_stamina);
             self.combat.mana = self.combat.mana.min(stats.max_mana);
         }
+    }
+
+    pub fn melee_equipment(&self) -> Option<Equipment> {
+        if let Some(character) = &self.character {
+            return character.change.is_none().then_some(character.equipment);
+        }
+        self.fixed_weapon.map(|weapon| Equipment {
+            right: Some(weapon),
+            ..Equipment::default()
+        })
     }
 
     pub fn derived(&self) -> Option<Derived> {
@@ -552,6 +568,9 @@ impl Body {
             .as_ref()
             .map(|character| Derived::new(next_stats, character));
         let max_hp = derived.map_or(self.max_hp, |stats| stats.max_hp);
+        let max_stamina = derived
+            .map(|stats| stats.max_stamina)
+            .or(self.fixed_weapon.map(|_| super::combat::MAX_RESOURCE));
         if self.combat.health.hp == 0
             || patch.resistances.is_some_and(|values| !values.valid())
             || resources && patch.level.is_some_and(|level| level.get() > 10)
@@ -567,7 +586,7 @@ impl Body {
                 .is_some_and(|v| derived.is_none_or(|stats| v > stats.max_mana))
             || patch
                 .stamina
-                .is_some_and(|v| derived.is_none_or(|stats| v > stats.max_stamina))
+                .is_some_and(|v| max_stamina.is_none_or(|max| v > max))
         {
             return Err("invalid entity state".into());
         }
@@ -590,6 +609,9 @@ impl Body {
         }
         self.yaw = patch.angle.unwrap_or(self.yaw);
         self.immobilized = patch.immobilized.unwrap_or(self.immobilized);
+        if self.immobilized && self.fixed_weapon.is_some() {
+            self.combat.cancel_preparation();
+        }
         self.combat.health.hp = patch.hp.unwrap_or(self.combat.health.hp);
         self.combat.mana = patch.mana.unwrap_or(self.combat.mana);
         self.combat.stamina = patch.stamina.unwrap_or(self.combat.stamina);
@@ -733,6 +755,7 @@ impl Entity for Npc {
         matches!(
             other.kind(),
             EntityKind::Adventurer
+                | EntityKind::Goblin
                 | EntityKind::Cockroach
                 | EntityKind::Guard
                 | EntityKind::Patrol
@@ -785,7 +808,7 @@ impl Instance {
                         self.entities[&id]
                             .can_assist(
                                 &self.map,
-                                self.entities[&ally].body(),
+                                self.entities[&ally].as_ref(),
                                 self.entities[&target].as_ref(),
                             )
                             .then_some(target)
@@ -806,8 +829,8 @@ impl Instance {
             let mut entity = self.entities.remove(&id).unwrap();
             let attack = entity.autonomous_turn(&self.map, &self.entities, self.tick, target);
             self.entities.insert(id, entity);
-            if let Some(strike) = attack {
-                self.begin_lunge(id, strike);
+            if let Some(input) = attack {
+                self.act(id, input);
             }
         }
         let defeated: Vec<_> = self

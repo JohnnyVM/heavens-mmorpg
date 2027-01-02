@@ -11,7 +11,9 @@ export interface WorldDisplay {
 }
 
 // Joint transforms use local XYZ and XYZW. The weapon frame uses world XYZ and WXYZ.
-export function jointTransforms(display: WorldDisplay, cockroach: boolean, root: Position, yaw: number,
+const skeletonKind = { adventurer: 0, cockroach: 1, goblin: 2 };
+
+export function jointTransforms(display: WorldDisplay, kind: keyof typeof skeletonKind, root: Position, yaw: number,
     motion: Motion, bow: boolean, frame: PhysicsFrame | null): Float64Array {
     const pointer = display.pose_buffer();
     const values = new Float64Array(display.memory.buffer, pointer, 128);
@@ -24,10 +26,10 @@ export function jointTransforms(display: WorldDisplay, cockroach: boolean, root:
         values.set(frame.blade.rotation, 13);
     }
     const draw = motion.draw;
-    display.pose(Number(cockroach), motion.distance, motion.speed, motion.gear, draw?.strength ?? 0,
+    display.pose(skeletonKind[kind], motion.distance, motion.speed, motion.gear, draw?.strength ?? 0,
         draw?.offset ?? 0, draw?.pitch ?? 0, Number(bow), Number(!!frame));
     // The evaluator can grow its memory and the next actor reuses the buffer.
-    return new Float64Array(display.memory.buffer, pointer, (cockroach ? 6 : 11) * 7).slice();
+    return new Float64Array(display.memory.buffer, pointer, (kind === 'cockroach' ? 6 : 11) * 7).slice();
 }
 
 export async function loadWorldDisplay(): Promise<WorldDisplay> {

@@ -25,7 +25,7 @@ const variants = [
     { rate: 1, cutoff: 8500 },
     { rate: 1.09, cutoff: 12000 },
 ];
-const creature = (type: EntityState['type']) => type === 'cockroach' ? 'cockroach' : 'poring';
+const creature = (type: EntityState['type']) => type === 'goblin' ? 'goblin' : type === 'cockroach' ? 'cockroach' : 'poring';
 
 export class GameAudio {
     private context?: AudioContext;
@@ -219,7 +219,7 @@ export class GameAudio {
         switch (event.kind) {
             case 'melee':
             case 'lunge': {
-                if (event.source_type !== 'adventurer') {
+                if (event.kind === 'lunge') {
                     this.play(creature(event.source_type), { ...cue, rate: 1.35 });
                 } else if (event.weapon === null) {
                     this.play('punch', cue);
@@ -273,7 +273,7 @@ export class GameAudio {
             if (event.armored) this.play('armor', { ...cue, volume: .21 });
             if (event.killed) this.play('death', { ...cue, volume: .2, delay: .1 });
         } else if (event.target_type) {
-            this.play(event.target_type === 'cockroach' ? 'shell' : 'impact', cue);
+            this.play(event.target_type === 'goblin' ? 'body' : event.target_type === 'cockroach' ? 'shell' : 'impact', cue);
             this.play(creature(event.target_type), {
                 ...cue, rate: event.killed ? .65 : 1.45, volume: .32, delay: .09,
             });

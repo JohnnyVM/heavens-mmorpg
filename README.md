@@ -14,7 +14,7 @@ Go around the fountain and enter the fenced yard through the **Combat practice**
 
 Press I and equip the bow. After the two-second swap, stand on the 5 m line facing the bullseye. Hold the right mouse button for one second to reach full draw. Aim slightly above the bullseye and release. Press R to cancel. Open the crystal book in the inventory for spell examples. Equip it again to cast.
 
-Fight Porings and cockroaches in the sewer to earn XP and gold. Talk to the smith opposite the pump house to buy a sword, longbow or wand for 50 gold each. Press Esc in town to spend points and choose a class at level 5. See the [combat rules](combat.md) for costs, targeting and cooldowns.
+Fight Porings, cockroaches and a patrolling mace-wielding goblin in the sewer to earn XP and gold. Talk to the smith opposite the pump house to buy a sword, longbow or wand for 50 gold each. Press Esc in town to spend points and choose a class at level 5. See the [combat rules](combat.md) for costs, targeting and cooldowns.
 
 ## Start natively on Windows
 
@@ -52,7 +52,7 @@ Compose runs the normal script and publishes its portal on **http://localhost:51
 | E | Talk to a nearby NPC or enter the sewer | Ascend |
 | Left mouse while locked or Space while unlocked | Hold to prepare, move to choose a cut, release to strike | — |
 | R | Thrust or cancel bow draw | — |
-| Tab | Tap to cycle visible human opponents, hold to release focus | — |
+| Tab | Tap to cycle visible adventurers and goblins, hold to release focus | — |
 | I | Inventory, equipment and book | — |
 | Hold right click, aim and release | Draw a bow or trace a spell gesture | — |
 | Q | Hold to guard | Descend |

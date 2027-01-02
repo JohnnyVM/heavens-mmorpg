@@ -1,6 +1,6 @@
 import * as THREE from 'three/webgpu';
-import type { EntityState, Motion, PhysicsFrame } from './protocol';
-import { bowLengths, createAdventurer, cockroachModel, slimeModel, dummyModel, bullseyeModel } from './models';
+import { equipmentOf, type EntityState, type Motion, type PhysicsFrame } from './protocol';
+import { bowLengths, createHumanoid, cockroachModel, slimeModel, dummyModel, bullseyeModel } from './models';
 import { jointTransforms, type WorldDisplay } from './world-display';
 import { eyeHeight } from './camera';
 import { CastingEffect } from './magic';
@@ -109,23 +109,26 @@ export class Actor {
         this.root.position.copy(this.target);
         this.root.rotation.y = this.yaw = state.yaw;
         const model = state.type === 'dummy' ? dummyModel : state.type === 'bullseye' ? bullseyeModel
-            : state.type === 'cockroach' ? cockroachModel : state.mob ? slimeModel : null;
+            : state.type === 'cockroach' ? cockroachModel
+            : state.type === 'guard' || state.type === 'patrol' ? slimeModel : null;
         if (model) {
             this.body = model.clone();
         } else {
-            const adventurer = createAdventurer(state.alias === 'weapon-smith');
-            this.body = adventurer.model;
-            this.skeleton = adventurer.skeleton;
+            const variant = state.type === 'goblin' ? 'goblin' : state.alias === 'weapon-smith' ? 'smith' : 'adventurer';
+            const humanoid = createHumanoid(variant);
+            this.body = humanoid.model;
+            this.skeleton = humanoid.skeleton;
         }
         this.body.traverse(part => {
             if (part instanceof THREE.Mesh) {
-                part.castShadow = !state.mob;
+                part.castShadow = !state.mob || state.type === 'goblin';
                 part.receiveShadow = true;
             }
         });
         this.shade.rotation.x = -Math.PI / 2;
         this.shade.position.y = 0.024;
-        this.shade.scale.set(state.mob ? 0.35 : 0.41, state.mob ? 0.35 : 0.32, 1);
+        const shadeScale = state.type === 'goblin' ? .68 : 1;
+        this.shade.scale.set(state.mob ? 0.35 : 0.41, state.mob ? 0.35 : 0.32, 1).multiplyScalar(shadeScale);
         this.root.add(this.shade, this.body);
         this.impact.visible = false;
         this.impact.position.y = this.height * .65;
@@ -136,7 +139,7 @@ export class Actor {
                     this.joints.push(this.body.getObjectByName('leg' + side + i)!);
                 }
             }
-        } else if (state.mob) {
+        } else if (state.type === 'guard' || state.type === 'patrol') {
             this.gel = this.body.getObjectByName('gel') as THREE.Mesh<THREE.BufferGeometry, THREE.MeshPhysicalMaterial>;
             this.gel.material = this.gel.material.clone();
             this.core = this.body.getObjectByName('core')!;
@@ -208,11 +211,12 @@ export class Actor {
                     this.joints[i].visible = leg?.on_zero !== 'remove' || leg.hp > 0;
                 }
             }
-            const equipment = state.motion.gear > 0 ? state.character?.change?.target : state.character?.equipment;
+            const equipment = state.motion.gear > 0 ? state.character?.change?.target : equipmentOf(state);
             this.bow = this.book = this.focus = undefined;
             if (equipment) {
+                const disabled = state.type === 'goblin' && !frame && state.parts.some(p => p.name === 'right_arm' && p.hp === 0);
                 for (const [i, hand] of this.hands.entries()) {
-                    const equipped = i ? equipment.right : equipment.left;
+                    const equipped = i === 0 ? equipment.left : disabled ? null : equipment.right;
                     for (const part of hand.children) {
                         part.visible = part.name === 'fingers' || part.name === equipped;
                     }
@@ -293,7 +297,7 @@ export class Actor {
         const collapse = Math.min(1, this.corpseAge / .32) ** 2;
         if (this.torso) {
             this.body.rotation.x = collapse * Math.PI / 2;
-            this.body.position.y = collapse * .18;
+            this.body.position.y = collapse * (this.state.type === 'goblin' ? .12 : .18);
         } else if (this.gel) {
             this.body.position.y = 0;
             this.body.scale.set(1 + collapse * .3, 1 - collapse * .65, 1 + collapse * .3);
@@ -330,7 +334,7 @@ export class Actor {
     private restoreMaterials() {
         for (const [mesh, material] of this.surfaces) {
             mesh.material = material;
-            mesh.castShadow = mesh !== this.shade && !this.state.mob;
+            mesh.castShadow = mesh !== this.shade && (!this.state.mob || this.state.type === 'goblin');
         }
         this.surfaces.clear();
         for (const copy of this.fading.values()) copy.dispose();
@@ -338,7 +342,8 @@ export class Actor {
     }
 
     private transforms(motion: Motion, frame = this.frame) {
-        return jointTransforms(this.display, !this.torso, this.state.position, this.yaw, motion,
+        const kind = this.state.type === 'goblin' ? 'goblin' : this.torso ? 'adventurer' : 'cockroach';
+        return jointTransforms(this.display, kind, this.state.position, this.yaw, motion,
             !!this.bow, frame);
     }
 
@@ -418,6 +423,8 @@ export class Actor {
         // The torso still carries the locked yaw, even when the player looks away.
         const tilt = new THREE.Quaternion().setFromAxisAngle(right, pitch);
         const torso = this.torso!;
+        const eye = eyeHeight(this.state);
+        const scale = eye / eyeHeight();
         for (const [i, side] of sides.entries()) {
             const shoulder = this.joints[1 + i * 3];
             const elbow = this.joints[2 + i * 3];
@@ -434,7 +441,7 @@ export class Actor {
             } else if (i && this.frame) {
                 // Follow the shoulder-to-grip travel. The shoulder itself can drop
                 // for a low target, so keep its height contribution smaller.
-                const lateral = grip.x - .2;
+                const lateral = grip.x - .2 * scale;
                 grip.x = .14 + lateral * .92;
                 // A forward thrust crosses the center of the screen. Keep the
                 // grip above the resource bars with the point aimed inward.
@@ -442,7 +449,7 @@ export class Actor {
                     ? THREE.MathUtils.clamp(1 - lateral / .18, 0, 1) : 0;
                 grip.x += .25 * thrust;
                 grip.z = -.46 + grip.z * .53;
-                grip.y = -.25 + (grip.y - shoulder.position.y) * .48 + (shoulder.position.y - .44) * .18;
+                grip.y = -.25 + (grip.y - shoulder.position.y) * .48 + (shoulder.position.y - .44 * scale) * .18;
                 grip.y = Math.max(grip.y, grip.z * .37);
                 const blade = up.clone().applyQuaternion(wrist);
                 const elevation = Math.atan2(blade.y, Math.hypot(blade.x, blade.z));
@@ -450,7 +457,7 @@ export class Actor {
                 if (thrust) wrist.premultiply(new THREE.Quaternion().setFromAxisAngle(up, .19 * thrust));
             } else {
                 grip.x += side * .23;
-                grip.y += torso.position.y - eyeHeight + .09;
+                grip.y += torso.position.y - eye + .09;
                 grip.z -= .07;
             }
             // Retain elbow motion while leading the sleeve in from below the view.
@@ -461,7 +468,7 @@ export class Actor {
             hand.quaternion.copy(forearm).invert().multiply(wrist);
             shoulder.position.copy(grip).addScaledVector(direction, hand.position.y)
                 .sub(elbow.position).applyQuaternion(tilt);
-            shoulder.position.y += eyeHeight - torso.position.y;
+            shoulder.position.y += eye - torso.position.y;
         }
     }
 
@@ -505,7 +512,7 @@ export class Actor {
     landmarks(): Landmarks | undefined {
         if (!this.torso || !this.alive || !this.root.visible) return;
         const hand = this.hands[1];
-        const body = this.torso.localToWorld(new THREE.Vector3(0, .28, 0));
+        const body = this.torso.localToWorld(new THREE.Vector3(0, this.state.type === 'goblin' ? .19 : .28, 0));
         const grip = hand.getWorldPosition(new THREE.Vector3());
         let tip: THREE.Vector3 | undefined;
         if (this.frame) {
@@ -584,7 +591,7 @@ export class Actor {
             return;
         }
 
-        if (!this.torso || !this.state.character) {
+        if (!this.torso) {
             this.body.rotation.x = Math.max(0, 1 - this.hitTime / 0.3) * -0.07;
             if (this.joints.length && this.lungeTime < .4) {
                 this.body.rotation.x -= .12 * Math.sin(this.lungeTime * Math.PI * 5);

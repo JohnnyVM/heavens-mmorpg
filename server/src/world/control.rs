@@ -7,13 +7,11 @@ use super::{
 use crate::protocol::EntityKind;
 
 fn melee_reach(body: &Body) -> f32 {
-    body.character.as_ref().map_or(LUNGE, |character| {
-        if character.change.is_some() || character.equipment.hands_occupied() {
-            0.
-        } else {
-            reach(character.equipment.melee())
-        }
-    })
+    match body.melee_equipment() {
+        Some(gear) if !gear.hands_occupied() => reach(gear.melee(), body.parts.kind()),
+        None if body.character.is_none() => LUNGE,
+        _ => 0.,
+    }
 }
 
 impl Instance {
@@ -38,7 +36,9 @@ impl Instance {
                 {
                     return None;
                 }
-                if entity.kind() == EntityKind::Adventurer {
+                if entity.kind() == EntityKind::Adventurer
+                    && self.entities[&id].kind() == EntityKind::Adventurer
+                {
                     let hostile = matches!((body.team, enemy.team), (Some(a), Some(b)) if a != b)
                         || body
                             .combat
@@ -47,7 +47,7 @@ impl Instance {
                             .is_some_and(|&until| self.tick < until);
                     hostile.then_some((gap, false))
                 } else {
-                    entity.accepts(&Input::Lunge).then_some((gap, true))
+                    Some((gap, entity.accepts(&Input::Lunge)))
                 }
             })
             .min_by(|a, b| a.0.total_cmp(&b.0))
@@ -79,7 +79,9 @@ impl Instance {
             {
                 return false;
             }
-            if entity.kind() == EntityKind::Adventurer {
+            if entity.kind() == EntityKind::Adventurer
+                && self.entities[&id].kind() == EntityKind::Adventurer
+            {
                 let sparring = matches!((body.team, enemy.team), (Some(a), Some(b)) if a != b);
                 if !sparring
                     && body
@@ -90,8 +92,6 @@ impl Instance {
                 {
                     return false;
                 }
-            } else if !entity.accepts(&Input::Lunge) {
-                return false;
             }
             distance(body.position, enemy.position) <= own_reach.max(melee_reach(enemy)) + 1.
                 && self.map.clear_path(body.position, enemy.position, 0.)
