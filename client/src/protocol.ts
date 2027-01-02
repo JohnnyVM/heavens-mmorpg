@@ -1,4 +1,4 @@
-export const VERSION = 12;
+export const VERSION = 13;
 export type Role = 'player' | 'observer' | 'superuser';
 export type Position = [number, number, number];
 export type Choice = 'information' | 'another' | 'again' | 'invite' | 'buy_sword' | 'buy_longbow' | 'buy_wand' | 'exit';
@@ -37,6 +37,7 @@ export interface Motion {
     speed: number;
     draw: BowDraw | null;
     gear: number;
+    left_hand: 'relaxed' | 'raised' | 'support' | 'occupied';
 }
 export interface PartState {
     name: string;
@@ -62,6 +63,7 @@ export interface EntityState {
     };
     resistances: Record<string, number>;
     alias: string;
+    dialogue_role: 'guide' | 'smith' | null;
     type: 'adventurer' | 'guard' | 'patrol' | 'cockroach' | 'dummy' | 'bullseye';
     position: Position;
     yaw: number;
@@ -173,6 +175,9 @@ export interface CombatEvent {
     position: Position;
     target_id: number | null;
     target_type: EntityState['type'] | null;
+    defense: 'guard' | 'parry' | 'clash' | 'break' | null;
+    direction: Position | null;
+    parts: string[];
     armored: boolean;
     result: 'swing' | 'launched' | 'hit' | 'miss' | 'protected' | 'healed' | 'blocked';
     surface: 'ground' | 'obstacle' | 'edge' | 'expired' | 'entity' | null;
@@ -196,7 +201,7 @@ export interface Snapshot {
     }[];
     combat_events: CombatEvent[];
     hits: {
-        tick: number; source_id: number; target_id: number; amount: number; critical: boolean; parts: string[];
+        event_id: number; tick: number; source_id: number; target_id: number; amount: number; critical: boolean; parts: string[];
     }[];
     projectile_impacts: {
         id: number; source_id: number; kind: string; position: Position; velocity: Position; attached: Position | null; contact: boolean;

@@ -7,7 +7,9 @@
     <title>Heavens MMORPG</title>
 </head>
 <body>
-    <main id="viewport" aria-label="3D world"></main>
+    <main id="viewport" aria-label="3D world">
+        <div id="defeat" role="status" hidden>You have fallen</div>
+    </main>
     <aside id="physics" hidden>
         <strong id="physics-weapon">Physics</strong>
         <div class="legend"><span>Weapon</span><span>Actor</span><span>Terrain</span></div>
@@ -59,6 +61,7 @@
         <p id="encounter"></p>
         <p id="controls"></p>
         <button id="camera" hidden>Third person (C)</button>
+        <label><input id="camera-impacts" type="checkbox" checked> Camera motion on impact</label>
         <div id="debug" hidden>
             <label><input id="geometry" type="checkbox" checked> Collision / zones / patrol</label>
             <label><input id="markers" type="checkbox" checked> Entity markers</label>

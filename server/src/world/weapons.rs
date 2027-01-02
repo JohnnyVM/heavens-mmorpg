@@ -1,11 +1,11 @@
 use super::{
-    combat::Strike,
+    combat::{unit_direction, Strike},
     entity::Body,
     rpg::Gear,
     shape::{dot, forward, right, sub},
     Instance, Map, TICK_HZ,
 };
-use crate::protocol::{ActionResult, ImpactSurface};
+use crate::protocol::{ActionResult, Defense, ImpactSurface};
 use heavens_physics::{
     first_contact_from, skeleton, Arm, Motion, Pose, Scalar, Time, Vector, WeaponMotion, WeaponPose,
 };
@@ -87,6 +87,15 @@ struct Impact {
     grip: [f64; 3],
     rotation: [f64; 4],
     fraction: f64,
+    #[serde(skip)]
+    display: ContactDisplay,
+}
+
+#[derive(Clone, Debug)]
+struct ContactDisplay {
+    direction: Option<[f32; 3]>,
+    center: [f32; 3],
+    anchors: BTreeMap<u32, [f32; 3]>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -190,6 +199,23 @@ struct ReturnPath {
 }
 
 impl WeaponState {
+    pub(super) fn contact_display(
+        &self,
+        tick: u64,
+        target: Option<u32>,
+    ) -> Option<([f32; 3], Option<[f32; 3]>)> {
+        let (at, impact) = self.impact.as_ref()?;
+        if *at != tick {
+            return None;
+        }
+        let display = &impact.display;
+        let position = target
+            .and_then(|id| display.anchors.get(&id))
+            .copied()
+            .unwrap_or(display.center);
+        Some((position, display.direction))
+    }
+
     pub fn active(&self) -> bool {
         self.stroke.is_some()
     }
@@ -361,29 +387,39 @@ fn ready_pose(body: &Body, in_combat: bool) -> Option<Frame> {
     // The idle stance keeps the weapon to the side and cannot intercept.
     let guarding = body.combat.guard_since.is_some();
     let low = guarding && body.low_guard;
-    let (offset, reach, height, pitch) = if low {
+    let item = character.equipment.melee();
+    let (offset, reach, height, pitch, blade_yaw) = if low {
         pivot[1] -= 0.4;
-        (0., 0.39, 0.63, -1.1)
+        (0., 0.39, 0.63, -1.1, 0.86)
     } else if guarding {
-        (0.06, 0.43, 1.04, 0.38)
+        (0.06, 0.43, 1.04, 0.38, 1.36)
     } else if in_combat {
-        (0.35, GRIP, 1.38, 0.06)
+        match item {
+            Some(Gear::Sword) => (-0.54, 0.46, 1.27, 0.82, 0.36),
+            Some(Gear::Mace) => (-0.44, 0.33, 1.17, 1.32, 0.04),
+            Some(Gear::Dagger) => (0.16, 0.31, 1.21, 0.52, -0.16),
+            _ => (-0.26, 0.26, 1.39, 0.18, 0.),
+        }
     } else {
-        (0.42, 0.45, 1.29, -0.07)
+        match item {
+            Some(Gear::Sword | Gear::Mace) => (-0.45, 0.31, 1.06, 0.44, 0.22),
+            Some(Gear::Dagger) => (0.42, 0.45, 1.29, -0.07, -0.42),
+            _ if body.dialogue.is_some() => return None,
+            _ => {
+                let swing = (body.travel * 2.5).sin() * (body.travel_speed / 3.).clamp(0., 1.);
+                let angle = 0.16 - 0.34 * swing;
+                (0., 0.66 * angle.sin(), 1.36 - 0.66 * angle.cos(), -1.2, 0.)
+            }
+        }
     };
     let angle = f64::from(body.yaw) - offset;
     let (sin, cos) = angle.sin_cos();
-    let rotation = if guarding {
-        let angle = if low { 0.86 } else { 1.36 };
-        tilted_rotation(f64::from(body.yaw) + angle, pitch)
-    } else {
-        tilted_rotation(angle, pitch)
-    };
+    let rotation = tilted_rotation(f64::from(body.yaw) + blade_yaw, pitch);
     let pose = WeaponPose {
         grip: [pivot[0] - reach * sin, height, pivot[2] - reach * cos],
         rotation: rotation.map(|value| value.sample()),
     };
-    let profile = sweep(character.equipment.melee());
+    let profile = sweep(item);
     // Let the elbow bend slightly outward when carrying the weapon low.
     let side = right(body.yaw);
     let arm = Arm {
@@ -395,6 +431,30 @@ fn ready_pose(body: &Body, in_combat: bool) -> Option<Frame> {
 }
 
 impl Body {
+    pub(super) fn left_hand(&self, in_combat: bool) -> skeleton::LeftHand {
+        use skeleton::LeftHand;
+        let Some(character) = &self.character else {
+            return LeftHand::Relaxed;
+        };
+        let equipment = character.equipment;
+        if equipment.left.is_some() || character.change.is_some() {
+            LeftHand::Occupied
+        } else if !self.parts.can_attack() {
+            LeftHand::Relaxed
+        } else if matches!(equipment.melee(), Some(Gear::Sword | Gear::Mace)) {
+            LeftHand::Support
+        } else if in_combat
+            || self.combat.preparing.is_some()
+            || self.combat.weapon.active()
+            || self.combat.weapon.frame.is_some()
+            || self.combat.guard_since.is_some()
+        {
+            LeftHand::Raised
+        } else {
+            LeftHand::Relaxed
+        }
+    }
+
     fn weapon_frame(&self, in_combat: bool) -> Option<Frame> {
         if let Some(frame) = &self.combat.weapon.frame {
             return Some(frame.clone());
@@ -419,6 +479,7 @@ impl Body {
             distance: motion.distance,
             speed: motion.speed,
             gear: motion.gear,
+            left_hand: motion.left_hand,
             draw: motion
                 .draw
                 .map_or([0.; 3], |d| [d.strength, d.offset, d.pitch]),
@@ -662,7 +723,9 @@ impl SweepTarget {
     // wielder does not move. Only the remaining interval is revised.
     fn revised(self: &Arc<Self>, time: &Time, body: &Body) -> Self {
         let mut end = self.end;
-        end.weapon = body.skeleton_input().weapon;
+        let current = body.skeleton_input();
+        end.weapon = current.weapon;
+        end.left_hand = current.left_hand;
         Self {
             id: self.id,
             body: self.body.clone(),
@@ -960,7 +1023,7 @@ struct SweepJob {
 enum Contact {
     Wall(usize),
     Blade(u32),
-    Guard(u32),
+    Guard(u32, Option<Defense>),
     // Keep the box index until impact. Only some joints may change path.
     Body(u32, usize),
 }
@@ -975,6 +1038,58 @@ struct SolvedSweep {
 }
 
 impl SweepJob {
+    fn display(&self, frame: &Frame, time: &Time, contacts: &[Contact]) -> ContactDisplay {
+        let fraction = time.exact_value().sample();
+        let sample = |t: f64| {
+            let t = Scalar::from_sample(t).unwrap();
+            self.weapon
+                .body()
+                .center(&t)
+                .map(|axis| axis.sample() as f32)
+        };
+        let before = sample((fraction - 0.001).max(0.));
+        let after = sample((fraction + 0.001).min(1.));
+        let direction = unit_direction(std::array::from_fn(|i| after[i] - before[i]));
+        let mut anchors = BTreeMap::new();
+        for contact in contacts {
+            let id = match *contact {
+                Contact::Body(id, _) | Contact::Guard(id, _) | Contact::Blade(id) => id,
+                Contact::Wall(_) => continue,
+            };
+            let Some(target) = self.targets.iter().find(|target| target.id == id) else {
+                continue;
+            };
+            let shape = match *contact {
+                Contact::Body(_, index) => target.boxes().get(index),
+                Contact::Guard(..) => target.guard.as_ref(),
+                Contact::Blade(_) => target.blade.as_ref().map(|blade| blade.body()),
+                Contact::Wall(_) => None,
+            };
+            let Some(shape) = shape else {
+                continue;
+            };
+            // Project the contacted box center onto the blade's length. This
+            // is a visual anchor, independent of exact collision decisions.
+            let center = shape.center(&time.exact_value()).map(|v| v.sample());
+            let axis: [f64; 3] = std::array::from_fn(|i| frame.blade.center[i] - frame.grip[i]);
+            let projection = (0..3)
+                .map(|i| (center[i] - frame.grip[i]) * axis[i])
+                .sum::<f64>();
+            let length = axis.iter().map(|d| d * d).sum::<f64>();
+            if length <= f64::EPSILON {
+                continue;
+            }
+            let along = (projection / length).clamp(0., 2.);
+            let anchor = std::array::from_fn(|i| (frame.grip[i] + along * axis[i]) as f32);
+            anchors.entry(id).or_insert(anchor);
+        }
+        ContactDisplay {
+            direction,
+            center: frame.blade.center.map(|v| v as f32),
+            anchors,
+        }
+    }
+
     fn solve(self, walls: &[Motion]) -> SolvedSweep {
         let mut sweep = SolvedSweep {
             job: self,
@@ -1022,7 +1137,7 @@ impl SolvedSweep {
             if let Some(guard) = &target.guard {
                 if blade.may_overlap(guard) {
                     if let Some(time) = first_contact_from(blade, guard, start) {
-                        self.events.push((time, Contact::Guard(target.id)));
+                        self.events.push((time, Contact::Guard(target.id, None)));
                     }
                 }
             }
@@ -1238,12 +1353,12 @@ impl Instance {
                         self.contacts.clashes += 1;
                     }
                     Contact::Blade(_) => {}
-                    Contact::Guard(id) => {
+                    Contact::Guard(id, _) => {
                         if self.entities[id].body().combat.guarding(self.tick) {
                             contacts
                                 .entry(*attacker)
                                 .or_default()
-                                .push(Contact::Guard(*id));
+                                .push(Contact::Guard(*id, None));
                         }
                     }
                     Contact::Body(target, index) => {
@@ -1276,10 +1391,11 @@ impl Instance {
                     .iter()
                     .any(|c| matches!(c, Contact::Wall(_) | Contact::Blade(_)))
                 {
+                    group.retain(|c| !matches!(c, Contact::Guard(..)));
                     continue;
                 }
                 group.retain(|contact| {
-                    let Contact::Guard(defender) = *contact else {
+                    let Contact::Guard(defender, _) = *contact else {
                         return true;
                     };
                     let source = self.entities[&attacker].body();
@@ -1294,15 +1410,37 @@ impl Instance {
                 });
             }
             for (id, count) in guards {
-                let combat = &mut self.entities.get_mut(&id).unwrap().body_mut().combat;
-                if !combat.intercept(self.tick, count) {
-                    // A broken guard leaves the body contacts and the rest
-                    // of each incoming trajectory available to the solver.
-                    for group in contacts.values_mut() {
-                        group.retain(
-                            |contact| !matches!(contact, Contact::Guard(target) if *target == id),
+                let defense = self.intercept_guard(id, count);
+                for (&attacker, group) in &mut contacts {
+                    group.retain_mut(|contact| {
+                        let Contact::Guard(target, outcome) = contact else {
+                            return true;
+                        };
+                        if *target != id {
+                            return true;
+                        }
+                        if defense != Defense::Break {
+                            *outcome = Some(defense);
+                            return true;
+                        }
+                        // Keep the remaining trajectory and body contacts after a break.
+                        let job = &active[&attacker].job;
+                        let event = self.record_event(
+                            attacker,
+                            job.stroke.strike,
+                            self.tick,
+                            "blocked",
+                            Some(id),
                         );
-                    }
+                        event.defense = Some(defense);
+                        if let Ok(frame) = job.weapon.frame(&time, "Contact") {
+                            let display = job.display(&frame, &time, std::slice::from_ref(contact));
+                            event.direction = display.direction;
+                            event.position =
+                                display.anchors.get(&id).copied().unwrap_or(display.center);
+                        }
+                        false
+                    });
                 }
             }
             contacts.retain(|_, group| !group.is_empty());
@@ -1360,7 +1498,7 @@ impl Instance {
             active.contains_key(attacker)
                 && match event {
                     Contact::Wall(_) => true,
-                    Contact::Blade(id) | Contact::Guard(id) => !revised.contains(id),
+                    Contact::Blade(id) | Contact::Guard(id, _) => !revised.contains(id),
                     Contact::Body(id, index) => {
                         !revised.contains(id) || !targets[id].boxes()[*index].revised_at(time)
                     }
@@ -1496,34 +1634,28 @@ impl Instance {
 
     fn apply_sweep(
         &mut self,
-        sweep: SolvedSweep,
+        mut sweep: SolvedSweep,
         time: Option<&Time>,
         contacts: Vec<Contact>,
         hits: &mut Vec<MeleeHit>,
     ) {
-        let SweepJob {
-            attacker,
-            mut stroke,
-            position,
-            weapon,
-            ..
-        } = sweep.job;
+        let attacker = sweep.job.attacker;
+        let position = sweep.job.position;
         if time.is_some_and(|time| *time < Time::at(1.into())) {
             self.contacts.revisions += 1;
         }
         let combat = &mut self.entities.get_mut(&attacker).unwrap().body_mut().combat;
-        let strike = stroke.strike;
-        let origin = stroke.origin;
-        let Ok(frame) = stroke.advance(position, &weapon, time) else {
+        let strike = sweep.job.stroke.strike;
+        let origin = sweep.job.stroke.origin;
+        let Ok(frame) = sweep.job.stroke.advance(position, &sweep.job.weapon, time) else {
             combat.report(self.tick, strike.name, "blocked", None, 0);
             combat.weapon = Default::default();
             return;
         };
         let state = &mut combat.weapon;
         state.solve_ms = Some(sweep.solve_ms);
-        let returning = stroke.returning.is_some();
+        let returning = sweep.job.stroke.returning.is_some();
         let progress = frame.progress;
-        let contact_position = frame.blade.center.map(|value| value as f32);
         if let Some(time) = time {
             state.impact = Some((
                 self.tick,
@@ -1533,10 +1665,11 @@ impl Instance {
                     grip: frame.grip,
                     rotation: frame.blade.rotation,
                     fraction: time.exact_value().sample(),
+                    display: sweep.job.display(&frame, time, &contacts),
                 },
             ));
         }
-        state.stroke = Some(stroke);
+        state.stroke = Some(sweep.job.stroke);
         state.frame = Some(frame);
         if !returning {
             return;
@@ -1574,19 +1707,25 @@ impl Instance {
             _ => None,
         });
         let guard = contacts.iter().find_map(|contact| match contact {
-            Contact::Guard(id) => Some(*id),
+            Contact::Guard(id, Some(defense)) => Some((*id, *defense)),
             _ => None,
         });
         if wall.is_some() || blade.is_some() || guard.is_some() {
             state.contact = wall
                 .map(|index| format!("Wall {}", index + 1))
                 .or_else(|| blade.map(|other| format!("Blade {other}")))
-                .or_else(|| guard.map(|other| format!("Guard {other}")));
-            combat.report(self.tick, strike.name, "blocked", guard, 0);
-            if let Some(defender) = guard {
+                .or_else(|| guard.map(|(other, _)| format!("Guard {other}")));
+            combat.report(
+                self.tick,
+                strike.name,
+                "blocked",
+                guard.map(|(id, _)| id),
+                0,
+            );
+            if let Some((defender, defense)) = guard {
                 let event =
                     self.record_event(attacker, strike, self.tick, "blocked", Some(defender));
-                event.position = contact_position;
+                event.defense = Some(defense);
             }
             if let Some(index) = wall {
                 let surface = match index.checked_sub(self.map.obstacles.len()) {
@@ -1596,13 +1735,17 @@ impl Instance {
                 };
                 let event = self.record_event(attacker, strike, self.tick, "blocked", None);
                 event.surface = Some(surface);
-                event.position = contact_position;
+                if matches!(surface, ImpactSurface::Ground) {
+                    event.position[1] = 0.;
+                }
             }
             // Both blades reverse, but the pair produces one contact event.
             for contact in &contacts {
-                if matches!(contact, Contact::Blade(id) if attacker < *id) {
-                    self.record_event(attacker, strike, self.tick, "blocked", None)
-                        .position = contact_position;
+                if let Contact::Blade(id) = *contact {
+                    if attacker < id {
+                        self.record_event(attacker, strike, self.tick, "blocked", Some(id))
+                            .defense = Some(Defense::Clash);
+                    }
                 }
             }
             return;
@@ -1682,8 +1825,9 @@ impl Instance {
             .collect();
         for (hit, from_behind) in eligible {
             let (attacker, target, strike) = (hit.attacker, hit.target, hit.strike);
-            let outcome = self.resolve_hit(attacker, target, strike, false, &hit.parts);
-            self.record_contact(attacker, strike, &outcome, from_behind);
+            let event = self.resolve_hit(attacker, target, strike, false, &hit.parts);
+            event.from_behind = from_behind;
+            let outcome = event.action_result(strike);
             self.entities
                 .get_mut(&attacker)
                 .unwrap()
@@ -1715,7 +1859,7 @@ impl Instance {
         };
         if let Some(reason) = blocked {
             let outcome = ActionResult::new(self.tick, strike.name, reason, Some(target), 0);
-            self.record_contact(attacker, strike, &outcome, false);
+            self.record_event(attacker, strike, self.tick, reason, Some(target));
             let combat = &mut self.entities.get_mut(&attacker).unwrap().body_mut().combat;
             combat.last_action = Some(outcome);
             return None;

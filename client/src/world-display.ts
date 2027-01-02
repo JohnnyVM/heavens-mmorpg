@@ -4,11 +4,13 @@ export interface WorldDisplay {
     memory: WebAssembly.Memory;
     pose_buffer(): number;
     pose(kind: number, distance: number, speed: number, gear: number, strength: number,
-        offset: number, pitch: number, bow: number, armed: number): void;
+        offset: number, pitch: number, bow: number, armed: number, leftHand: number): void;
     display_blend(dt: number): number;
     display_position(current: number, target: number, blend: number): number;
     display_yaw(current: number, target: number, blend: number): number;
 }
+
+const leftHand = { relaxed: 0, raised: 1, support: 2, occupied: 3 };
 
 // Joint transforms use local XYZ and XYZW. The weapon frame uses world XYZ and WXYZ.
 export function jointTransforms(display: WorldDisplay, cockroach: boolean, root: Position, yaw: number,
@@ -25,7 +27,7 @@ export function jointTransforms(display: WorldDisplay, cockroach: boolean, root:
     }
     const draw = motion.draw;
     display.pose(Number(cockroach), motion.distance, motion.speed, motion.gear, draw?.strength ?? 0,
-        draw?.offset ?? 0, draw?.pitch ?? 0, Number(bow), Number(!!frame));
+        draw?.offset ?? 0, draw?.pitch ?? 0, Number(bow), Number(!!frame), leftHand[motion.left_hand]);
     // The evaluator can grow its memory and the next actor reuses the buffer.
     return new Float64Array(display.memory.buffer, pointer, (cockroach ? 6 : 11) * 7).slice();
 }

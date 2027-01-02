@@ -1,5 +1,6 @@
 import './style.css';
 import { GameAudio } from './audio';
+import { CombatPresentation, type CombatFrame } from './combat-presentation';
 import { version as clientVersion } from '../package.json';
 import { CameraManager } from './camera';
 import { Control } from './control';
@@ -31,6 +32,15 @@ async function main(): Promise<void> {
     const hud = element('hud');
     const soundButton = element<HTMLButtonElement>('sound-toggle');
     const audio = new GameAudio(soundButton);
+    const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
+    const cameraImpacts = element<HTMLInputElement>('camera-impacts');
+    let presentation: CombatPresentation | undefined;
+    let tickHz: number;
+    try { cameraImpacts.checked = localStorage.getItem('heavens.cameraImpacts') !== 'off'; } catch { /* Optional storage. */ }
+    cameraImpacts.onchange = () => {
+        cameras.clearImpulse();
+        try { localStorage.setItem('heavens.cameraImpacts', cameraImpacts.checked ? 'on' : 'off'); } catch { /* Session only. */ }
+    };
     const mode = element('mode');
     const metrics = element('metrics');
     const controls = element('controls');
@@ -83,6 +93,7 @@ async function main(): Promise<void> {
     const encounter = element('encounter');
     const meters = ['health', 'mana', 'stamina'].map(id => element<HTMLMeterElement>(id));
     const viewport = element('viewport');
+    const defeat = element('defeat');
     const touchDevice = window.matchMedia('(hover: none) and (pointer: coarse)');
     const landscape = window.matchMedia('(orientation: landscape)');
     const touchControls = element('touch-controls');
@@ -255,13 +266,10 @@ async function main(): Promise<void> {
         connection?.gameplay('/choose', { choice: option });
     }
 
-    function updateDamage(frame: Snapshot, previous: Snapshot | null): void {
-        if (!previous || frame.controlled_id === null || frame.controlled_id !== previous.controlled_id) return;
-        const previousTick = previous.tick;
-        const hits = frame.combat_events.filter(event => event.result === 'hit' && event.amount > 0 &&
-            event.target_id === frame.controlled_id && event.tick > previousTick && (!frame.paused || event.tick === frame.tick));
+    function updateDamage(frame: CombatFrame, player: number): void {
+        if (cameraImpacts.checked && !reducedMotion.matches) cameras.impact(frame.events, player);
+        const hits = frame.events.filter(event => event.result === 'hit' && event.amount > 0 && event.target_id === player);
         if (!hits.length) return;
-        cameras.shake(true);
         damageFlash.getAnimations().forEach(animation => animation.cancel());
         damageFlash.animate([{ opacity: .8 }, { opacity: 0 }], { duration: 450, easing: 'ease-out' });
         if (hits.some(hit => hit.from_behind)) {
@@ -315,7 +323,7 @@ async function main(): Promise<void> {
                 : last.action.replaceAll('_', ' ') + ' · ' + last.result.replaceAll('_', ' ') +
                     (last.result === 'healed' ? ' · +' + last.amount + ' HP' : '')
             : '';
-        feedback.textContent = player.hp === 0 ? `Respawning in ${Math.ceil(player.respawn_ticks / 10)}s`
+        feedback.textContent = player.hp === 0 ? `Respawning in ${Math.ceil(player.respawn_ticks / tickHz)}s`
             : input.drawing ? 'Draw a gesture · Release to use' : result;
         if (last?.action === 'talk' && frame.tick - last.tick < 25) {
             if (last.result === 'party_unavailable') feedback.textContent = 'Party full or player already grouped.';
@@ -334,9 +342,7 @@ async function main(): Promise<void> {
         }
         if (status?.dialogue) feedback.textContent = '';
         if (!controlled && role !== 'observer') feedback.textContent = 'Another controller has taken over this NPC.';
-        combatStatus.hidden = !controlled || !player.in_combat;
-        const statusText = 'In combat';
-        if (combatStatus.textContent !== statusText) combatStatus.textContent = statusText;
+        combatStatus.hidden = !controlled || !player.hp || !player.in_combat;
         const attack = player.attack;
         if (controlled && attack && frame.tick - attack.tick < 3 && attack.tick !== attackTick) {
             attackTick = attack.tick;
@@ -348,7 +354,7 @@ async function main(): Promise<void> {
             attackEffect.getAnimations().forEach(animation => animation.cancel());
             attackEffect.animate([
                 { opacity: 0, transform: 'translate(-50%, -50%) scale(.3)' },
-                { opacity: .9, transform: 'translate(-50%, -50%) scale(1)', offset: .35 },
+                { opacity: attack.kind === 'melee' ? .35 : .9, transform: 'translate(-50%, -50%) scale(1)', offset: .35 },
                 { opacity: 0, transform: 'translate(-50%, -50%) scale(1.35)' },
             ], { duration: 270, easing: 'ease-out' });
         }
@@ -387,6 +393,7 @@ async function main(): Promise<void> {
             : direction ? directions[direction] + ' ' + direction.replace('_', ' ')
             : combat.riposte_until > frame.tick ? 'Riposte' : combat.phase === 'guard' ? 'Guard' : '';
         weaponCue.hidden = !cue;
+        weaponCue.classList.toggle('riposte', cue === 'Riposte');
         if (weaponCue.textContent !== cue) weaponCue.textContent = cue;
         const incoming = !input.bow && player.character?.equipment.right !== 'book' && player.can_attack ? aim.incoming(input, frame.tick) : undefined;
         incomingCue.hidden = !incoming?.combat.direction;
@@ -407,7 +414,7 @@ async function main(): Promise<void> {
         output.scrollTop = output.scrollHeight;
     }
     function resetControl(actor: string | null, angle: number): void {
-        cameras.shake(false);
+        cameras.clearImpulse();
         for (const effect of [damageFlash, rearHit, meters[2]]) effect.getAnimations().forEach(animation => animation.cancel());
         input.reset(angle);
         attackStar.hidden = weaponCue.hidden = incomingCue.hidden = focusMarker.hidden = aimGuide.hidden = true;
@@ -429,6 +436,7 @@ async function main(): Promise<void> {
     );
 
     function onMessage(message: ServerMessage, received: number): void {
+        if (message.type === 'welcome') tickHz = message.tick_hz;
         if (message.type === 'command_result') {
             if (message.result && typeof message.result === 'object' && 'queued' in message.result) return;
             log(JSON.stringify(message.result));
@@ -443,6 +451,8 @@ async function main(): Promise<void> {
             return;
         }
         if (message.type === 'joined') {
+            defeat.hidden = true;
+            presentation = new CombatPresentation(tickHz);
             snapshots.join(message.instance_id);
             control.clear();
             control.join(message.npc_id);
@@ -493,7 +503,7 @@ async function main(): Promise<void> {
             input.reset(input.yaw, -0.19);
             input.focus();
         }
-        updateDamage(message, previous);
+        presentation!.accept(message, received);
         if (player && message.controlled_id === player.id && previous?.controlled_id === player.id) {
             const prior = previous.entities.find(e => e.id === player.id)?.combat.exhaustion_count ?? 0;
             const failures = player.combat.exhaustion_count - prior;
@@ -575,6 +585,8 @@ async function main(): Promise<void> {
         playerButton.disabled = observerButton.disabled = superuserButton.disabled = true;
         connection = new Connection(selectedRole, token.value, onMessage, () => {
             snapshots.clear();
+            defeat.hidden = true;
+            presentation = undefined;
             control.clear();
             connection = null;
             role = null;
@@ -731,15 +743,18 @@ async function main(): Promise<void> {
         if (!snapshots.joined || snapshot) {
             input.update(dt);
             const strength = updateWeaponCues(snapshot, dt);
+            const cues = snapshot && presentation?.sample(now, reducedMotion.matches);
+            if (cues && defeat.hidden === cues.defeated) defeat.hidden = !cues.defeated;
+            if (cues && snapshot.controlled_id !== null) updateDamage(cues, snapshot.controlled_id);
             world.update(dt, control.viewedId, cameras.mode === 'first_person' ? input.pitch : undefined, input.drawing, {
                 forward: input.forward, strafe: input.strafe, yaw: input.yaw,
-            });
+            }, cues ?? undefined);
             cameras.update(dt, world.position(control.viewedId));
-            audio.update(cameras.camera, snapshot, lastSnapshotTime, strength);
+            audio.update(cameras.camera, snapshot, lastSnapshotTime, strength, cues ?? undefined);
         }
         try {
             world.renderDamage(cameras.camera);
-            if (snapshot?.controlled_id != null && hud.hidden && terminal.hidden && dialogue.hidden) {
+            if (snapshot?.controlled_id != null && defeat.hidden && hud.hidden && terminal.hidden && dialogue.hidden) {
                 aim.marker(cameras.camera, focusMarker);
             }
             world.renderer.render(world.scene, cameras.camera);

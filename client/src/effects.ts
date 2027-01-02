@@ -9,6 +9,11 @@ const effects = {
     shell: { duration: .15, from: 1350, to: 480, noise: .8, filter: .75 },
     tap: { duration: .12, from: 260, to: 130, noise: .18, filter: .12 },
     armor: { duration: .25, from: 2400, to: 1700, noise: .28, filter: .5 },
+    guard: { duration: .16, from: 830, to: 350, noise: .48, filter: .42 },
+    parry: { duration: .48, from: 2190, to: 2070, noise: .12, filter: .62 },
+    clash: { duration: .36, from: 1520, to: 1250, noise: .36, filter: .72 },
+    break: { duration: .24, from: 370, to: 70, noise: .82, filter: .64 },
+    breath: { duration: 1.65, from: 0, to: 0, noise: 1, filter: .16 },
     critical: { duration: .22, from: 1900, to: 2600, noise: .12, filter: .4 },
     bolt: { duration: .35, from: 1800, to: 180, noise: .85, filter: .7 },
     fire: { duration: .55, from: 120, to: 42, noise: .76, filter: .08 },
@@ -29,6 +34,14 @@ export function synthesize(context: AudioContext, name: Effect): AudioBuffer {
     let air = 0;
     for (let i = 0; i < samples.length; i++) {
         const progress = i / samples.length;
+        if (name === 'breath') {
+            // Two noise envelopes, with a darker, longer exhale.
+            const inhale = progress < .4;
+            const t = inhale ? progress / .4 : (progress - .4) / .6;
+            air += (inhale ? .27 : .12) * (Math.random() * 2 - 1 - air);
+            samples[i] = Math.sin(Math.PI * t) ** 2 * air * (inhale ? .6 : 1);
+            continue;
+        }
         const envelope = Math.min(1, i / (sampleRate * .006)) * (1 - progress) ** 2;
         const frequency = from * (to / from) ** progress;
         phase += 2 * Math.PI * frequency / sampleRate;
@@ -36,6 +49,9 @@ export function synthesize(context: AudioContext, name: Effect): AudioBuffer {
         let tone = Math.sin(phase);
         if (name === 'bolt') tone *= Math.sin(phase * 1.73) * Math.random();
         if (name === 'armor') tone *= Math.sin(phase * .031);
+        if (name === 'parry' || name === 'clash') {
+            tone = .45 * tone + .32 * Math.sin(phase * 1.47) + .23 * Math.sin(phase * 2.71);
+        }
         if (name === 'chime' || name === 'greater') tone += .34 * Math.sin(phase * 2.01);
         if (name === 'greater') tone += .45 * Math.sin(phase * 1.5);
         samples[i] = envelope * (tone * (1 - noise) + air * noise);

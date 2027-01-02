@@ -1,5 +1,6 @@
 import { Vector3, type PerspectiveCamera } from 'three/webgpu';
 import { synthesize, type Effect } from './effects';
+import type { CombatFrame } from './combat-presentation';
 import type { CombatEvent, EntityState, Position, Snapshot } from './protocol';
 
 const recordings = ['poring', 'cockroach', 'swing', 'impact', 'draw', 'release', 'flyby'] as const;
@@ -39,6 +40,8 @@ export class GameAudio {
     private previous?: Snapshot;
     private theme?: Voice;
     private tension?: Voice;
+    private breathing?: Voice;
+    private quietUntil = 0;
     private muted = false;
     private joined = false;
     private joining = false;
@@ -135,6 +138,8 @@ export class GameAudio {
         for (const voice of this.voices) voice.source.stop();
         this.voices.clear();
         this.tension = undefined;
+        this.breathing = undefined;
+        this.quietUntil = 0;
         this.idle.clear();
         this.passed.clear();
         this.previous = undefined;
@@ -167,7 +172,7 @@ export class GameAudio {
         const voice = { source, gain, priority, idleId: cue.idleId };
         source.buffer = buffer;
         let filter: BiquadFilterNode | undefined;
-        if (clip === 'draw') {
+        if (clip === 'draw' || clip === 'breath') {
             source.loop = true;
             source.connect(gain);
         } else {
@@ -199,6 +204,7 @@ export class GameAudio {
             panner?.disconnect();
             this.voices.delete(voice);
             if (this.tension === voice) this.tension = undefined;
+            if (this.breathing === voice) this.breathing = undefined;
         };
         source.start(context.currentTime + (cue.delay ?? 0));
         return voice;
@@ -212,6 +218,19 @@ export class GameAudio {
         }
         this.tension ??= this.play('draw', { position: this.ear.toArray(), priority: 4, volume: 0 });
         this.tension?.gain.gain.setTargetAtTime(.32 * strength, this.context!.currentTime, .02);
+    }
+
+    private breathe(fatigue: number): void {
+        if (fatigue < .02) {
+            if (this.breathing) this.fade(this.breathing, .1);
+            this.breathing = undefined;
+            return;
+        }
+        this.breathing ??= this.play('breath', { position: this.ear.toArray(), priority: 1, volume: 0 });
+        if (!this.breathing) return;
+        const time = this.context!.currentTime;
+        this.breathing.source.playbackRate.setTargetAtTime(.77 + fatigue * .56, time, .15);
+        this.breathing.gain.gain.setTargetAtTime(.19 * fatigue, time, .08);
     }
 
     private attack(event: CombatEvent, priority: number): void {
@@ -259,9 +278,29 @@ export class GameAudio {
             return;
         }
         const cue = { position: event.position, priority };
-        if (event.result === 'blocked' || event.result === 'protected' || event.amount === 0) {
-            this.play('tap', { ...cue, volume: .22 });
+        if (event.defense) {
+            this.play(event.defense, { ...cue, volume: event.defense === 'guard' ? .35 : .49 });
             return;
+        }
+        if (event.result === 'blocked' || event.result === 'protected' || event.amount === 0) {
+            this.play(event.armored ? 'armor' : 'tap', {
+                ...cue, volume: .22, rate: event.result === 'protected' ? 1.65 : .85,
+            });
+            return;
+        }
+        if (event.killed) {
+            this.play('death', { ...cue, volume: .38 });
+            if (priority >= 3) {
+                const now = this.context!.currentTime;
+                this.quietUntil = now + .32;
+                for (const voice of this.voices) {
+                    if (voice.idleId !== undefined) this.fade(voice, .06);
+                }
+            }
+        }
+        if (event.kind === 'melee') {
+            const heavy = event.weapon === 'mace';
+            this.play('punch', { ...cue, volume: heavy ? .48 : .22, rate: heavy ? .56 : .86 });
         }
         if (event.kind === 'bolt' || event.kind === 'fire_bolt') {
             this.play(event.kind === 'bolt' ? 'bolt' : 'fire', { ...cue, rate: .72 });
@@ -271,7 +310,6 @@ export class GameAudio {
         } else if (event.target_type === 'adventurer') {
             this.play('body', cue);
             if (event.armored) this.play('armor', { ...cue, volume: .21 });
-            if (event.killed) this.play('death', { ...cue, volume: .2, delay: .1 });
         } else if (event.target_type) {
             this.play(event.target_type === 'cockroach' ? 'shell' : 'impact', cue);
             this.play(creature(event.target_type), {
@@ -315,7 +353,9 @@ export class GameAudio {
             active.add(id);
             const next = this.idle.get(id);
             if (next !== undefined && next > frame.tick) continue;
-            if (next !== undefined) this.play(creature(type), { position, priority: 0, volume: .3, idleId: id });
+            if (next !== undefined && this.context!.currentTime >= this.quietUntil) {
+                this.play(creature(type), { position, priority: 0, volume: .3, idleId: id });
+            }
             this.idle.set(id, frame.tick + 80 + Math.floor(Math.random() * 121));
         }
         for (const id of this.idle.keys()) if (!active.has(id)) this.idle.delete(id);
@@ -324,7 +364,7 @@ export class GameAudio {
         }
     }
 
-    update(camera: PerspectiveCamera, frame: Snapshot | null, received: number, strength: number): void {
+    update(camera: PerspectiveCamera, frame: Snapshot | null, received: number, strength: number, cues?: CombatFrame): void {
         if (!this.context || this.muted || document.hidden || !frame || !this.joined) return;
         this.ear.copy(camera.position);
         const listener = this.context.listener;
@@ -336,16 +376,15 @@ export class GameAudio {
         if (frame.paused && !previous?.paused) this.clearWorld();
         this.previous = frame;
         this.draw(frame.paused ? 0 : strength);
+        this.breathe(cues?.fatigue ?? 0);
         if (!previous) {
             for (const projectile of frame.projectiles) this.passed.add(projectile.id);
             return;
         }
-        if (frame === previous) return;
         const player = frame.controlled_id;
         const current = (tick: number) => tick > previous.tick && (!frame.paused || tick === frame.tick)
             && performance.now() - received + (frame.tick - tick) * 100 < 300;
-        for (const event of frame.combat_events) {
-            if (!current(event.tick)) continue;
+        for (const event of cues?.events ?? []) {
             const priority = player !== null && (event.source_id === player || event.target_id === player) ? 3 : 1;
             if (event.result === 'swing' || event.result === 'launched' || event.result === 'healed') {
                 this.attack(event, priority);
@@ -354,6 +393,7 @@ export class GameAudio {
                 this.impact(event, priority);
             }
         }
+        if (frame === previous) return;
         if (!frame.paused && !previous.paused && current(frame.tick)) {
             for (const projectile of frame.projectiles) this.flyby(projectile, previous, frame);
         }

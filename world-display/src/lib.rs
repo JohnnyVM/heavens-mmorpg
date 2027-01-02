@@ -1,7 +1,7 @@
 //! Presentation of authoritative entity transforms and shared skeleton poses.
 //! The server remains the sole owner of gameplay state.
 
-use heavens_physics::skeleton::{self, Input, Kind};
+use heavens_physics::skeleton::{self, Input, Kind, LeftHand};
 use std::cell::RefCell;
 
 thread_local! {
@@ -26,6 +26,7 @@ pub extern "C" fn pose(
     pitch: f64,
     bow: u32,
     armed: u32,
+    left_hand: u32,
 ) {
     BUFFER.with(|buffer| {
         let mut values = buffer.borrow_mut();
@@ -38,6 +39,12 @@ pub extern "C" fn pose(
             gear,
             draw: [strength, offset, pitch],
             bow: bow != 0,
+            left_hand: match left_hand {
+                1 => LeftHand::Raised,
+                2 => LeftHand::Support,
+                3 => LeftHand::Occupied,
+                _ => LeftHand::Relaxed,
+            },
             weapon: (armed != 0).then(|| {
                 (
                     point(4),

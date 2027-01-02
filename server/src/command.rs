@@ -131,7 +131,7 @@ pub struct Placement {
     pub team: Option<u16>,
 }
 
-#[derive(Clone, Copy, Deserialize)]
+#[derive(Clone, Copy, Debug, Deserialize, serde::Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum DialogueKind {
     Guide,

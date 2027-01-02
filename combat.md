@@ -16,6 +16,8 @@ A connected player refreshes a held preparation, guard or draw within five ticks
 
 A novice starts with a dagger in the right hand, an empty left hand and a crystal book and basic bow in inventory. The physics arena can provide a different starting weapon. A bow or book occupies both hands. A wand fits in the left hand alongside a melee weapon.
 
+The Village guide and smith start empty-handed. Their dialogue roles determine their appearance. Players and scripted fighters retain their normal equipment.
+
 Stowing or drawing takes 10 ticks each. A swap takes 20 ticks. In a dagger-to-bow swap, the dagger leaves the hand at tick 10 and the bow occupies both hands at tick 20. Movement and aiming remain available. A successful change cancels an unfinished preparation, guard or draw. Wait for `character.change` to become null before attacking, guarding, evading or casting.
 
 The Village is safe. Its training yard permits attacks against practice targets. Elsewhere in a safe area, damaging attacks are blocked. Healing is available throughout. A projectile launched from the yard can damage only practice targets. A projectile launched outside protection keeps that eligibility if its shooter later enters a safe area. Contact with a protected actor stops the projectile.
@@ -39,6 +41,8 @@ A full movement input gives an adventurer 4.5 m/s. Diagonal input has the same m
 ## Stance and movement
 
 A visible opponent within the larger of the two melee reaches plus 1 m raises the weapon into a ready stance. Opposing scripted teams are hostile from the start. Adventurers outside the same party become opponents for 10 seconds after either damages the other. Further damage refreshes the timer. The ready stance is visual. Nearby opponents alone leave walking speed unchanged. Guard requires an explicit action.
+
+A free left hand supports a sword or mace below the right hand while the handle is in reach. A wide cut can release that grip. A wand occupies the left hand and keeps the weapon one-handed. Unarmed fighters raise both fists in combat. The right fist delivers the punch.
 
 Evade left, right or backward for 12 stamina. Evading cancels preparation, guard, bow draw and any riposte opportunity. The step replaces walking for two ticks and covers up to 0.45 m per tick. Walls, bodies and leg injuries limit the displacement. A strike misses only if the defender moves clear of its trajectory.
 
@@ -134,6 +138,10 @@ Arrows and spells launch at eye height (1.65 m). A projectile stops at the first
 For example, a basic bow released after five ticks fires at 10 m/s for 18 stamina. It has half its full-draw damage before defense. Gravity accelerates arrows downward at 9.81 m/s². Spells travel straight.
 
 The arrow shaft shows the launch direction. A temporary bow guide appears in the training yard. Accepted attacks show a brief animation at the center, including misses. Damage appears above each target and critical hits use gold text.
+
+For consecutive melee poses, the browser starts the impact sound, target reaction and damage number when the displayed blade reaches the confirmed contact. The blade briefly holds there before catching up during the same return interval. Skipped poses use the recent result directly. Movement, aim, recovery and the riposte deadline continue on the instance clock.
+
+Parries ring and highlight the available riposte. Armor sounds apply only when the covered torso is struck. Low stamina brings heavier breathing and lowers idle hands until recovery. The player menu can disable camera motion on impact. Reduced motion also suppresses camera impulses, hand fatigue and weapon trails.
 
 ## Abilities and resources
 
