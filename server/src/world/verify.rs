@@ -105,7 +105,13 @@ impl Instance {
         check!("angle", angle, status.yaw);
         check!("immobilized", immobilized, body.immobilized);
         check!("respawn_ticks", respawn_ticks, status.respawn_ticks);
-        check!("stamina", stamina, adventurer.map(|a| a.stamina));
+        check!(
+            "stamina",
+            stamina,
+            adventurer
+                .map(|a| a.stamina)
+                .or_else(|| status.mob.as_ref().and_then(|mob| mob.stamina))
+        );
         check!("mana", mana, adventurer.map(|a| a.mana));
         check!("action", action, last.map(|a| a.action));
         check!("result", result, last.map(|a| a.result));

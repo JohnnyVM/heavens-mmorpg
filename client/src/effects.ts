@@ -1,6 +1,7 @@
 // Short, dry effects mixed with the recorded weapons and creature sounds.
 // Each voice combines a falling or rising tone with a filtered noise burst.
 const effects = {
+    goblin: { duration: .39, from: 275, to: 147, noise: .32, filter: .14 },
     punch: { duration: .18, from: 160, to: 55, noise: .7, filter: .09 },
     body: { duration: .24, from: 128, to: 42, noise: .35, filter: .06 },
     ground: { duration: .18, from: 86, to: 45, noise: .55, filter: .2 },
@@ -47,6 +48,7 @@ export function synthesize(context: AudioContext, name: Effect): AudioBuffer {
         phase += 2 * Math.PI * frequency / sampleRate;
         air += filter * (Math.random() * 2 - 1 - air);
         let tone = Math.sin(phase);
+        if (name === 'goblin') tone *= .65 + .35 * Math.sin(phase * .12);
         if (name === 'bolt') tone *= Math.sin(phase * 1.73) * Math.random();
         if (name === 'armor') tone *= Math.sin(phase * .031);
         if (name === 'parry' || name === 'clash') {

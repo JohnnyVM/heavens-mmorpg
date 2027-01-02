@@ -2,13 +2,13 @@ import './style.css';
 import { GameAudio } from './audio';
 import { CombatPresentation, type CombatFrame } from './combat-presentation';
 import { version as clientVersion } from '../package.json';
-import { CameraManager } from './camera';
+import { CameraManager, eyeHeight } from './camera';
 import { Control } from './control';
 import { Input } from './input';
 import { InstanceSnapshots } from './instance-snapshots';
 import { Connection } from './network';
 import { RpgMenu, attributes, gearNames } from './rpg';
-import type { Choice, Dialogue, EntityState, Role, ServerMessage, Snapshot } from './protocol';
+import { equipmentOf, type Choice, type Dialogue, type EntityState, type Role, type ServerMessage, type Snapshot } from './protocol';
 import { WorldRenderer } from './rendering';
 import { CombatAim } from './physics';
 
@@ -280,7 +280,7 @@ async function main(): Promise<void> {
 
     function updateCombat(player: EntityState, controlled: boolean, frame: Snapshot): void {
         const status = player.adventurer;
-        const equipment = controlled ? player.character?.equipment : undefined;
+        const equipment = controlled ? equipmentOf(player) : undefined;
         bodyStatus.hidden = !equipment;
         if (equipment) {
             const weapon = equipment.right ?? equipment.left;
@@ -302,9 +302,10 @@ async function main(): Promise<void> {
         meters[0].max = player.max_hp;
         meters[1].max = player.derived?.max_mana ?? 100;
         meters[2].max = player.derived?.max_stamina ?? 100;
-        const values = [player.hp, status?.mana ?? 0, status?.stamina ?? 0];
+        const stamina = status?.stamina ?? player.mob?.stamina;
+        const values = [player.hp, status?.mana ?? 0, stamina ?? 0];
         meters.forEach((meter, index) => {
-            meter.parentElement!.hidden = index > 0 && !status;
+            meter.parentElement!.hidden = index === 1 ? !status : index === 2 && stamina === undefined;
             meter.value = values[index];
             element(`${meter.id}-value`).textContent = String(meter.value);
         });
@@ -381,7 +382,7 @@ async function main(): Promise<void> {
         aimGuide.hidden = cameras.mode !== 'first_person' || !(input.drawing || (player.training && input.drawingBow));
         const direction = input.preparing ? input.direction : combat.phase === 'preparing' ? combat.direction : null;
         const ready = combat.phase === 'ready' && (player.training || !player.safe_zone);
-        const posture = cameras.mode === 'first_person' && !player.mob && !input.drawing && !input.drawingBow
+        const posture = cameras.mode === 'first_person' && equipmentOf(player) && !input.drawing && !input.drawingBow
             ? direction ?? (ready ? input.meleeDirection : null) : null;
         attackStar.hidden = !posture;
         if (posture && attackStar.dataset.direction !== posture) {
@@ -733,8 +734,8 @@ async function main(): Promise<void> {
             frames = 0;
             sampleStart = now;
         }
+        const player = snapshot?.entities.find(entity => entity.id === control.viewedId);
         if (!overlay.hidden && snapshot) {
-            const player = snapshot.entities.find(entity => entity.id === control.viewedId);
             const position = player?.position ?? cameras.camera.position.toArray();
             frameRate.textContent = fps + ' FPS';
             mapInfo.textContent = snapshot.map_id + ' / ' + (player?.zone ?? snapshot.instance_id);
@@ -749,7 +750,7 @@ async function main(): Promise<void> {
             world.update(dt, control.viewedId, cameras.mode === 'first_person' ? input.pitch : undefined, input.drawing, {
                 forward: input.forward, strafe: input.strafe, yaw: input.yaw,
             }, cues ?? undefined);
-            cameras.update(dt, world.position(control.viewedId));
+            cameras.update(dt, world.position(control.viewedId), eyeHeight(player));
             audio.update(cameras.camera, snapshot, lastSnapshotTime, strength, cues ?? undefined);
         }
         try {

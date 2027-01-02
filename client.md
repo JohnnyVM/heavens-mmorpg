@@ -45,7 +45,7 @@ Mouse movement changes yaw and pitch. Hold left mouse while locked or Space whil
 
 In first person the star appears during preparation and when a melee weapon is ready in the training yard or outside a safe zone. A red point marks the selected cut. The red center indicates a thrust. Hide the star during equipment changes, bow draws, spell gestures and menus. The local selection updates immediately. Use the server's combat state and hit records for the outcome.
 
-Hold Q to guard, press R to thrust and use Left Shift with a side or back direction to evade. Tap Tab to cycle visible adventurers within 6 m. Hold Tab for 300 ms to release focus. On touch, tap an adventurer to focus and tap again to release.
+Hold Q to guard, press R to thrust and use Left Shift with a side or back direction to evade. Tap Tab to cycle visible adventurers and goblins within 6 m. Hold Tab for 300 ms to release focus. On touch, tap an adventurer or goblin to focus and tap again to release.
 
 Holding right mouse with a bow starts a timed draw. The client sends live aim while held. Release fires and R cancels. On touch, the drawing area and look stick accept separate pointers. With a book or wand, trace a spell gesture while standing still. The client recognizes the stroke and sends the attack with its aim and spell draw timing. Spell gestures expire after three seconds.
 

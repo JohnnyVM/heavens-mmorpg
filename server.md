@@ -78,7 +78,8 @@ The last hit on a monster awards XP and gold. Living party members in the same i
 
 ## Monster decisions
 
-1. **Select.** A living adventurer outside the plaza must be visible and within 14 m of the monster's home. A new target normally enters within 6 m. Existing targets and adventurers with recorded threat can qualify farther away. Highest accumulated damage wins, then shortest distance, then lowest ID.
-2. **Assist.** A monster without a direct target can adopt an ally's target within 7 m of that ally if it sees both the ally and the eligible adventurer. All direct choices are computed before assistance, so help travels one hop per tick.
-3. **Act.** At 15 HP or less, or against a adventurer at least five levels higher, the monster flees. Otherwise it chases until the gap between bodies is at most 0.5 m, then lunges for 9 base damage. At 1 agility the interval is 12 ticks. At 11 agility it is 8 ticks. Chase and flight use 3 m/s. Each move must stay outside the plaza and preserve a clear route home.
-4. **Return.** Without a target, a monster returns at 2 m/s, recovers at home and clears threat. Guards in the pasture wander near their spawn. The patrol resumes its route and updates home as it walks. It takes a local detour around actors on a leg and skips an occupied waypoint. During pursuit, home remains the point where it left the route.
+1. **Select.** Acquire visible living adventurers within 6 m, outside safe areas and within 14 m of home. Existing targets and adventurers with recorded threat can qualify farther than 6 m. Highest accumulated damage wins, then shortest distance, then lowest ID.
+2. **Assist.** Slimes and cockroaches can adopt a visible ally’s eligible target within 7 m of that ally if both are in sight. Goblins fight independently. Direct choices are computed before assistance.
+3. **Act.** Chase at 3 m/s, detouring around walls and living actors. Flee at 15 HP or less or against an adventurer at least five levels higher. Slimes and cockroaches lunge. Goblins use the [mace and guard rules](combat.md#monster-attack-cycle).
+4. **Investigate.** After losing sight, move to the last observed position and look around for three seconds. Resume pursuit on sight. End pursuit immediately if the target dies, leaves the instance, enters safety or exceeds the home limit.
+5. **Return.** Navigate back at 2 m/s, recover at home and clear threat. Guards wander in pastures. A patrol resumes its route where it left off and skips occupied waypoints. A goblin accepts the same closed `route` as a patrol.

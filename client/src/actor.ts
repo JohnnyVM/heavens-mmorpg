@@ -1,8 +1,8 @@
 import * as THREE from 'three/webgpu';
-import type { CombatEvent, EntityState, Motion, PhysicsFrame } from './protocol';
+import { equipmentOf, type CombatEvent, type EntityState, type Motion, type PhysicsFrame } from './protocol';
 import type { ActorFeedback } from './combat-presentation';
 import { ContactEffects } from './contact-effects';
-import { bowLengths, createAdventurer, cockroachModel, slimeModel, dummyModel, bullseyeModel } from './models';
+import { bowLengths, createHumanoid, cockroachModel, slimeModel, dummyModel, bullseyeModel } from './models';
 import { jointTransforms, type WorldDisplay } from './world-display';
 import { eyeHeight } from './camera';
 import { CastingEffect } from './magic';
@@ -105,23 +105,26 @@ export class Actor {
         this.root.position.copy(this.target);
         this.root.rotation.y = this.yaw = state.yaw;
         const model = state.type === 'dummy' ? dummyModel : state.type === 'bullseye' ? bullseyeModel
-            : state.type === 'cockroach' ? cockroachModel : state.mob ? slimeModel : null;
+            : state.type === 'cockroach' ? cockroachModel
+            : state.type === 'guard' || state.type === 'patrol' ? slimeModel : null;
         if (model) {
             this.body = model.clone();
         } else {
-            const adventurer = createAdventurer(state.dialogue_role, state.id);
-            this.body = adventurer.model;
-            this.skeleton = adventurer.skeleton;
+            const variant = state.type === 'goblin' ? 'goblin' : state.dialogue_role;
+            const humanoid = createHumanoid(variant, state.id);
+            this.body = humanoid.model;
+            this.skeleton = humanoid.skeleton;
         }
         this.body.traverse(part => {
             if (part instanceof THREE.Mesh) {
-                part.castShadow = !state.mob;
+                part.castShadow = !state.mob || state.type === 'goblin';
                 part.receiveShadow = true;
             }
         });
         this.shade.rotation.x = -Math.PI / 2;
         this.shade.position.y = 0.024;
-        this.shade.scale.set(state.mob ? 0.35 : 0.41, state.mob ? 0.35 : 0.32, 1);
+        const shadeScale = state.type === 'goblin' ? .68 : 1;
+        this.shade.scale.set(state.mob ? 0.35 : 0.41, state.mob ? 0.35 : 0.32, 1).multiplyScalar(shadeScale);
         this.root.add(this.shade, this.body);
         if (state.type === 'dummy' || state.type === 'bullseye') {
             // Leave the base fixed while the post bends at the mounting point.
@@ -139,7 +142,7 @@ export class Actor {
                     this.joints.push(this.body.getObjectByName('leg' + side + i)!);
                 }
             }
-        } else if (state.mob) {
+        } else if (state.type === 'guard' || state.type === 'patrol') {
             this.gel = this.body.getObjectByName('gel') as THREE.Mesh<THREE.BufferGeometry, THREE.MeshPhysicalMaterial>;
             this.gel.material = this.gel.material.clone();
             this.core = this.body.getObjectByName('core')!;
@@ -206,11 +209,12 @@ export class Actor {
                     this.joints[i].visible = leg?.on_zero !== 'remove' || leg.hp > 0;
                 }
             }
-            const equipment = state.motion.gear > 0 ? state.character?.change?.target : state.character?.equipment;
+            const equipment = state.motion.gear > 0 ? state.character?.change?.target : equipmentOf(state);
             this.bow = this.book = this.focus = undefined;
             if (equipment) {
+                const disabled = state.type === 'goblin' && !frame && state.parts.some(p => p.name === 'right_arm' && p.hp === 0);
                 for (const [i, hand] of this.hands.entries()) {
-                    const equipped = i ? equipment.right : equipment.left;
+                    const equipped = i === 0 ? equipment.left : disabled ? null : equipment.right;
                     const relaxed = state.dialogue_role && !equipped && !state.motion.gear && !frame;
                     for (const part of hand.children) {
                         part.visible = part.name === (relaxed ? 'relaxed' : 'fingers') || part.name === equipped;
@@ -304,7 +308,7 @@ export class Actor {
         const fall = this.hitDirection;
         if (this.torso) {
             this.body.quaternion.setFromAxisAngle(new THREE.Vector3(fall.z, 0, -fall.x), collapse * Math.PI / 2);
-            this.body.position.y = collapse * .18;
+            this.body.position.y = collapse * (this.state.type === 'goblin' ? .12 : .18);
         } else if (this.gel) {
             this.body.position.set(fall.x * collapse * .09, 0, fall.z * collapse * .09);
             this.body.scale.set(1 + collapse * .3, 1 - collapse * .65, 1 + collapse * .3);
@@ -342,7 +346,7 @@ export class Actor {
     private restoreMaterials() {
         for (const [mesh, material] of this.surfaces) {
             mesh.material = material;
-            mesh.castShadow = mesh !== this.shade && !this.state.mob;
+            mesh.castShadow = mesh !== this.shade && (!this.state.mob || this.state.type === 'goblin');
         }
         this.surfaces.clear();
         for (const copy of this.fading.values()) copy.dispose();
@@ -350,7 +354,8 @@ export class Actor {
     }
 
     private transforms(motion: Motion, frame = this.frame) {
-        return jointTransforms(this.display, !this.torso, this.state.position, this.yaw, motion,
+        const kind = this.state.type === 'goblin' ? 'goblin' : this.torso ? 'adventurer' : 'cockroach';
+        return jointTransforms(this.display, kind, this.state.position, this.yaw, motion,
             !!this.bow, frame);
     }
 
@@ -440,8 +445,11 @@ export class Actor {
         // The torso still carries the locked yaw, even when the player looks away.
         const tilt = new THREE.Quaternion().setFromAxisAngle(right, pitch);
         const torso = this.torso!;
+        const eye = eyeHeight(this.state);
+        const scale = eye / eyeHeight();
         const supporting = this.state.motion.left_hand === 'support' && !!this.frame;
-        const fists = !this.state.character?.equipment.right && this.state.motion.left_hand === 'raised';
+        const armed = !!equipmentOf(this.state)?.right;
+        const fists = !armed && this.state.motion.left_hand === 'raised';
         const primary = new THREE.Vector3();
         const primaryWrist = new THREE.Quaternion();
         const pommel = new THREE.Vector3();
@@ -464,13 +472,13 @@ export class Actor {
             } else if (fists) {
                 grip.set(side * .205 + (grip.x - side * .17) * .45,
                     -.185 + (grip.y - .48) * .45, -.31 + grip.z * .57);
-            } else if (i && this.frame && this.state.character?.equipment.right) {
+            } else if (i && this.frame && armed) {
                 if (supporting) {
                     pommel.copy(grip).addScaledVector(up.clone().applyQuaternion(wrist), -.115);
                 }
                 // Follow the shoulder-to-grip travel. The shoulder itself can drop
                 // for a low target, so keep its height contribution smaller.
-                const lateral = grip.x - .2;
+                const lateral = grip.x - .2 * scale;
                 grip.x = .14 + lateral * .92;
                 // A forward thrust crosses the center of the screen. Keep the
                 // grip above the resource bars with the point aimed inward.
@@ -478,7 +486,7 @@ export class Actor {
                     ? THREE.MathUtils.clamp(1 - lateral / .18, 0, 1) : 0;
                 grip.x += .25 * thrust;
                 grip.z = -.46 + grip.z * .53;
-                grip.y = -.25 + (grip.y - shoulder.position.y) * .48 + (shoulder.position.y - .44) * .18;
+                grip.y = -.25 + (grip.y - shoulder.position.y) * .48 + (shoulder.position.y - .44 * scale) * .18;
                 grip.y = Math.max(grip.y, grip.z * .37);
                 const blade = up.clone().applyQuaternion(wrist);
                 const elevation = Math.atan2(blade.y, Math.hypot(blade.x, blade.z));
@@ -501,7 +509,7 @@ export class Actor {
                 direction.set(1, .15, -.62).normalize();
             } else {
                 grip.x += side * .23;
-                grip.y += torso.position.y - eyeHeight + .09;
+                grip.y += torso.position.y - eye + .09;
                 grip.z -= .07;
             }
             // Retain elbow motion while leading the sleeve in from below the view.
@@ -512,7 +520,7 @@ export class Actor {
             hand.quaternion.copy(forearm).invert().multiply(wrist);
             shoulder.position.copy(grip).addScaledVector(direction, hand.position.y)
                 .sub(elbow.position).applyQuaternion(tilt);
-            shoulder.position.y += eyeHeight - torso.position.y;
+            shoulder.position.y += eye - torso.position.y;
         }
     }
 
@@ -556,7 +564,7 @@ export class Actor {
     landmarks(): Landmarks | undefined {
         if (!this.torso || !this.alive || !this.root.visible) return;
         const hand = this.hands[1];
-        const body = this.torso.localToWorld(new THREE.Vector3(0, .28, 0));
+        const body = this.torso.localToWorld(new THREE.Vector3(0, this.state.type === 'goblin' ? .19 : .28, 0));
         const grip = hand.getWorldPosition(new THREE.Vector3());
         let tip: THREE.Vector3 | undefined;
         if (this.frame) {
@@ -689,7 +697,7 @@ export class Actor {
             this.practicePost.rotation.set(z * bend, 0, -x * bend);
             return;
         }
-        if (!this.torso || !this.state.character) {
+        if (!this.torso) {
             this.body.rotation.set(z * force * .24, x * force * .18, -x * force * .24);
             if (this.joints.length) {
                 this.setTransforms(this.confirmed!);

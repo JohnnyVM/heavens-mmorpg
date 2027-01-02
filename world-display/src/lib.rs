@@ -9,7 +9,7 @@ thread_local! {
 }
 
 /// Scratch storage owned by this WebAssembly instance. The caller writes
-/// root XYZ, yaw, shoulder, elbow, grip and blade WXYZ before each call.
+/// root XYZ, yaw, shoulder, elbow, grip, blade WXYZ and the left-hand pose before each call.
 #[no_mangle]
 pub extern "C" fn pose_buffer() -> *mut f64 {
     BUFFER.with(|buffer| buffer.borrow_mut().as_mut_ptr())
@@ -26,7 +26,6 @@ pub extern "C" fn pose(
     pitch: f64,
     bow: u32,
     armed: u32,
-    left_hand: u32,
 ) {
     BUFFER.with(|buffer| {
         let mut values = buffer.borrow_mut();
@@ -39,7 +38,7 @@ pub extern "C" fn pose(
             gear,
             draw: [strength, offset, pitch],
             bow: bow != 0,
-            left_hand: match left_hand {
+            left_hand: match values[17] as u32 {
                 1 => LeftHand::Raised,
                 2 => LeftHand::Support,
                 3 => LeftHand::Occupied,
@@ -54,10 +53,11 @@ pub extern "C" fn pose(
                 )
             }),
         };
-        let kind = if kind == 0 {
-            Kind::Adventurer
-        } else {
-            Kind::Cockroach
+        let kind = match kind {
+            0 => Kind::Adventurer,
+            1 => Kind::Cockroach,
+            2 => Kind::Goblin,
+            _ => return,
         };
         for (joint, output) in skeleton::pose(kind, input).iter().zip(values.chunks_mut(7)) {
             output[..3].copy_from_slice(&joint.position);
@@ -85,6 +85,18 @@ pub extern "C" fn display_yaw(current: f64, target: f64, blend: f64) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn goblin_pose_uses_the_scaled_humanoid_rig() {
+        pose(2, 0., 0., 0., 0., 0., 0., 0, 0);
+        BUFFER.with(|buffer| {
+            let values = buffer.borrow();
+            let scale = Kind::Goblin.scale();
+            assert_eq!(values[1], 0.92 * scale);
+            assert_eq!(values[4 * 7], 0.2 * scale);
+            assert_eq!(values[5 * 7 + 1], -skeleton::ARM_LENGTH * scale);
+        });
+    }
 
     #[test]
     fn smoothing_is_frame_rate_independent() {

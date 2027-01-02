@@ -3,6 +3,9 @@ import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.j
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 
 const sphere = new THREE.SphereGeometry(1, 24, 16);
+const goblinSkin = new THREE.MeshStandardMaterial({ color: 0x7d994d, roughness: .8 });
+const goblinLeather = new THREE.MeshStandardMaterial({ color: 0x69402c, roughness: .88 });
+const goblinScale = 1.2 / 1.77;
 const fabric = document.createElement('canvas');
 fabric.width = fabric.height = 128;
 const weave = fabric.getContext('2d')!;
@@ -211,7 +214,7 @@ function mergeHand(group: THREE.Group, skin: THREE.Material) {
     group.add(new THREE.Mesh(mergeGeometries(pieces), skin));
 }
 
-function equipment(hand: THREE.Bone, side: number, skin: THREE.Material) {
+function equipment(hand: THREE.Bone, side: number, skin: THREE.Material, goblin: boolean) {
     const fingers = new THREE.Group();
     fingers.name = 'fingers';
     // Measure the striking surface in grip space before parenting it to the rig.
@@ -229,6 +232,14 @@ function equipment(hand: THREE.Bone, side: number, skin: THREE.Material) {
     oval(relaxed, skin, -side * .021, .034, -.038, .012, .012, .031).rotation.x = .33;
     mergeHand(fingers, skin);
     mergeHand(relaxed, skin);
+    if (goblin) {
+        for (const pose of [fingers, relaxed]) {
+            const mesh = pose.children[0] as THREE.Mesh;
+            mesh.geometry.scale(goblinScale, goblinScale, goblinScale);
+        }
+        if (side === 1) hand.add(meleeWeapon('mace'));
+        return;
+    }
     if (side === 1) {
         for (const name of ['dagger', 'sword', 'mace'] as const) hand.add(meleeWeapon(name));
         return;
@@ -350,7 +361,7 @@ function fist(fingers: THREE.Group, side: number, skin: THREE.Material) {
     };
 }
 
-function sleeve(parent: THREE.Bone, length: number, cloth: THREE.Material) {
+function sleeve(parent: THREE.Bone, length: number, material: THREE.Material) {
     const sleeve = new THREE.CylinderGeometry(.066, .044, length, 24, 20);
     const points = sleeve.getAttribute('position');
     for (let i = 0; i < points.count; i++) {
@@ -360,7 +371,7 @@ function sleeve(parent: THREE.Bone, length: number, cloth: THREE.Material) {
         points.setXYZ(i, x * fold, y, z * fold);
     }
     sleeve.computeVertexNormals();
-    const fabric = mesh(parent, sleeve, cloth, 0, -length / 2, 0);
+    const fabric = mesh(parent, sleeve, material, 0, -length / 2, 0);
     fabric.scale.z = 1.08;
     mesh(parent, new THREE.CylinderGeometry(.046, .044, .017, 24), linenTrim, 0, -length + .002, 0);
     const cuff = mesh(parent, new THREE.CylinderGeometry(.061, .05, .095, 24), leather, 0, -length + .058, 0);
@@ -376,18 +387,18 @@ function sleeve(parent: THREE.Bone, length: number, cloth: THREE.Material) {
 
 const armLength = .34;
 
-function arm(side: number, cloth: THREE.Material) {
+function arm(side: number, material: THREE.Material) {
     const shoulder = new THREE.Bone();
     shoulder.name = 'arm' + side;
     shoulder.position.set(side * .2, .44, 0);
-    oval(shoulder, cloth, 0, -.014, 0, .069, .056, .079);
-    mesh(shoulder, new THREE.CylinderGeometry(.07, .058, armLength, 20, 8), cloth, 0, -armLength / 2, 0);
+    oval(shoulder, material, 0, -.014, 0, .069, .056, .079);
+    mesh(shoulder, new THREE.CylinderGeometry(.07, .058, armLength, 20, 8), material, 0, -armLength / 2, 0);
     const elbow = new THREE.Bone();
     elbow.name = 'elbow';
     elbow.position.y = -armLength;
     shoulder.add(elbow);
-    oval(elbow, cloth, 0, 0, 0, 0.059, 0.06, 0.061);
-    sleeve(elbow, armLength, cloth);
+    oval(elbow, material, 0, 0, 0, 0.059, 0.06, 0.061);
+    sleeve(elbow, armLength, material);
     const hand = new THREE.Bone();
     hand.name = 'hand';
     hand.position.y = -armLength;
@@ -543,10 +554,50 @@ function head(style: Appearance) {
     return group;
 }
 
-function adventurer(style: Appearance) {
+function goblinHead() {
+    const group = new THREE.Bone();
+    group.name = 'head';
+    group.position.y = .66;
+    const innerEar = new THREE.MeshStandardMaterial({ color: 0x9a6d4b, roughness: .87 });
+    const brow = new THREE.MeshStandardMaterial({ color: 0x38402b });
+    const amber = new THREE.MeshStandardMaterial({ color: 0xffc549, emissive: 0x8c4009 });
+    mesh(group, new THREE.CylinderGeometry(.062, .069, .14, 16), goblinSkin, 0, -.12, 0);
+    oval(group, goblinSkin, 0, .026, 0, .109, .134, .117);
+    oval(group, goblinSkin, 0, -.066, -.028, .092, .074, .089);
+    const nose = oval(group, goblinSkin, 0, -.017, -.123, .024, .044, .036);
+    nose.rotation.x = .55;
+    oval(group, dark, 0, -.072, -.112, .059, .012, .012);
+    for (const side of [-1, 1]) {
+        const ear = new THREE.Group();
+        ear.position.set(side * .087, .016, .009);
+        ear.rotation.z = -side * 1.13;
+        group.add(ear);
+        const shape = [[.025, -.027], [.041, .004], [.035, .064], [.019, .113], [0, .17]];
+        const outer = mesh(ear, new THREE.LatheGeometry(shape.map(([r, y]) => new THREE.Vector2(r, y)), 16),
+            goblinSkin, 0, 0, 0);
+        outer.scale.z = .5;
+        oval(ear, innerEar, 0, .04, -.015, .028, .058, .009);
+        const eye = new THREE.Bone();
+        eye.name = 'eye' + side;
+        eye.position.set(side * .048, .022, -.102);
+        eye.rotation.y = -side * .38;
+        group.add(eye);
+        oval(eye, dark, 0, 0, 0, .034, .021, .009);
+        oval(eye, amber, 0, 0, -.006, .025, .014, .008);
+        oval(eye, dark, 0, 0, -.013, .006, .014, .003);
+        oval(group, brow, side * .045, .046, -.106, .045, .011, .013).rotation.z = side * .34;
+        oval(group, goblinSkin, side * .068, -.029, -.079, .032, .027, .031);
+        mesh(group, new THREE.ConeGeometry(.009, .032, 8), linenTrim, side * .04, -.067, -.12).rotation.z = -side * .19;
+    }
+    mesh(group, new THREE.TorusGeometry(.019, .003, 6, 16), edge, -.136, .008, -.003);
+    return group;
+}
+
+function humanoid(style: Appearance | 'goblin') {
+    const goblin = style === 'goblin';
     const smith = style === 'smith';
     const guide = style === 'guide';
-    const [tunicColor, scarfColor] = palettes[style];
+    const [tunicColor, scarfColor] = palettes[style === 'goblin' ? 'scout' : style];
     const cloth = new THREE.MeshStandardMaterial({ color: tunicColor, map: linen, roughness: .94 });
     const model = new THREE.Group();
     const torso = new THREE.Bone();
@@ -573,9 +624,9 @@ function adventurer(style: Appearance) {
         points.setZ(i, points.getZ(i) * fold);
     }
     panels.computeVertexNormals();
-    const tunic = mesh(torso, panels, cloth, 0, 0, 0);
+    const tunic = mesh(torso, panels, goblin ? goblinLeather : cloth, 0, 0, 0);
     tunic.scale.z = 0.68;
-    const skirt = mesh(torso, new THREE.CylinderGeometry(.176, .225, .245, 32), cloth, 0, -.12, 0);
+    const skirt = mesh(torso, new THREE.CylinderGeometry(.176, .225, .245, 32), goblin ? goblinLeather : cloth, 0, -.12, 0);
     skirt.scale.z = 0.72;
     const hem = mesh(torso, new THREE.CylinderGeometry(.223, .227, .012, 32), linenTrim, 0, -.235, 0);
     hem.scale.z = .72;
@@ -606,7 +657,7 @@ function adventurer(style: Appearance) {
     for (const y of [.154, .169]) {
         block(torso, edge, .083, y, .15, .101, .005, .026, .002).rotation.z = .12;
     }
-    const face = head(style);
+    const face = style === 'goblin' ? goblinHead() : head(style);
     torso.add(face);
     if (guide) {
         // A folded wool hood frames the face, with a small brass pin at the throat.
@@ -661,8 +712,20 @@ function adventurer(style: Appearance) {
         }
     }
     for (const side of [-1, 1]) {
-        torso.add(arm(side, cloth));
+        torso.add(arm(side, goblin ? goblinSkin : cloth));
         model.add(leg(side));
+    }
+    if (goblin) {
+        const patch = new THREE.Group();
+        patch.position.set(-.064, .132, -.126);
+        patch.rotation.z = -.16;
+        torso.add(patch);
+        block(patch, wornLeather, 0, 0, 0, .099, .103, .014, .005);
+        for (const y of [-.04, .04]) {
+            for (const x of [-.031, 0, .031]) {
+                block(patch, linenTrim, x, y, -.008, .005, .019, .004, .002).rotation.z = .38;
+            }
+        }
     }
     if (smith) {
         const band = mesh(face, new THREE.CylinderGeometry(.11, .112, .029, 32), wornLeather, 0, .073, 0);
@@ -695,7 +758,7 @@ function bonesOf(model: THREE.Group) {
     return bones;
 }
 
-function bindPart(part: THREE.Mesh, bones: THREE.Bone[]) {
+function bindPart(part: THREE.Mesh, bones: THREE.Bone[], scale: number) {
     const geometry = part.geometry.index ? part.geometry.toNonIndexed() : part.geometry.clone();
     geometry.applyMatrix4(part.matrixWorld);
     let bone = part.parent!;
@@ -721,11 +784,13 @@ function bindPart(part: THREE.Mesh, bones: THREE.Bone[]) {
     }
     geometry.setAttribute('skinIndex', new THREE.BufferAttribute(indices, 4));
     geometry.setAttribute('skinWeight', new THREE.BufferAttribute(weights, 4));
+    if (scale !== 1) geometry.scale(scale, scale, scale);
     return geometry;
 }
 
-function buildAdventurer(style: Appearance) {
-    const rig = adventurer(style);
+function buildHumanoid(variant: Appearance | 'goblin') {
+    const rig = humanoid(variant);
+    const scale = variant === 'goblin' ? goblinScale : 1;
     rig.updateMatrixWorld(true);
     const bones = bonesOf(rig);
     const parts: THREE.Mesh[] = [];
@@ -743,7 +808,7 @@ function buildAdventurer(style: Appearance) {
         const materials = sections.get(section) ?? new Map<THREE.Material, THREE.BufferGeometry[]>();
         sections.set(section, materials);
         const pieces = materials.get(part.material) ?? [];
-        pieces.push(bindPart(part, bones));
+        pieces.push(bindPart(part, bones, scale));
         materials.set(part.material, pieces);
         part.removeFromParent();
     }
@@ -751,28 +816,31 @@ function buildAdventurer(style: Appearance) {
         const geometry = mergeGeometries(Array.from(materials.values(), pieces => mergeGeometries(pieces)), true);
         return { name, geometry, materials: Array.from(materials.keys()) };
     });
-    const skin = new THREE.MeshStandardMaterial({ color: palettes[style][3], roughness: .68 });
+    if (variant === 'goblin') {
+        for (const bone of bones) bone.position.multiplyScalar(scale);
+    }
+    const skin = variant === 'goblin' ? goblinSkin : new THREE.MeshStandardMaterial({ color: palettes[variant][3], roughness: .68 });
     for (const side of [-1, 1]) {
         const hand = rig.getObjectByName('arm' + side)!.getObjectByName('hand') as THREE.Bone;
-        equipment(hand, side, skin);
+        equipment(hand, side, skin, variant === 'goblin');
     }
     return { rig, surfaces };
 }
 
 const appearances: Appearance[] = ['scout', 'sellsword', 'traveler', 'ranger'];
-const templates = new Map<Appearance, ReturnType<typeof buildAdventurer>>();
+const templates = new Map<Appearance | 'goblin', ReturnType<typeof buildHumanoid>>();
 
-export function createAdventurer(role: 'guide' | 'smith' | null, id: number) {
+export function createHumanoid(role: 'guide' | 'smith' | 'goblin' | null, id: number) {
     const style = role ?? appearances[id % appearances.length];
-    let adventurerModel = templates.get(style);
-    if (!adventurerModel) {
-        adventurerModel = buildAdventurer(style);
-        templates.set(style, adventurerModel);
+    let source = templates.get(style);
+    if (!source) {
+        source = buildHumanoid(style);
+        templates.set(style, source);
     }
-    const model = adventurerModel.rig.clone();
+    const model = source.rig.clone();
     model.updateMatrixWorld(true);
     const skeleton = new THREE.Skeleton(bonesOf(model));
-    for (const surface of adventurerModel.surfaces) {
+    for (const surface of source.surfaces) {
         const mesh = new THREE.SkinnedMesh(surface.geometry, surface.materials);
         mesh.name = surface.name;
         // The arm and blade can move outside the bind-pose bounds.

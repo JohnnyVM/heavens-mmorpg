@@ -1,4 +1,4 @@
-import type { CombatInput, Direction, EntityState, Gear } from './protocol';
+import { equipmentOf, type CombatInput, type Direction, type EntityState, type Gear } from './protocol';
 import { recognizeSpell } from './gestures';
 
 const keys = new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ShiftLeft', 'KeyQ', 'KeyE', 'KeyC', 'KeyR', 'Tab', 'Space']);
@@ -46,7 +46,7 @@ export class Input {
     private canEvade = false;
     private canStrike = false;
     private canCast = false;
-    private monster = false;
+    private lunges = false;
     direction: Direction = 'punch';
     yaw = 0;
     pitch = 0;
@@ -85,7 +85,7 @@ export class Input {
         });
         window.addEventListener('keydown', event => {
             if (!this.active || !keys.has(event.code)) return;
-            if (event.code === 'Tab' && (!this.canStrike || this.bow || this.monster)) return;
+            if (event.code === 'Tab' && (!this.canStrike || this.bow || this.lunges)) return;
             event.preventDefault();
             if (event.repeat) return;
             this.keys.add(event.code);
@@ -147,7 +147,7 @@ export class Input {
     }
 
     setCombatState(enabled: boolean, player?: EntityState): void {
-        const equipment = player?.character?.equipment;
+        const equipment = player && equipmentOf(player);
         const weapon = equipment?.right ?? null;
         const canStrike = enabled && !!player?.can_attack && weapon !== 'book';
         const canCast = enabled && (equipment?.left === 'book' || equipment?.left === 'wand');
@@ -164,7 +164,7 @@ export class Input {
         this.canStrike = canStrike;
         this.canCast = canCast;
         this.canEvade = enabled && !!player?.character && player.movement_scale > 0;
-        this.monster = !!player?.mob;
+        this.lunges = !!player?.mob && player.type !== 'goblin';
         this.bow = equipment?.left === 'bow' || equipment?.left === 'longbow';
         if (!canStrike || this.bow) this.target('clear');
         this.touch.guard.hidden = !this.canGuard;
@@ -180,7 +180,7 @@ export class Input {
     private get canThrust(): boolean { return this.weapon === 'sword' || this.weapon === 'dagger'; }
     private get canGuard(): boolean { return this.canStrike && (this.canThrust || this.weapon === 'mace'); }
     get drawing(): boolean { return this.held === 'spell'; }
-    get meleeDirection(): Direction | null { return this.canGuard && !this.monster ? this.direction : null; }
+    get meleeDirection(): Direction | null { return this.canGuard && !this.lunges ? this.direction : null; }
     get preparing(): boolean { return this.held === 'melee'; }
     get drawingBow(): boolean { return this.held === 'bow'; }
 
@@ -191,7 +191,7 @@ export class Input {
     refresh(): void {
         if (performance.now() - this.lastRefresh < 90) return;
         if (this.held === 'bow') this.sendBow('aim');
-        if (this.held === 'melee' && !this.monster) this.sendMelee('prepare');
+        if (this.held === 'melee' && !this.lunges) this.sendMelee('prepare');
         if (this.guarding) this.sendGuard(true);
     }
 
@@ -233,7 +233,7 @@ export class Input {
     }
 
     private selectDirection(dx: number, dy: number): void {
-        if (this.monster || !this.canGuard) return;
+        if (this.lunges || !this.canGuard) return;
         this.selection[0] += dx;
         this.selection[1] += dy;
         const [x, y] = this.selection;
@@ -304,13 +304,13 @@ export class Input {
             this.target('clear');
             this.sendBow('start');
         }
-        if (kind === 'melee' && !this.monster) this.sendMelee('prepare');
+        if (kind === 'melee' && !this.lunges) this.sendMelee('prepare');
     }
 
     private release(): void {
         if (this.held === 'bow') this.sendBow('release');
         if (this.held === 'melee') {
-            if (this.monster) this.act({ type: 'lunge', yaw: this.yaw });
+            if (this.lunges) this.act({ type: 'lunge', yaw: this.yaw });
             else this.sendMelee('release');
         }
         if (this.drawing) this.finishDrawing();
@@ -319,7 +319,7 @@ export class Input {
 
     private cancelAction(): void {
         if (this.held === 'bow') this.act({ type: 'bow', action: 'cancel' });
-        if (this.held === 'melee' && !this.monster) this.act({ type: 'melee', action: 'cancel' });
+        if (this.held === 'melee' && !this.lunges) this.act({ type: 'melee', action: 'cancel' });
         this.clearAction();
     }
 

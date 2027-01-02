@@ -237,6 +237,18 @@
 /time {"world":"test","instance":"near","args":"advance","ticks":1}
 /verify {"world":"test","instance":"near","alias":"visitor","position":[-19.682,15.1]}
 
+# From Village spawn, walk toward the pump house, slide across its corner with W+D, then back away with S.
+/create {"world":"test","instance":"practice","alias":"walker","item":"adventurer","position":[-20,16],"angle":0.82}
+/move {"world":"test","instance":"practice","alias":"walker","forward":1,"strafe":0}
+/time {"world":"test","instance":"practice","args":"advance","ticks":5}
+/move {"world":"test","instance":"practice","alias":"walker","forward":1,"strafe":1}
+/time {"world":"test","instance":"practice","args":"advance","ticks":1}
+/verify {"world":"test","instance":"practice","alias":"walker","position":[-21.63764,14.03674]}
+/move {"world":"test","instance":"practice","alias":"walker","forward":-1,"strafe":0}
+/time {"world":"test","instance":"practice","args":"advance","ticks":1}
+/verify {"world":"test","instance":"practice","alias":"walker","position":[-21.30862,14.34374]}
+/remove {"world":"test","instance":"practice","alias":"walker"}
+
 # The training fence stops movement. The gate admits a player to practice.
 /create {"world":"test","instance":"practice","item":"adventurer","alias":"trainee","position":[-8,12],"angle":-1.5707963}
 /equip {"world":"test","instance":"practice","alias":"trainee","item":"book","equip":true}

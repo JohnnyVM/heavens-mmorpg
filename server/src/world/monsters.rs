@@ -1,11 +1,12 @@
 use super::{
-    combat::{Strike, MOB_HP},
-    entity::{distance, Body, Entities, Entity, Target},
-    route::Route,
-    AreaKind, Controller, Input, Map, DT, MOB_SPEED, RADIUS,
+    combat::{Strike, MACE_COST, MOB_HP},
+    entity::{distance, free, Body, Entities, Entity, Target},
+    route::{Navigation, Progress, Route},
+    weapons::Direction,
+    AreaKind, Controller, Input, Map, DT, MOB_SPEED, TICK_HZ,
 };
 use crate::{
-    command::{Item, Placement},
+    command::{Item, Melee, Placement},
     protocol::{EntityKind, EntityState, MobState, MobStatus},
 };
 
@@ -14,6 +15,67 @@ const ASSIST: f32 = 7.0;
 const LEASH: f32 = 14.0;
 const FLEE_LEVEL_GAP: u32 = 5;
 
+const SEARCH_TICKS: u64 = 3 * TICK_HZ as u64;
+const CHASE_SPEED: f32 = 3.;
+const MACE_DISTANCE: f32 = 0.84;
+
+#[derive(Default)]
+struct MaceTactics {
+    swings: u8,
+    guard_next: bool,
+    release_at: u64,
+}
+
+impl MaceTactics {
+    fn direction(&self) -> Direction {
+        // Four overhead strikes and six alternating diagonals in ten swings.
+        use Direction::*;
+        [
+            Overhead, UpperLeft, UpperRight, Overhead, LowerLeft, Overhead, LowerRight, UpperLeft,
+            Overhead, UpperRight,
+        ][self.swings as usize % 10]
+    }
+
+    fn decide(&mut self, body: &Body, target: &Body, tick: u64) -> Option<Input> {
+        let combat = &body.combat;
+        if let Some(since) = combat.guard_since {
+            if tick < since + 4 && tick >= combat.riposte_until {
+                return None;
+            }
+            return Some(Input::Guard(false));
+        }
+        let yaw = body.yaw;
+        let height = 0.90;
+        if let Some((_, direction)) = combat.preparing {
+            if tick < self.release_at {
+                return None;
+            }
+            self.swings = (self.swings + 1) % 30;
+            self.guard_next = self.swings % 3 == 2;
+            return Some(Input::Melee(Melee::Release {
+                direction,
+                yaw,
+                height,
+            }));
+        }
+        if self.guard_next
+            && target
+                .melee_equipment()
+                .and_then(|gear| gear.melee())
+                .is_some()
+        {
+            self.guard_next = false;
+            return Some(Input::Guard(true));
+        }
+        self.release_at = tick + 3;
+        Some(Input::Melee(Melee::Prepare {
+            direction: self.direction(),
+            yaw,
+            height,
+        }))
+    }
+}
+
 pub(super) struct Monster {
     body: Body,
     kind: EntityKind,
@@ -21,6 +83,10 @@ pub(super) struct Monster {
     state: MobState,
     route: Option<Route>,
     target: Option<u32>,
+    last_seen: Option<[f32; 2]>,
+    search_until: Option<u64>,
+    navigation: Navigation,
+    mace: Option<MaceTactics>,
     home: [f32; 2],
     idle_goal: Option<[f32; 2]>,
     idle_until: u64,
@@ -31,10 +97,15 @@ impl Monster {
     pub fn new(placement: Placement, route: Option<Vec<[f32; 2]>>) -> Self {
         Self {
             kind: match placement.item {
+                Item::Goblin => EntityKind::Goblin,
                 Item::Cockroach => EntityKind::Cockroach,
                 Item::Patrol => EntityKind::Patrol,
                 _ => EntityKind::Guard,
             },
+            mace: matches!(placement.item, Item::Goblin).then(MaceTactics::default),
+            last_seen: None,
+            search_until: None,
+            navigation: Navigation::default(),
             home: placement.position,
             peaceful: placement.peaceful,
             idle_goal: None,
@@ -51,11 +122,14 @@ impl Monster {
         }
     }
 
-    fn visible(&self, map: &Map, target: &Body) -> bool {
+    fn eligible(&self, map: &Map, target: &Body) -> bool {
         !map.safe(target.position)
             && self.body.in_pasture(map, target.position)
             && distance(self.home, target.position) <= LEASH
-            && map.clear_path(self.body.position, target.position, 0.0)
+    }
+
+    fn visible(&self, map: &Map, target: &Body) -> bool {
+        self.eligible(map, target) && map.clear_path(self.body.position, target.position, 0.0)
     }
 
     fn lunge(&mut self, tick: u64) -> Option<Strike> {
@@ -91,10 +165,58 @@ impl Monster {
             [dx * scale, dz * scale]
         };
         let next = self.body.move_by(map, others, delta);
-        // Keep a clear route back to the point where pursuit started.
-        if map.clear_path(next, self.home, RADIUS) {
-            self.body.move_to(next);
+        self.body.move_to(next);
+    }
+
+    fn clear_target(&mut self) {
+        self.target = None;
+        self.last_seen = None;
+        self.search_until = None;
+        self.navigation.reset();
+    }
+
+    fn investigate(&mut self, map: &Map, others: &Entities, tick: u64) -> bool {
+        let Some(point) = self.last_seen else {
+            return false;
+        };
+        let Some(target) = self.target.and_then(|id| others.get(&id)) else {
+            return false;
+        };
+        // Never steer toward a hidden player's current location.
+        if !self.eligible(map, target.body())
+            || target.body().combat.health.hp == 0
+            || self.state == MobState::Flee
+        {
+            return false;
         }
+        self.state = MobState::Investigate;
+        // A temporary obstruction is not an arrival. Retry for up to three
+        // seconds, then give up if the last sighting remains unreachable.
+        if self.search_until.is_none() || distance(self.body.position, point) > 0.35001 {
+            match self
+                .navigation
+                .advance(&mut self.body, map, others, point, CHASE_SPEED, 0.35)
+            {
+                Progress::Moving => {
+                    self.search_until = None;
+                    return true;
+                }
+                Progress::Blocked => {
+                    return tick < *self.search_until.get_or_insert(tick + SEARCH_TICKS)
+                }
+                Progress::Waypoint => self.search_until = Some(tick + SEARCH_TICKS),
+            }
+        }
+        if self.search_until.is_some_and(|until| tick >= until) {
+            return false;
+        }
+        self.body.turn(
+            map,
+            others,
+            (self.body.yaw + std::f32::consts::TAU / SEARCH_TICKS as f32)
+                .rem_euclid(std::f32::consts::TAU),
+        );
+        true
     }
 
     fn roam(&mut self, map: &Map, others: &Entities, tick: u64) {
@@ -128,10 +250,22 @@ impl Monster {
         }
         if self.body.position != self.home {
             self.state = MobState::Return;
-            self.walk(map, others, self.home, MOB_SPEED);
+            let occupied = !free(others, self.body.shape, self.home, self.body.yaw, None);
+            let stop = if occupied { 1. } else { 0. };
+            if matches!(
+                self.navigation
+                    .advance(&mut self.body, map, others, self.home, MOB_SPEED, stop),
+                Progress::Waypoint
+            ) && occupied
+            {
+                self.home = self.body.position;
+            }
             return;
         }
-        self.body.combat.health.hp = MOB_HP;
+        if self.body.combat.health.hp < MOB_HP {
+            self.body.combat.health.hp = MOB_HP;
+            self.body.parts.restore(MOB_HP);
+        }
         self.threat.clear();
         let Some(route) = &mut self.route else {
             self.state = MobState::Guard;
@@ -162,7 +296,12 @@ impl Entity for Monster {
     }
     fn accepts(&self, input: &Input) -> bool {
         matches!(input, Input::Aim(_) | Input::Move(..))
-            || (!self.peaceful && matches!(input, Input::Lunge))
+            || (!self.peaceful
+                && if self.mace.is_some() {
+                    !self.body.immobilized && matches!(input, Input::Melee(_) | Input::Guard(_))
+                } else {
+                    matches!(input, Input::Lunge)
+                })
     }
     fn action(&mut self, input: Input, _map: &Map, tick: u64, _id: u32) -> Option<Strike> {
         match input {
@@ -177,11 +316,12 @@ impl Entity for Monster {
             .combat
             .interrupted_at(tick)
             .filter(|_| snapshot.hp > 0);
-        snapshot.can_attack &= interrupted_at.is_none();
+        snapshot.can_attack &= interrupted_at.is_none() && !self.body.immobilized;
         snapshot.mob = Some(MobStatus {
             state: self.state,
             target_id: self.target,
             interrupted_at,
+            stamina: self.mace.as_ref().map(|_| self.body.combat.stamina),
         });
         snapshot
     }
@@ -189,8 +329,11 @@ impl Entity for Monster {
         self.route.as_ref().map(Route::points)
     }
     fn on_control_change(&mut self) {
-        self.target = None;
+        self.clear_target();
         self.idle_goal = None;
+        if let Some(mace) = &mut self.mace {
+            *mace = MaceTactics::default();
+        }
         if self.body.combat.health.hp > 0 {
             self.state = if self.body.controller.is_some() {
                 MobState::Controlled
@@ -218,7 +361,7 @@ impl Entity for Monster {
     fn on_damage(&mut self, attacker: u32, amount: u32) {
         if self.body.combat.health.hp == 0 {
             self.state = MobState::Defeated;
-            self.target = None;
+            self.clear_target();
             self.threat.clear();
         } else {
             *self.threat.entry(attacker).or_default() += amount;
@@ -227,7 +370,7 @@ impl Entity for Monster {
     fn forget(&mut self, id: u32) {
         self.threat.remove(&id);
         if self.target == Some(id) {
-            self.target = None;
+            self.clear_target();
         }
     }
 
@@ -258,11 +401,13 @@ impl Entity for Monster {
             .map(|(&id, _)| id)
     }
 
-    fn can_assist(&self, map: &Map, ally: &Body, target: &dyn Entity) -> bool {
-        self.can_target(target)
+    fn can_assist(&self, map: &Map, ally: &dyn Entity, target: &dyn Entity) -> bool {
+        self.kind != EntityKind::Goblin
+            && ally.kind() != EntityKind::Goblin
+            && self.can_target(target)
             && target.body().combat.health.hp > 0
-            && distance(self.body.position, ally.position) <= ASSIST
-            && map.clear_path(self.body.position, ally.position, 0.)
+            && distance(self.body.position, ally.body().position) <= ASSIST
+            && map.clear_path(self.body.position, ally.body().position, 0.)
             && self.visible(map, target.body())
     }
 
@@ -272,32 +417,88 @@ impl Entity for Monster {
         others: &Entities,
         tick: u64,
         target: Option<Target>,
-    ) -> Option<Strike> {
-        if self.body.combat.in_lunge(tick) || self.body.combat.interrupted_at(tick).is_some() {
+    ) -> Option<Input> {
+        if let Some(seen) = &target {
+            if self.target != Some(seen.id) {
+                self.navigation.reset();
+                self.body.combat.cancel_preparation();
+            }
+            self.target = Some(seen.id);
+            self.last_seen = Some(seen.position);
+            self.search_until = None;
+        }
+        if self.body.combat.in_lunge(tick)
+            || self.body.combat.interrupted_at(tick).is_some()
+            || self.body.combat.weapon.active()
+        {
             return None;
         }
-        self.target = target.as_ref().map(|t| t.id);
         let Some(target) = target else {
-            self.wander(map, others, tick);
+            self.body.combat.cancel_preparation();
+            if !self.investigate(map, others, tick) {
+                if self.target.is_some() {
+                    self.clear_target();
+                }
+                self.wander(map, others, tick);
+            }
             return None;
         };
         self.idle_goal = None;
         self.idle_until = tick + 10;
         let [x, z] = target.position;
         let [mx, mz] = self.body.position;
+        let enemy = others[&target.id].body();
+        let gap = distance(self.body.position, target.position);
+        let exhausted = self.mace.is_some()
+            && (self.body.combat.stamina < MACE_COST || tick < self.body.combat.exhausted_until);
         if self.body.combat.health.hp <= MOB_HP / 4
             || target.level.get().saturating_sub(self.body.level.get()) >= FLEE_LEVEL_GAP
+            || exhausted
+            || !self.body.parts.can_attack()
         {
+            self.body.combat.cancel_preparation();
             self.state = MobState::Flee;
-            self.walk(map, others, [2. * mx - x, 2. * mz - z], 3.);
-        } else if !super::physics::within_lunge(&self.body, others[&target.id].body()) {
-            self.state = MobState::Chase;
-            self.walk(map, others, target.position, 3.);
-        } else {
-            self.state = MobState::Attack;
-            self.body.turn(map, others, (mx - x).atan2(mz - z));
-            return self.lunge(tick);
+            if !exhausted || gap < 2. {
+                self.walk(map, others, [2. * mx - x, 2. * mz - z], CHASE_SPEED);
+            }
+            return None;
         }
-        None
+        let in_reach = if self.mace.is_some() {
+            gap <= MACE_DISTANCE
+        } else {
+            super::physics::within_lunge(&self.body, enemy)
+        };
+        if !in_reach {
+            self.body.combat.cancel_preparation();
+            self.state = MobState::Chase;
+            // Stop the planned path outside both turning envelopes. Otherwise
+            // the target's own collider can send pursuers on needless detours.
+            let approach = self.body.shape.turn_radius() + enemy.shape.turn_radius() + 0.01;
+            if self.mace.is_none() && gap <= approach + CHASE_SPEED * DT {
+                self.walk(map, others, target.position, CHASE_SPEED);
+                return None;
+            }
+            self.navigation.advance(
+                &mut self.body,
+                map,
+                others,
+                target.position,
+                CHASE_SPEED,
+                approach,
+            );
+            return None;
+        }
+        if self.body.immobilized {
+            self.body.combat.cancel_preparation();
+            self.state = MobState::Guard;
+            return None;
+        }
+        self.state = MobState::Attack;
+        self.body.turn(map, others, (mx - x).atan2(mz - z));
+        if let Some(mace) = &mut self.mace {
+            mace.decide(&self.body, enemy, tick)
+        } else {
+            Some(Input::Lunge)
+        }
     }
 }

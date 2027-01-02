@@ -26,12 +26,13 @@ Outside safe areas, melee and projectiles can hit other adventurers, including p
 
 ## Bodies and movement
 
-Living actors use the dimensions below for movement. A melee weapon, projectile or lunge tests the attached hitboxes of a moving skeleton for damage. Adventurers and cockroaches have skeletons. Slimes and practice targets have a single body box. Defeated actors become passable. Practice targets stay fixed.
+Living actors use the dimensions below for movement. A melee weapon, projectile or lunge tests the attached hitboxes of a moving skeleton for damage. Adventurers, goblins and cockroaches have skeletons. Slimes and practice targets have a single body box. Defeated actors become passable. Practice targets stay fixed.
 
 | Actor | Width | Length | Height |
 | --- | ---: | ---: | ---: |
 | Adventurer | 0.58 | 0.58 | 1.77 |
 | Slime (guard or patrol) | 0.70 | 0.70 | 0.50 |
+| Goblin | 0.40 | 0.40 | 1.20 |
 | Cockroach | 0.42 | 0.76 | 0.32 |
 | Dummy | 0.64 | 0.64 | 1.95 |
 | Bullseye | 0.64 | 0.64 | 2.07 |
@@ -66,7 +67,7 @@ Mouse and touch accumulate movement until it reaches 10 pixels, then select the 
 
 An absolute angle below 30° selects overhead. From 30° up to 97.5° it selects an upper cut. From 97.5° through 180° it selects a lower cut. A straight downward gesture keeps lower left if already selected and otherwise selects lower right. Screen Y increases downward.
 
-Focus assists camera tracking and strike height. Tab cycles visible adventurers within 6 m. Hold Tab to clear focus or tap the same adventurer again on touch. A strike carries yaw, height and direction. The swept weapon determines the target. The client clamps strike height between the weapon frame's `min_height` and 1.76 m. The server checks that range again.
+Focus assists camera tracking and strike height. Tab cycles visible adventurers and goblins within 6 m. Hold Tab to clear focus or tap the same target again on touch. A strike carries yaw, height and direction. The swept weapon determines the target. The client clamps strike height between the weapon frame's `min_height` and 1.76 m for an adventurer or 1.19 m for a goblin. The server checks that range again.
 
 ### Reach and damage
 
@@ -92,7 +93,7 @@ Terrain and blade clashes take priority over simultaneous body contact. The retu
 
 ## Defense
 
-Hold Q or the touch Guard button with a dagger, sword or mace. The weapon must intercept the incoming stroke or lunge. Facing a nearby monster lowers the guard. Arrows and spells pass through it.
+Hold Q or the touch Guard button with a dagger, sword or mace. The weapon must intercept the incoming stroke or lunge. Facing a nearby lunging monster lowers the guard. Arrows and spells pass through it.
 
 The first two guard ticks allow a free parry. Refreshing guard preserves the original window. A parry opens three ticks for a manually released riposte. After the parry window, each interception costs 10 stamina. Test simultaneous interceptions as a group. With 15 stamina and two simultaneous strikes, the defender cannot pay 20. The guard breaks and both attacks continue along their paths.
 
@@ -116,7 +117,9 @@ Porings and cockroaches attack without a warning. A lunge deals 9 base Blunt dam
 
 The slime hops backward and the cockroach scuttles back. Both retreat after a miss or a wall collision. A barrier can shorten the retreat. The cycle counts toward the cooldown. At Agility 1 the interval is 12 ticks, at 11 it is 8 ticks, and the minimum is 3 ticks. The monster finishes its retreat before another attack.
 
-A monster normally detects visible adventurers within 6 m and pursues within 14 m of home. Damage adds threat. Highest threat wins, followed by shortest distance and lowest ID. Allies within 7 m can assist. Chase and flight use 3 m/s. A monster flees at 15 HP or less or against an adventurer at least five levels higher. It returns home at 2 m/s, heals and clears threat when it loses its target.
+A monster normally detects visible adventurers within 6 m and pursues within 14 m of home. Damage adds threat. Highest threat wins, followed by shortest distance and lowest ID. Slimes and cockroaches within 7 m can assist each other. Chase and flight use 3 m/s. A monster flees at 15 HP or less or against an adventurer at least five levels higher. After losing sight it investigates the last known position for three seconds before returning home at 2 m/s to heal and clear threat.
+
+The sewer goblin patrols alone. It prepares its mace for three ticks and mixes four overhead cuts with six alternating left and right diagonals per ten strikes. Against a melee weapon it raises guard after the second swing and every third swing thereafter, for up to four ticks. A damaging hit breaks preparation or guard. A released swing keeps its locked path unless the goblin dies or loses the ability to attack. Below 16 stamina the goblin backs off to recover. Its smaller arms give the full-size mace about 0.895 m of reach.
 
 ## Projectiles and impact feedback
 

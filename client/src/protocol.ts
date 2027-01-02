@@ -1,4 +1,4 @@
-export const VERSION = 13;
+export const VERSION = 14;
 export type Role = 'player' | 'observer' | 'superuser';
 export type Position = [number, number, number];
 export type Choice = 'information' | 'another' | 'again' | 'invite' | 'buy_sword' | 'buy_longbow' | 'buy_wand' | 'exit';
@@ -64,7 +64,7 @@ export interface EntityState {
     resistances: Record<string, number>;
     alias: string;
     dialogue_role: 'guide' | 'smith' | null;
-    type: 'adventurer' | 'guard' | 'patrol' | 'cockroach' | 'dummy' | 'bullseye';
+    type: 'adventurer' | 'guard' | 'patrol' | 'cockroach' | 'goblin' | 'dummy' | 'bullseye';
     position: Position;
     yaw: number;
     motion: Motion;
@@ -110,11 +110,17 @@ export interface EntityState {
         } | null;
     };
     mob?: {
-        state: string;
+        state: 'patrol' | 'guard' | 'chase' | 'investigate' | 'attack' | 'flee' | 'return' | 'defeated' | 'controlled';
+        stamina?: number;
         target_id: number | null;
         interrupted_at: number | null;
     };
 }
+
+export function equipmentOf(actor: EntityState): Equipment | undefined {
+    return actor.type === 'goblin' ? { left: null, right: 'mace', armor: null } : actor.character?.equipment;
+}
+
 export interface DebugState {
     physics?: PhysicsDebug;
     routes: [number, number][][];

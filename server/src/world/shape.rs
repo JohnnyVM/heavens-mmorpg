@@ -34,6 +34,7 @@ impl Shape {
         let (radius, height, half_length) = match item {
             Item::Guard | Item::Patrol => (0.35, 0.5, 0.),
             Item::Cockroach => (0.21, 0.32, 0.17),
+            Item::Goblin => (0.20, 1.20, 0.),
             Item::Adventurer => (0.29, 1.77, 0.),
             Item::Dummy => (0.32, 1.95, 0.),
             Item::Bullseye => (0.32, 2.07, 0.),

@@ -14,7 +14,8 @@ use crate::protocol::{
 };
 pub(super) const PLAYER_HP: u32 = 100;
 pub(super) const MOB_HP: u32 = 60;
-const MAX_RESOURCE: u32 = 100;
+pub(super) const MAX_RESOURCE: u32 = 100;
+pub(super) const MACE_COST: u32 = 16;
 pub(super) const LUNGE: f32 = 0.5;
 const PUSH_PER_STRENGTH: f32 = 0.1;
 const INTERRUPTION_TICKS: u64 = 3;
@@ -201,7 +202,7 @@ impl Combat {
         self.riposte_until = 0;
     }
 
-    fn cancel_preparation(&mut self) {
+    pub(super) fn cancel_preparation(&mut self) {
         self.preparing = None;
         self.guard_since = None;
         self.held_at = None;
@@ -341,6 +342,24 @@ impl Combat {
         }
     }
 
+    pub fn recover_stamina(&mut self, tick: u64, drawing: bool, max: u32, rate: f32) {
+        if tick >= self.recover_at.max(self.exhausted_until)
+            && !drawing
+            && !self.weapon.active()
+            && self.guard_since.is_none()
+            && self.evade.is_none()
+            && self.held_at.is_none()
+        {
+            self.stamina_fraction += rate / TICK_HZ as f32;
+            self.stamina = (self.stamina + self.stamina_fraction as u32).min(max);
+            self.stamina_fraction = if self.stamina == max {
+                0.
+            } else {
+                self.stamina_fraction.fract()
+            };
+        }
+    }
+
     pub fn recover(&mut self, tick: u64, derived: Option<Derived>, drawing: bool) {
         self.hostile_until.retain(|_, until| *until > tick);
         if !self.weapon.active() && self.animation.as_ref().is_some_and(|a| tick > a.tick + 5) {
@@ -353,21 +372,7 @@ impl Combat {
             self.health.hp += 1;
             self.next_heal = Some(tick + 100);
         }
-        if tick >= self.recover_at.max(self.exhausted_until)
-            && !drawing
-            && !self.weapon.active()
-            && self.guard_since.is_none()
-            && self.evade.is_none()
-            && self.held_at.is_none()
-        {
-            self.stamina_fraction += stats.stamina_per_second / TICK_HZ as f32;
-            self.stamina = (self.stamina + self.stamina_fraction as u32).min(stats.max_stamina);
-            self.stamina_fraction = if self.stamina == stats.max_stamina {
-                0.
-            } else {
-                self.stamina_fraction.fract()
-            };
-        }
+        self.recover_stamina(tick, drawing, stats.max_stamina, stats.stamina_per_second);
         if tick >= self.ready_at {
             self.mana_fraction += stats.mana_per_second / TICK_HZ as f32;
             self.mana = (self.mana + self.mana_fraction as u32).min(stats.max_mana);
@@ -954,8 +959,10 @@ impl Instance {
 
     fn melee(&mut self, id: u32, action: Melee) {
         let body = self.entities.get_mut(&id).unwrap().body_mut();
+        let Some(equipment) = body.melee_equipment() else {
+            return;
+        };
         let combat = &mut body.combat;
-        let equipment = body.character.as_ref().unwrap().equipment;
         let weapon = equipment.melee();
         let (aim, direction) = match action {
             Melee::Prepare {
@@ -975,7 +982,10 @@ impl Instance {
                 return;
             }
         };
-        if equipment.hands_occupied() || !direction.valid_for(weapon) || !aim.reachable(weapon) {
+        if equipment.hands_occupied()
+            || !direction.valid_for(weapon)
+            || !aim.reachable(weapon, body.parts.kind())
+        {
             return;
         }
         combat.guard_since = None;
@@ -996,7 +1006,7 @@ impl Instance {
         let cost = match weapon {
             Some(Gear::Dagger) => 8,
             Some(Gear::Sword) => 12,
-            Some(Gear::Mace) => 16,
+            Some(Gear::Mace) => MACE_COST,
             _ => 6,
         };
         if !combat.spend(self.tick, "melee", cost) {
@@ -1012,8 +1022,10 @@ impl Instance {
     }
 
     pub(super) fn act(&mut self, id: u32, input: Input) {
-        let body = self.entities[&id].body();
-        if body.combat.health.hp == 0 {
+        let actor = &self.entities[&id];
+        let body = actor.body();
+        // An operator can change an actor's abilities while an order is pending.
+        if body.combat.health.hp == 0 || !actor.accepts(&input) {
             return;
         }
         let facing = match &input {
@@ -1034,6 +1046,7 @@ impl Instance {
         }
         let entity = self.entities.get_mut(&id).unwrap();
         let body = entity.body_mut();
+        let equipment = body.melee_equipment();
         let combat = &mut body.combat;
         if matches!(
             input,
@@ -1058,10 +1071,7 @@ impl Instance {
             input,
             Input::Melee(_) | Input::Bow(_) | Input::Guard(_) | Input::Evade(_)
         ) {
-            let Some(character) = &body.character else {
-                return;
-            };
-            if character.change.is_some() {
+            if equipment.is_none() || combat.interrupted_at(self.tick).is_some() {
                 return;
             }
             if !matches!(input, Input::Evade(_)) && !body.parts.can_attack() {
@@ -1095,7 +1105,7 @@ impl Instance {
                     if combat.preparing.is_none() && body.draw.is_none() {
                         combat.held_at = None;
                     }
-                } else if body.character.as_ref().unwrap().equipment.melee().is_some() {
+                } else if equipment.and_then(|gear| gear.melee()).is_some() {
                     combat.preparing = None;
                     combat.held_at = Some(self.tick);
                     if combat.guard_since.is_none() {
@@ -1255,7 +1265,11 @@ impl Instance {
             });
             body.combat.lunge = None;
         }
-        body.combat.animation = None;
+        // A hit breaks preparation and guard. A released weapon still follows its locked path.
+        body.combat.cancel_preparation();
+        if !body.combat.weapon.active() {
+            body.combat.animation = None;
+        }
         body.combat.interrupted_at = Some(self.tick);
     }
 
@@ -1419,7 +1433,7 @@ impl Instance {
             self.end_conversation(target);
             if matches!(
                 self.entities[&target].kind(),
-                EntityKind::Guard | EntityKind::Patrol | EntityKind::Cockroach
+                EntityKind::Guard | EntityKind::Patrol | EntityKind::Cockroach | EntityKind::Goblin
             ) {
                 self.award_kill(source, target);
             }

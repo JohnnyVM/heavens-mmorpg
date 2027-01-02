@@ -1,9 +1,11 @@
 import { Box3, PerspectiveCamera, Raycaster, Vector3, type Object3D } from 'three/webgpu';
 import type { Input } from './input';
-import type { CombatEvent, PhysicsDebug } from './protocol';
+import type { CombatEvent, EntityState, PhysicsDebug } from './protocol';
 
 export type CameraMode = 'first_person' | 'third_person' | 'free';
-export const eyeHeight = 1.65;
+export function eyeHeight(actor?: EntityState) {
+    return actor?.type === 'goblin' ? 1.12 : 1.65;
+}
 
 export class CameraManager {
     readonly camera = new PerspectiveCamera(70, 1, 0.05, 180);
@@ -60,7 +62,7 @@ export class CameraManager {
             this.impulseAge = 0;
         }
     }
-    update(dt: number, position?: Vector3): void {
+    update(dt: number, position?: Vector3, height = eyeHeight()): void {
         const camera = this.camera;
         camera.rotation.set(this.input.pitch, this.input.yaw, 0, 'YXZ');
         if (this.mode === 'free') {
@@ -73,7 +75,7 @@ export class CameraManager {
             return;
         }
         if (!position) return;
-        const eye = position.clone().add(new Vector3(0, eyeHeight, 0));
+        const eye = position.clone().add(new Vector3(0, height, 0));
         if (this.mode === 'first_person') {
             camera.position.copy(eye);
         } else {
