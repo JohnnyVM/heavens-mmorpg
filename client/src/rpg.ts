@@ -1,4 +1,5 @@
 import type { Class, EntityState, Gear, Snapshot } from './protocol';
+import { actionLabels, actionsFor, bindGesture, gestureLabels, gestures, keymap, resetKeymap } from './keymap';
 
 export const attributes = ['strength', 'agility', 'vitality', 'intelligence', 'dexterity'] as const;
 const skills: Record<Class, string> = {
@@ -13,6 +14,7 @@ export const gearNames: Record<Gear, string> = {
 };
 const title = (name: string) => name[0].toUpperCase() + name.slice(1);
 const element = (id: string) => document.getElementById(id)!;
+const tabs = ['character', 'inventory', 'options'] as const;
 
 function row(parent: HTMLElement, label: string, value: string, action?: () => void) {
     const line = document.createElement('div');
@@ -47,17 +49,43 @@ export class RpgMenu {
     private key = '';
 
     constructor(private readonly send: (name: string, args: object) => void) {
-        element('character-tab').onclick = () => this.select(false);
-        element('inventory-tab').onclick = () => this.select(true);
+        for (const tab of tabs) element(tab + '-tab').onclick = () => this.select(tab);
         element('cancel').onclick = () => this.confirm.close();
-        this.select(false);
+        this.createKeymap();
+        this.select('character');
     }
 
-    select(inventory: boolean) {
-        this.character.hidden = inventory;
-        this.inventory.hidden = !inventory;
-        element('character-tab').setAttribute('aria-pressed', String(!inventory));
-        element('inventory-tab').setAttribute('aria-pressed', String(inventory));
+    select(selected: typeof tabs[number]) {
+        for (const tab of tabs) {
+            element(tab).hidden = selected !== tab;
+            element(tab + '-tab').setAttribute('aria-pressed', String(selected === tab));
+        }
+        this.party.hidden = selected === 'options';
+        element('hud').scrollTop = 0;
+        if (selected === 'options') element('options').scrollTop = 0;
+    }
+
+    private createKeymap() {
+        const bindings = element('keymap');
+        const controls = gestures.map(gesture => {
+            const label = document.createElement('label');
+            label.textContent = gestureLabels[gesture];
+            const select = document.createElement('select');
+            select.id = 'keymap-' + gesture;
+            for (const action of actionsFor(gesture)) {
+                select.add(new Option(actionLabels[action], action));
+            }
+            select.value = keymap[gesture];
+            select.onchange = () => refresh(bindGesture(gesture, select.value));
+            label.append(select);
+            bindings.append(label);
+            return { gesture, select };
+        });
+        function refresh(saved: boolean) {
+            for (const { gesture, select } of controls) select.value = keymap[gesture];
+            element('keymap-status').textContent = saved ? '' : 'Changes apply to this session only.';
+        }
+        element('reset-keymap').onclick = () => refresh(resetKeymap());
     }
 
     close() {

@@ -41,7 +41,7 @@ Only superusers can open the terminal with `~`. Enter a command such as `/help` 
 
 The browser sends `/move` every 50 ms while moving and sends zero axes on release. Opposing keys cancel each other. A focused canvas accepts WASD even when pointer lock is unavailable. Drag with the left button to look in that case. Blur, visibility changes and pointer-lock changes clear held keys and the local drawing.
 
-Mouse movement changes yaw and pitch. Hold left mouse while locked or Space while unlocked to prepare a melee strike. On touch, hold and swipe in the attack zone. Both inputs use the [same five direction sectors](combat.md#direction-and-aim). A tap uses the current direction. Release commits the selected direction, yaw and height.
+Mouse movement changes yaw and pitch. Hold left mouse while locked or Space while unlocked to prepare a melee strike. Swipe in the touch attack zone to select a cut. Both inputs use the [same five direction sectors](combat.md#direction-and-aim). The mobile keymap in **Menu → Options** assigns actions to those sectors, tap, double-tap and stationary hold. It defaults to the desktop cuts, the selected strike, thrust and guard respectively. Release commits the selected direction, yaw and height.
 
 In first person the star appears during preparation and when a melee weapon is ready in the training yard or outside a safe zone. A red point marks the selected cut. The red center indicates a thrust. Hide the star during equipment changes, bow draws, spell gestures and menus. The local selection updates immediately. Use the server's combat state and hit records for the outcome.
 

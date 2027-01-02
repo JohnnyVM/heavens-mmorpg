@@ -61,7 +61,11 @@ Compose runs the normal script and publishes its portal on **http://localhost:51
 
 Normal players use first person in every zone. Superusers can press C to switch between first and third person anywhere. The game focuses the canvas when you join, so WASD works immediately without pointer lock. If the browser denies pointer lock, keep the canvas focused and drag the mouse to look around. The player menu shows the actual position reported by the server. Players start in the safe town square. Debug overlays display the map bounds, obstacles, safe zone, patrol route, entity markers, entity IDs/positions, mob AI state and simulation step duration. The observer never spawns or moves an entity.
 
-On a phone, open the game over HTTPS in a WebGPU-capable browser, rotate to landscape and choose **Join as player**. Use the left joystick to move and the right joystick to look. Tap or swipe in the gray area to strike. Hold it to draw a bow and aim with the right stick. With the crystal book, draw a spell directly in the gray area. With a wand and melee weapon, tap Spell first. Tap an opponent to focus. Use the contextual buttons to thrust, guard and evade. Tap **Talk** to speak to a nearby NPC or **Enter sewer** at the pump house. The top-left menu opens character and inventory options. Spell gestures still require standing still.
+On a phone, open the game over HTTPS in a WebGPU-capable browser, rotate to landscape and choose **Join as player**. Use the left stick to move and the right stick to look. Tap an opponent to focus. Tap **Talk** to speak to a nearby NPC or **Enter sewer** at the pump house.
+
+Use the gray area above the right stick for combat. With a melee weapon, tap to repeat the selected strike, double-tap to thrust with a dagger or sword, or hold still to guard. Swipe toward a point of the star and release to cut. Move sideways or backward and tap **Evade** to dodge. Open **Menu → Options → Mobile keymap** to change the melee gestures or restore defaults. Changes are saved in this browser.
+
+With a bow, hold the gray area to draw, aim with the right stick and release to shoot. With the crystal book, stand still and draw a spell in the gray area. With a wand and melee weapon, tap **Spell** first.
 
 ## Verify
 

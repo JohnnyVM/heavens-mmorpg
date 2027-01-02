@@ -137,7 +137,7 @@ async function main(): Promise<void> {
         element<HTMLCanvasElement>('gesture'), action => connection?.act(action), {
             stick: element('touch-stick'), thumb: element('touch-thumb'),
             look: element('touch-look'), lookThumb: element('touch-look-thumb'), drawZone: element('touch-draw-zone'),
-            guard: element('touch-guard'), thrust: element('touch-thrust'), evade: element('touch-evade'),
+            evade: element('touch-evade'),
             spell: element('touch-spell'),
         }, () => aim.height(input), (action, point) => {
             if (action === 'clear') aim.clear();
@@ -188,7 +188,7 @@ async function main(): Promise<void> {
         if (!prompt.hidden) text(interactionLabel, canEnter ? 'Enter sewer' : 'Talk');
         controls.textContent = role === 'player' && touchDevice.matches
             ? 'Move and look with the sticks. Open Menu → Inventory to change equipment.\n' +
-              'Dagger · Tap the attack zone to strike, swipe to choose a cut or tap Thrust to stab.\n' +
+              'Melee · See Options for your attack gestures. Move sideways or back and tap Evade.\n' +
               'Bow · Hold the zone, aim with the right stick and release.\n' +
               'Crystal book · Stand still and draw a spell in the zone. With a wand and weapon, tap Spell first.'
             : role === 'observer'
@@ -213,7 +213,8 @@ async function main(): Promise<void> {
             const controlled = snapshot?.entities.find(entity => entity.id === snapshot?.controlled_id);
             if (controlled && snapshot) rpg.update(controlled, snapshot);
             else rpg.clear();
-            resume.focus();
+            hud.scrollTop = 0;
+            resume.focus({ preventScroll: true });
         } else {
             rpg.close();
             input.focus();
@@ -646,7 +647,7 @@ async function main(): Promise<void> {
         if (event.code === 'KeyI' && role !== 'observer' && terminal.hidden) {
             event.preventDefault();
             const open = hud.hidden || element('inventory').hidden;
-            rpg.select(true);
+            rpg.select('inventory');
             showMenu(open);
             return;
         }
@@ -655,7 +656,7 @@ async function main(): Promise<void> {
             return;
         }
         if (role === 'player' && event.key === 'Escape') {
-            if (hud.hidden) rpg.select(false);
+            if (hud.hidden) rpg.select('character');
             event.preventDefault();
             showMenu(hud.hidden);
             return;
@@ -696,9 +697,9 @@ async function main(): Promise<void> {
         menuOptions.hidden = !menuOptions.hidden;
         menuToggle.setAttribute('aria-expanded', String(!menuOptions.hidden));
     });
-    element('menu-character').addEventListener('click', () => { rpg.select(false); showMenu(true); });
-    element('menu-inventory').addEventListener('click', () => { rpg.select(true); showMenu(true); });
-    element('menu-settings').addEventListener('click', () => { rpg.select(false); showMenu(true); });
+    element('menu-character').addEventListener('click', () => { rpg.select('character'); showMenu(true); });
+    element('menu-inventory').addEventListener('click', () => { rpg.select('inventory'); showMenu(true); });
+    element('menu-settings').addEventListener('click', () => { rpg.select('options'); showMenu(true); });
     prompt.addEventListener('click', () => { input.interact(); input.focus(); });
     ask.addEventListener('click', () => choose(choice));
     element('exit-conversation').addEventListener('click', () => choose('exit'));
