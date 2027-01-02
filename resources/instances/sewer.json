@@ -233,6 +233,12 @@
       "stats": {
         "agility": 11
       }
+    },
+    {
+      "item": "goblin",
+      "alias": "sewer-goblin",
+      "position": [18, 19.5],
+      "route": [[18, 19.5], [18, -17], [-18, -17], [-18, 19.5]]
     }
   ]
 }

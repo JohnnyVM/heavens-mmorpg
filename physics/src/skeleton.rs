@@ -9,13 +9,23 @@ use std::sync::LazyLock;
 type Point = [f64; 3];
 type Rotation = [f64; 4];
 const IDENTITY: Rotation = [0., 0., 0., 1.];
-const ARM_LENGTH: f64 = 0.34;
+pub const ARM_LENGTH: f64 = 0.34;
 const JOINTS: usize = 11;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
     Adventurer,
     Cockroach,
+    Goblin,
+}
+
+impl Kind {
+    pub fn scale(self) -> f64 {
+        match self {
+            Self::Goblin => 1.2 / 1.77,
+            Self::Adventurer | Self::Cockroach => 1.,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -31,13 +41,13 @@ pub struct Input {
     pub weapon: Option<(Point, Point, Point, Rotation)>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Definition {
     parts: Vec<Part>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Part {
     pub name: String,
@@ -66,7 +76,7 @@ impl Part {
     }
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Hitbox {
     joint: usize,
@@ -77,7 +87,7 @@ struct Hitbox {
 fn parse(source: &str, kind: Kind) -> Result<Definition, String> {
     let definition: Definition = serde_json::from_str(source).map_err(|error| error.to_string())?;
     let (parts, joints) = match kind {
-        Kind::Adventurer => (6, JOINTS),
+        Kind::Adventurer | Kind::Goblin => (6, JOINTS),
         Kind::Cockroach => (7, 7),
     };
     let mut names = HashSet::new();
@@ -121,9 +131,19 @@ pub fn parts(kind: Kind) -> &'static [Part] {
         )
         .expect("invalid cockroach skeleton")
     });
+    static GOBLIN: LazyLock<Definition> = LazyLock::new(|| {
+        let mut definition = ADVENTURER.clone();
+        let scale = Kind::Goblin.scale();
+        for shape in definition.parts.iter_mut().flat_map(|part| &mut part.boxes) {
+            shape.offset = shape.offset.map(|v| v * scale);
+            shape.half = shape.half.map(|v| v * scale);
+        }
+        definition
+    });
     match kind {
         Kind::Adventurer => &ADVENTURER.parts,
         Kind::Cockroach => &COCKROACH.parts,
+        Kind::Goblin => &GOBLIN.parts,
     }
 }
 
@@ -148,9 +168,12 @@ pub fn radius(kind: Kind) -> f64 {
         LazyLock::new(|| bound(Kind::Adventurer, 0.2 + 2. * ARM_LENGTH));
     static COCKROACH: LazyLock<f64> =
         LazyLock::new(|| bound(Kind::Cockroach, 0.15_f64.hypot(0.15)));
+    static GOBLIN: LazyLock<f64> =
+        LazyLock::new(|| bound(Kind::Goblin, (0.2 + 2. * ARM_LENGTH) * Kind::Goblin.scale()));
     match kind {
         Kind::Adventurer => *ADVENTURER,
         Kind::Cockroach => *COCKROACH,
+        Kind::Goblin => *GOBLIN,
     }
 }
 
@@ -300,7 +323,9 @@ pub fn pose(kind: Kind, input: Input) -> [Joint; JOINTS] {
         position: input.root,
         rotation: axis(1, input.yaw),
     };
-    let weapon = input.weapon.filter(|_| input.gear == 0. && !input.bow);
+    let scale = kind.scale();
+    let bow = kind == Kind::Adventurer && input.bow;
+    let weapon = input.weapon.filter(|_| input.gear == 0. && !bow);
     let turn = weapon.map_or(0., |(shoulder, _, _, _)| {
         let [x, _, z] = root.local(shoulder);
         (-z).atan2(x)
@@ -308,11 +333,13 @@ pub fn pose(kind: Kind, input: Input) -> [Joint; JOINTS] {
     joints[0] = Joint {
         position: [
             0.,
-            0.92 + if weapon.is_some() {
-                0.
-            } else {
-                0.04 * swing.abs()
-            },
+            (0.92
+                + if weapon.is_some() {
+                    0.
+                } else {
+                    0.04 * swing.abs()
+                })
+                * scale,
             0.,
         ],
         rotation: axis(1, turn),
@@ -322,14 +349,14 @@ pub fn pose(kind: Kind, input: Input) -> [Joint; JOINTS] {
         let step = side * swing;
         let hip = 7 + i * 2;
         joints[hip] = Joint {
-            position: [side * 0.1, 0.86, 0.],
+            position: [side * 0.1 * scale, 0.86 * scale, 0.],
             rotation: axis(0, step * 0.45),
         };
         joints[hip + 1] = Joint {
-            position: [0., -0.4, 0.],
+            position: [0., -0.4 * scale, 0.],
             rotation: axis(0, -step.max(0.) * 0.58),
         };
-        let shoulder = [side * 0.2, 0.44, 0.];
+        let shoulder = [side * 0.2 * scale, 0.44 * scale, 0.];
         let arm = 1 + i * 3;
         let mut bones = [
             Joint {
@@ -337,11 +364,11 @@ pub fn pose(kind: Kind, input: Input) -> [Joint; JOINTS] {
                 rotation: multiply(axis(0, 0.8 - 0.2 * step), axis(2, side * 0.06)),
             },
             Joint {
-                position: [0., -ARM_LENGTH, 0.],
+                position: [0., -ARM_LENGTH * scale, 0.],
                 rotation: axis(0, 0.52 + 0.1 * step.abs()),
             },
             Joint {
-                position: [0., -ARM_LENGTH, 0.],
+                position: [0., -ARM_LENGTH * scale, 0.],
                 rotation: axis(0, -FRAC_PI_2),
             },
         ];
@@ -353,7 +380,7 @@ pub fn pose(kind: Kind, input: Input) -> [Joint; JOINTS] {
             };
             bones[0].rotation = multiply(axis(0, 0.8 - stow), axis(2, side * 0.06));
             bones[1].rotation = axis(0, 0.52 + 0.9 * stow);
-        } else if input.bow {
+        } else if bow {
             bones = bow_arm(shoulder, side, input.draw);
         } else if let Some((pivot, elbow, grip, [w, x, y, z])) = weapon.filter(|_| i == 1) {
             let hand = multiply(
@@ -501,6 +528,32 @@ mod tests {
         assert!(length(sub(joints[6].position, input.weapon.unwrap().2)) < 1e-10);
         let local = pose(Kind::Adventurer, input);
         assert!(local[7].rotation[0] < 0. && local[9].rotation[0] > 0.);
+    }
+
+    #[test]
+    fn goblin_joints_and_hitboxes_share_the_same_scale() {
+        let input = Input {
+            distance: 0.6,
+            speed: 3.,
+            ..Default::default()
+        };
+        let scale = Kind::Goblin.scale();
+        let adult = pose(Kind::Adventurer, input);
+        let goblin = pose(Kind::Goblin, input);
+        for (a, g) in adult.iter().zip(goblin) {
+            assert_eq!(g.position, a.position.map(|p| p * scale));
+            assert_eq!(g.rotation, a.rotation);
+        }
+        let boxes = boxes(Kind::Goblin, Input::default(), Input::default());
+        let point = |height| {
+            let p = exact([0., height, 0.]);
+            Motion::segment(p.clone(), p)
+        };
+        assert!(first_contact(&boxes[1], &point(1.07)).is_some());
+        assert!(boxes
+            .iter()
+            .all(|shape| first_contact(shape, &point(1.21)).is_none()));
+        assert_eq!(parts(Kind::Goblin)[1].max_hp(60), 30);
     }
 
     #[test]

@@ -106,6 +106,7 @@ pub enum Item {
     Adventurer,
     Guard,
     Cockroach,
+    Goblin,
     Patrol,
     Dummy,
     Bullseye,

@@ -47,10 +47,11 @@ pub extern "C" fn pose(
                 )
             }),
         };
-        let kind = if kind == 0 {
-            Kind::Adventurer
-        } else {
-            Kind::Cockroach
+        let kind = match kind {
+            0 => Kind::Adventurer,
+            1 => Kind::Cockroach,
+            2 => Kind::Goblin,
+            _ => return,
         };
         for (joint, output) in skeleton::pose(kind, input).iter().zip(values.chunks_mut(7)) {
             output[..3].copy_from_slice(&joint.position);
@@ -78,6 +79,18 @@ pub extern "C" fn display_yaw(current: f64, target: f64, blend: f64) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn goblin_pose_uses_the_scaled_humanoid_rig() {
+        pose(2, 0., 0., 0., 0., 0., 0., 0, 0);
+        BUFFER.with(|buffer| {
+            let values = buffer.borrow();
+            let scale = Kind::Goblin.scale();
+            assert_eq!(values[1], 0.92 * scale);
+            assert_eq!(values[4 * 7], 0.2 * scale);
+            assert_eq!(values[5 * 7 + 1], -skeleton::ARM_LENGTH * scale);
+        });
+    }
 
     #[test]
     fn smoothing_is_frame_rate_independent() {

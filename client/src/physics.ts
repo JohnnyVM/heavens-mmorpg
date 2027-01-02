@@ -88,6 +88,7 @@ export class CombatAim {
     private targets: { actor: EntityState; center: THREE.Vector3; distance: number }[] = [];
     private eye = new THREE.Vector3();
     private minHeight = .96;
+    private maxHeight = 1.76;
     private focusId: number | null = null;
 
     clear(): void {
@@ -102,9 +103,10 @@ export class CombatAim {
             this.clear();
             return;
         }
-        this.minHeight = actor.frame?.min_height ?? .96;
+        this.minHeight = actor.frame?.min_height ?? (player.type === 'goblin' ? 0 : .96);
+        this.maxHeight = player.type === 'goblin' ? 1.19 : 1.76;
         this.eye.set(...player.position);
-        this.eye.y += eyeHeight;
+        this.eye.y += eyeHeight(player);
         const walls = physics.walls.map(w => new THREE.Box3().setFromCenterAndSize(
             new THREE.Vector3(...w.center), new THREE.Vector3(...w.half).multiplyScalar(2)));
         const ray = new THREE.Ray();
@@ -132,7 +134,7 @@ export class CombatAim {
     select(camera: THREE.PerspectiveCamera, point?: [number, number]): void {
         camera.updateMatrixWorld();
         const candidates = this.targets.flatMap(t => {
-            if (t.actor.type !== 'adventurer') return [];
+            if (t.actor.type !== 'adventurer' && t.actor.type !== 'goblin') return [];
             const p = t.center.clone().project(camera);
             if (Math.abs(p.x) > 1 || Math.abs(p.y) > 1 || Math.abs(p.z) > 1) return [];
             const x = (p.x + 1) * window.innerWidth / 2;
@@ -178,9 +180,9 @@ export class CombatAim {
             }
         }
         const distance = target ? Math.max(.5, target.center.clone().sub(this.eye).dot(forward)) : 1;
-        const height = Math.abs(view.pitch) > .12 ? eyeHeight + Math.tan(view.pitch) * distance
+        const height = Math.abs(view.pitch) > .12 ? this.eye.y + Math.tan(view.pitch) * distance
             : target?.center.y ?? 1.2;
-        return THREE.MathUtils.clamp(height, this.minHeight, 1.76);
+        return THREE.MathUtils.clamp(height, this.minHeight, this.maxHeight);
     }
 
     marker(camera: THREE.PerspectiveCamera, marker: HTMLElement): void {

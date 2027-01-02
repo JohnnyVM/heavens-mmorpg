@@ -365,8 +365,10 @@ impl Instance {
                 Box::new(Npc::new(placement))
             }
             (Item::Dummy | Item::Bullseye, None) => Box::new(entity::Practice::new(placement)),
-            (Item::Guard | Item::Cockroach, None) => Box::new(Monster::new(placement, None)),
-            (Item::Patrol, Some(route))
+            (Item::Guard | Item::Cockroach | Item::Goblin, None) => {
+                Box::new(Monster::new(placement, None))
+            }
+            (Item::Patrol | Item::Goblin, Some(route))
                 if (2..=256).contains(&route.len())
                     && route[0] == placement.position
                     && route.iter().enumerate().all(|(i, &point)| {
@@ -707,11 +709,11 @@ impl Instance {
                     height: *height,
                 };
                 if !valid_angle(*yaw)
-                    || !body.character.as_ref().is_some_and(|c| {
-                        let gear = c.equipment.melee();
-                        !c.equipment.hands_occupied()
+                    || !body.melee_equipment().is_some_and(|equipment| {
+                        let gear = equipment.melee();
+                        !equipment.hands_occupied()
                             && direction.valid_for(gear)
-                            && aim.reachable(gear)
+                            && aim.reachable(gear, body.parts.kind())
                     })
                 {
                     return Err("invalid melee aim".into());
@@ -781,7 +783,7 @@ impl Instance {
         let stances: Vec<_> = self
             .entities
             .iter()
-            .filter(|(_, entity)| entity.body().character.is_some())
+            .filter(|(_, entity)| entity.body().melee_equipment().is_some())
             .map(|(&id, _)| (id, self.in_combat(id), self.low_guard(id)))
             .collect();
         for (id, in_combat, low_guard) in stances {
@@ -850,6 +852,8 @@ impl Instance {
 fn valid_angle(angle: f32) -> bool {
     angle.abs() <= std::f32::consts::TAU
 }
+#[cfg(test)]
+mod enemy_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1841,15 +1845,25 @@ mod tests {
         let second_body = world.entities.get_mut(&second).unwrap().body_mut();
         second_body.position = [guard_position[0], guard_position[1] + 0.7];
         second_body.stats.strength = 30;
+        // Isolate threat selection from the detour around the second player.
+        world.entities.get_mut(&2).unwrap().body_mut().immobilized = true;
         world.step();
         assert_eq!(mob(&world, 2).target_id, Some(first));
         world.act(second, thrust(0., 0.16));
         advance(&mut world, 5);
+        assert!(world
+            .hits
+            .iter()
+            .any(|hit| hit.source_id == second && hit.target_id == 2 && hit.amount > 0));
         assert_eq!(mob(&world, 2).target_id, Some(second));
+        world.entities.get_mut(&2).unwrap().body_mut().immobilized = false;
         world.logout(second);
         world.logout(first);
-        advance(&mut world, 3);
-        assert_eq!(mob(&world, 2).state, MobState::Return);
+        // The brief chase may end only one step from home.
+        assert!((0..3).any(|_| {
+            world.step();
+            mob(&world, 2).state == MobState::Return
+        }));
         advance(&mut world, 20);
         assert_eq!(mob(&world, 2).state, MobState::Guard);
         assert_eq!(world.entities[&2].body().position, [-20., -5.]);

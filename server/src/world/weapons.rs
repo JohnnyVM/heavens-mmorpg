@@ -21,11 +21,18 @@ const GRIP: f64 = 0.48;
 const GRIP_DROP: f32 = 0.4;
 const MAX_SHOULDER_DROP: f32 = 0.5;
 const MAX_DOWNWARD_PITCH: f64 = std::f64::consts::FRAC_PI_4;
-const ARM: Arm = Arm {
-    upper_length: 0.34,
-    forearm_length: 0.34,
-    bend_direction: [0., -1., 0.],
-};
+
+fn scale(kind: Option<skeleton::Kind>) -> f64 {
+    kind.map_or(1., skeleton::Kind::scale)
+}
+
+fn arm(scale: f64) -> Arm {
+    Arm {
+        upper_length: skeleton::ARM_LENGTH * scale,
+        forearm_length: skeleton::ARM_LENGTH * scale,
+        bend_direction: [0., -1., 0.],
+    }
+}
 
 #[derive(Clone, Copy, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -35,8 +42,9 @@ pub struct Aim {
 }
 
 impl Aim {
-    pub(super) fn reachable(self, item: Option<Gear>) -> bool {
-        (sweep(item).minimum_height()..=SHOULDER + 0.4).contains(&self.height)
+    pub(super) fn reachable(self, item: Option<Gear>, kind: Option<skeleton::Kind>) -> bool {
+        let scale = scale(kind) as f32;
+        (sweep(item).minimum_height(scale)..=(SHOULDER + 0.4) * scale).contains(&self.height)
     }
 }
 
@@ -178,6 +186,7 @@ impl Direction {
 #[derive(Clone, Copy)]
 struct AttackPath {
     profile: &'static Sweep,
+    scale: f64,
     aim: Aim,
     direction: Direction,
     ticks: usize,
@@ -339,30 +348,29 @@ fn actor_box(body: &Body) -> Hitbox {
     box_
 }
 
-fn shoulder(position: [f32; 2], yaw: f32) -> [f64; 3] {
+fn shoulder(position: [f32; 2], yaw: f32, scale: f64) -> [f64; 3] {
     let side = right(yaw);
+    let offset = (SHOULDER_SIDE * scale) as f32;
     [
-        (position[0] + side[0] * SHOULDER_SIDE as f32) as f64,
-        SHOULDER as f64,
-        (position[1] + side[1] * SHOULDER_SIDE as f32) as f64,
+        (position[0] + side[0] * offset) as f64,
+        f64::from(SHOULDER) * scale,
+        (position[1] + side[1] * offset) as f64,
     ]
 }
 
 fn ready_pose(body: &Body, in_combat: bool) -> Option<Frame> {
-    let character = body.character.as_ref()?;
-    if !body.parts.can_attack()
-        || character.change.is_some()
-        || character.equipment.hands_occupied()
-    {
+    let equipment = body.melee_equipment()?;
+    if !body.parts.can_attack() || equipment.hands_occupied() {
         return None;
     }
-    let mut pivot = shoulder(body.position, body.yaw);
+    let scale = scale(body.parts.kind());
+    let mut pivot = shoulder(body.position, body.yaw, scale);
     // A held guard places the blade across the front of the torso.
     // The idle stance keeps the weapon to the side and cannot intercept.
     let guarding = body.combat.guard_since.is_some();
     let low = guarding && body.low_guard;
     let (offset, reach, height, pitch) = if low {
-        pivot[1] -= 0.4;
+        pivot[1] -= 0.4 * scale;
         (0., 0.39, 0.63, -1.1)
     } else if guarding {
         (0.06, 0.43, 1.04, 0.38)
@@ -380,18 +388,20 @@ fn ready_pose(body: &Body, in_combat: bool) -> Option<Frame> {
         tilted_rotation(angle, pitch)
     };
     let pose = WeaponPose {
-        grip: [pivot[0] - reach * sin, height, pivot[2] - reach * cos],
+        grip: [
+            pivot[0] - reach * scale * sin,
+            height * scale,
+            pivot[2] - reach * scale * cos,
+        ],
         rotation: rotation.map(|value| value.sample()),
     };
-    let profile = sweep(character.equipment.melee());
+    let profile = sweep(equipment.melee());
     // Let the elbow bend slightly outward when carrying the weapon low.
     let side = right(body.yaw);
-    let arm = Arm {
-        bend_direction: [0.55 * f64::from(side[0]), -1., 0.55 * f64::from(side[1])],
-        ..ARM
-    };
+    let mut arm = arm(scale);
+    arm.bend_direction = [0.55 * f64::from(side[0]), -1., 0.55 * f64::from(side[1])];
     let phase = if guarding { "Guard" } else { "Ready" };
-    profile.frame_with_arm(phase, 0., pivot, pose, &arm).ok()
+    profile.frame(phase, 0., pivot, pose, scale, &arm).ok()
 }
 
 impl Body {
@@ -400,8 +410,8 @@ impl Body {
             return Some(frame.clone());
         }
         if let Some((aim, direction)) = self.combat.preparing {
-            let item = self.character.as_ref()?.equipment.melee();
-            let path = AttackPath::new(item, aim, direction);
+            let item = self.melee_equipment()?.melee();
+            let path = AttackPath::new(item, aim, direction, self.parts.kind());
             let start = path.pose(self.position, 0.);
             let blade = path.motion(start.clone(), start, 0., 0.).ok()?;
             return blade.frame(&Time::at(0.into()), "Preparing").ok();
@@ -446,16 +456,7 @@ impl Sweep {
         progress: f64,
         pivot: [f64; 3],
         pose: WeaponPose,
-    ) -> Result<Frame, &'static str> {
-        self.frame_with_arm(phase, progress, pivot, pose, &ARM)
-    }
-
-    fn frame_with_arm(
-        &self,
-        phase: &'static str,
-        progress: f64,
-        pivot: [f64; 3],
-        pose: WeaponPose,
+        scale: f64,
         arm: &Arm,
     ) -> Result<Frame, &'static str> {
         let arm = arm.solve(pivot, &pose)?;
@@ -466,7 +467,7 @@ impl Sweep {
             pose.grip[2] - (1. - 2. * (x * x + y * y)) * self.half[2],
         ];
         Ok(Frame {
-            min_height: self.minimum_height(),
+            min_height: self.minimum_height(scale as f32),
             phase,
             progress,
             shoulder: pivot,
@@ -496,8 +497,8 @@ struct Sweeps {
     fists: Sweep,
 }
 
-pub(super) fn reach(item: Option<Gear>) -> f32 {
-    (GRIP + 2. * sweep(item).half[2]) as f32
+pub(super) fn reach(item: Option<Gear>, kind: Option<skeleton::Kind>) -> f32 {
+    sweep(item).reach(scale(kind)) as f32
 }
 
 fn sweep(item: Option<Gear>) -> &'static Sweep {
@@ -559,7 +560,10 @@ impl BladeMotion {
 
     fn frame(&self, time: &Time, phase: &'static str) -> Result<Frame, &'static str> {
         let (shoulder, pose, progress) = self.sample(time)?;
-        self.path.profile.frame(phase, progress, shoulder, pose)
+        let scale = self.path.scale;
+        self.path
+            .profile
+            .frame(phase, progress, shoulder, pose, scale, &arm(scale))
     }
 }
 
@@ -715,13 +719,13 @@ impl SweepTarget {
         }
         if let Some(kind) = self.kind {
             let (mut start, mut end) = (self.start, self.end);
-            if matches!(kind, skeleton::Kind::Adventurer) {
+            if matches!(kind, skeleton::Kind::Adventurer | skeleton::Kind::Goblin) {
                 if let Some(blade) = &self.blade {
                     // Use the proposed sweep for both ends, regardless of which
                     // attacker's job runs first. No outcome has been applied yet.
                     for (input, fraction) in [(&mut start, 0), (&mut end, 1)] {
                         if let Ok((shoulder, pose, _)) = blade.sample(&Time::at(fraction.into())) {
-                            if let Ok(arm) = ARM.solve(shoulder, &pose) {
+                            if let Ok(arm) = arm(blade.path.scale).solve(shoulder, &pose) {
                                 input.weapon =
                                     Some((shoulder, arm.elbow, pose.grip, pose.rotation));
                             }
@@ -813,13 +817,17 @@ impl AimStep {
 }
 
 impl Sweep {
-    fn minimum_height(&self) -> f32 {
-        let blade_drop = 2. * self.half[2] * MAX_DOWNWARD_PITCH.sin();
-        (SHOULDER - GRIP_DROP - MAX_SHOULDER_DROP - blade_drop as f32).max(0.)
+    fn reach(&self, scale: f64) -> f64 {
+        GRIP * scale + 2. * self.half[2]
     }
 
-    fn pitch(&self, aim: Aim) -> f64 {
-        let drop = f64::from(aim.height - (SHOULDER - GRIP_DROP));
+    fn minimum_height(&self, scale: f32) -> f32 {
+        let blade_drop = 2. * self.half[2] * MAX_DOWNWARD_PITCH.sin();
+        ((SHOULDER - GRIP_DROP - MAX_SHOULDER_DROP) * scale - blade_drop as f32).max(0.)
+    }
+
+    fn pitch(&self, aim: Aim, scale: f32) -> f64 {
+        let drop = f64::from(aim.height - (SHOULDER - GRIP_DROP) * scale);
         (drop / (2. * self.half[2]))
             .clamp(-1., 0.)
             .asin()
@@ -828,9 +836,15 @@ impl Sweep {
 }
 
 impl AttackPath {
-    fn new(item: Option<Gear>, aim: Aim, direction: Direction) -> Self {
+    fn new(
+        item: Option<Gear>,
+        aim: Aim,
+        direction: Direction,
+        kind: Option<skeleton::Kind>,
+    ) -> Self {
         Self {
             profile: sweep(item),
+            scale: scale(kind),
             aim,
             direction,
             ticks: direction.outward_ticks(item),
@@ -849,7 +863,7 @@ impl AttackPath {
         let grip = if self.direction.extends() {
             [0.; 3]
         } else {
-            [0., 0., -GRIP]
+            [0., 0., -GRIP * self.scale]
         };
         let center = [0., grip[1], grip[2] - self.profile.half[2]];
         let body = Motion::new(vector(self.profile.half), vector(center), from, to)?;
@@ -867,16 +881,17 @@ impl AttackPath {
         }
         // Draw the elbow back, then extend the hand toward the centerline.
         // Both endpoints are inside the reach sphere, so the whole segment fits.
-        let dy = f64::from(self.aim.height - SHOULDER).max(-f64::from(GRIP_DROP));
-        let (sin, cos) = self.profile.pitch(self.aim).sin_cos();
-        let pull = 0.38 * (1. - t);
-        let depth = GRIP - pull * cos;
+        let scale = self.scale as f32;
+        let dy = f64::from(self.aim.height - SHOULDER * scale).max(-f64::from(GRIP_DROP * scale));
+        let (sin, cos) = self.profile.pitch(self.aim, scale).sin_cos();
+        let pull = 0.38 * (1. - t) * self.scale;
+        let depth = GRIP * self.scale - pull * cos;
         let side = right(self.aim.yaw);
         let forward = forward(self.aim.yaw);
         [
-            depth * f64::from(forward[0]) - SHOULDER_SIDE * t * f64::from(side[0]),
+            depth * f64::from(forward[0]) - SHOULDER_SIDE * self.scale * t * f64::from(side[0]),
             dy - pull * sin,
-            depth * f64::from(forward[1]) - SHOULDER_SIDE * t * f64::from(side[1]),
+            depth * f64::from(forward[1]) - SHOULDER_SIDE * self.scale * t * f64::from(side[1]),
         ]
     }
 
@@ -885,11 +900,12 @@ impl AttackPath {
     }
 
     fn pose_at(self, position: [f32; 2], t: &Scalar) -> Pose {
-        let mut pivot = shoulder(position, self.aim.yaw);
-        let mut pitch = self.profile.pitch(self.aim);
-        if self.aim.height < SHOULDER - GRIP_DROP {
-            pivot[1] =
-                f64::from(self.aim.height + GRIP_DROP) - 2. * self.profile.half[2] * pitch.sin();
+        let scale = self.scale as f32;
+        let mut pivot = shoulder(position, self.aim.yaw, self.scale);
+        let mut pitch = self.profile.pitch(self.aim, scale);
+        if self.aim.height < (SHOULDER - GRIP_DROP) * scale {
+            pivot[1] = f64::from(self.aim.height + GRIP_DROP * scale)
+                - 2. * self.profile.half[2] * pitch.sin();
         }
         let offset = self.pivot_offset(t.sample());
         let interpolate = |start: [Scalar; 4], end: [Scalar; 4]| {
@@ -897,13 +913,15 @@ impl AttackPath {
         };
         let rotation = match self.direction {
             Direction::Overhead => {
-                let reach = GRIP + 2. * self.profile.half[2];
+                let reach = self.profile.reach(self.scale);
                 let height = f64::from(self.aim.height);
-                pivot[1] = (height + reach * 0.75)
-                    .clamp(f64::from(SHOULDER - MAX_SHOULDER_DROP), f64::from(SHOULDER));
+                pivot[1] = (height + reach * 0.75).clamp(
+                    f64::from((SHOULDER - MAX_SHOULDER_DROP) * scale),
+                    f64::from(SHOULDER * scale),
+                );
                 pitch = ((height - pivot[1]) / reach).clamp(-1., 1.).asin();
                 let end = (pitch - 0.16).min(-0.23);
-                let yaw = f64::from(self.aim.yaw) + SHOULDER_SIDE.atan2(reach);
+                let yaw = f64::from(self.aim.yaw) + (SHOULDER_SIDE * self.scale).atan2(reach);
                 interpolate(tilted_rotation(yaw, 0.95), tilted_rotation(yaw, end))
             }
             Direction::Thrust | Direction::Punch => tilted_rotation(f64::from(self.aim.yaw), pitch),
@@ -916,14 +934,16 @@ impl AttackPath {
                     -1.
                 };
                 let upper = matches!(side, Direction::UpperLeft | Direction::UpperRight);
-                let radius = GRIP + 2. * self.profile.half[2];
+                let radius = self.profile.reach(self.scale);
                 let height = f64::from(self.aim.height);
-                pivot[1] =
-                    height.clamp(f64::from(SHOULDER - MAX_SHOULDER_DROP), f64::from(SHOULDER));
+                pivot[1] = height.clamp(
+                    f64::from((SHOULDER - MAX_SHOULDER_DROP) * scale),
+                    f64::from(SHOULDER * scale),
+                );
                 let center = ((height - pivot[1]) / radius).clamp(-0.85, 0.85).asin();
                 let delta = if upper { 0.47 } else { -0.47 };
                 let low = ((0.09 - pivot[1]) / radius).clamp(-1., 0.).asin();
-                let yaw = f64::from(self.aim.yaw) + SHOULDER_SIDE.atan2(radius);
+                let yaw = f64::from(self.aim.yaw) + (SHOULDER_SIDE * self.scale).atan2(radius);
                 let start = tilted_rotation(yaw + sign * 0.85, (center + delta).max(low));
                 let end = tilted_rotation(yaw - sign * 0.85, (center - delta).max(low));
                 interpolate(start, end)
@@ -1148,7 +1168,12 @@ impl Instance {
         strike: Strike,
         riposte: bool,
     ) {
-        let path = AttackPath::new(strike.weapon, aim, direction);
+        let path = AttackPath::new(
+            strike.weapon,
+            aim,
+            direction,
+            self.entities[&id].body().parts.kind(),
+        );
         let agility = self.entities[&id].body().stats.agility.saturating_sub(1);
         let recovery = (1. - 0.02 * f64::from(agility)).max(0.5);
         let return_rate = Scalar::from_sample(1. / recovery).unwrap();
@@ -1844,6 +1869,76 @@ mod tests {
     }
 
     #[test]
+    fn goblin_mace_keeps_its_full_blade_and_reachable_grip() {
+        let kind = Some(skeleton::Kind::Goblin);
+        let mace = Some(Gear::Mace);
+        let scale = scale(kind);
+        assert!((reach(mace, kind) - 0.895).abs() < 0.001);
+        for height in [0., 0.9, 1.19] {
+            let aim = Aim { yaw: 0.6, height };
+            assert!(aim.reachable(mace, kind));
+            for direction in [
+                Direction::Overhead,
+                Direction::UpperLeft,
+                Direction::UpperRight,
+                Direction::LowerLeft,
+                Direction::LowerRight,
+            ] {
+                let path = AttackPath::new(mace, aim, direction, kind);
+                for step in 0..path.ticks {
+                    let start = step as f64 / path.ticks as f64;
+                    let end = (step + 1) as f64 / path.ticks as f64;
+                    let position = [1., -2.];
+                    let blade = path
+                        .motion(
+                            path.pose(position, start),
+                            path.pose(position, end),
+                            start,
+                            end,
+                        )
+                        .unwrap();
+                    let frame = blade.frame(&Time::at(1.into()), "Swing").unwrap();
+                    assert_eq!(frame.blade.half, sweep(mace).half);
+                    for (a, b) in [(frame.shoulder, frame.elbow), (frame.elbow, frame.grip)] {
+                        let length = a
+                            .iter()
+                            .zip(b)
+                            .map(|(x, y)| (x - y).powi(2))
+                            .sum::<f64>()
+                            .sqrt();
+                        assert!((length - skeleton::ARM_LENGTH * scale).abs() < 1e-10);
+                    }
+                }
+            }
+        }
+        for height in [-0.01, 1.2] {
+            assert!(!Aim { yaw: 0., height }.reachable(mace, kind));
+        }
+    }
+
+    #[test]
+    fn goblin_guard_intercepts_a_low_thrust() {
+        let (mut world, _, _) = duel();
+        let id = world
+            .create(
+                serde_json::from_value(serde_json::json!({
+                    "item": "goblin", "alias": "goblin", "position": [0., 1.]
+                }))
+                .unwrap(),
+                false,
+            )
+            .unwrap();
+        let body = world.entities.get_mut(&id).unwrap().body_mut();
+        let ready = ready_pose(body, true).unwrap();
+        assert_eq!(ready.blade.label, "Mace");
+        body.combat.guard_since = Some(0);
+        let frame = ready_pose(body, true).unwrap();
+        assert_eq!(frame.phase, "Guard");
+        let probe = Motion::segment(vector([0., 0.8, 0.]), vector([0., 0.8, 1.]));
+        assert!(lunge_guard(&probe, body, 0).is_some());
+    }
+
+    #[test]
     fn every_weapon_path_can_prepare_swing_and_return() {
         for (gear, direction, ticks) in [
             (None, Direction::Punch, 3),
@@ -2182,7 +2277,7 @@ mod tests {
         let body = world.entities[&first].body();
         let shifted = body.combat.weapon.frame.as_ref().unwrap();
         assert_eq!(shifted.progress, frame.progress);
-        assert_eq!(shifted.shoulder, shoulder(body.position, 0.));
+        assert_eq!(shifted.shoulder, shoulder(body.position, 0., 1.));
         assert_ne!(shifted.shoulder, frame.shoulder);
         for _ in 0..6 {
             world.step();
