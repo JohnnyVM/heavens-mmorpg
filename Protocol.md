@@ -1,4 +1,4 @@
-# Heavens Protocol v13
+# Heavens Protocol v14
 
 [Architecture](architecture.md) · [Server](server.md) · [Client](client.md)
 
@@ -8,8 +8,8 @@ Each portal serves a single world. `GET /portal` returns the world alias, entry 
 
 Send one JSON object per WebSocket text message. The server limits messages to 4096 bytes and allows 10 seconds for each handshake step.
 
-1. Send `{"type":"hello","version":13,"role":"player"}`. The roles `observer` and `superuser` require a matching `token` configured on the server.
-2. Receive `{"type":"welcome","version":13,"role":"player","tick_hz":10}`.
+1. Send `{"type":"hello","version":14,"role":"player"}`. The roles `observer` and `superuser` require a matching `token` configured on the server.
+2. Receive `{"type":"welcome","version":14,"role":"player","tick_hz":10}`.
 3. Send `{"type":"join_instance"}` to enter the default instance. Superusers and observers may specify `instance_id` within this world.
 4. Receive `{"type":"joined","instance_id":"village","npc_id":9}`. Observers receive a null ID and have read-only access.
 5. The server sends the latest snapshot and streams updates from the selected instance. Using the Village door, climbing the sewer stairs or reviving in town after a sewer defeat sends another `joined` on the same socket with the same NPC ID. Reset the snapshot revision and load the map named by the next snapshot. Revisions and ticks belong to each instance.
@@ -64,7 +64,7 @@ Each entity has a `resistances` object with a percentage per damage type. Advent
 
 Players receive `physics` with the current terrain, body and weapon boxes. Observers and superusers receive the same data in `debug.physics`. The weapon frame includes `min_height` in metres and the shoulder, elbow and grip coordinates.
 
-Each entity supplies `body_height`, `training` and `in_combat`. A ready weapon lifts near a visible opponent. The `Guard` frame shows an active defense. The `Preparing` frame shows the current direction, which locks on release.
+Each entity supplies `body_height`, `training` and `in_combat`. The nullable `dialogue_role` identifies a placed `guide` or `smith`, independent of the current conversation. A ready weapon lifts near a visible opponent. The `Guard` frame shows an active defense. The `Preparing` frame shows the current direction, which locks on release.
 
 The `combat` object reports `phase`, `direction`, `started_tick`, `guard_since`, `riposte_until`, `exhausted_until` and `exhaustion_count`. Phases are ready, preparing, swing, return, guard, draw and evade. The exhaustion count advances on each failed stamina payment so clients can flash the stamina meter even after skipped revisions. A failed melee release can leave the phase at `preparing` while the exhaustion timer runs.
 
@@ -74,15 +74,23 @@ The optional `attack` records the tick, kind, yaw and strike height for animatio
 
 Each entity's `motion` gives cumulative ground travel in metres (`distance`), speed in metres per second (`speed`), the current bow `draw` or null, and signed equipment progress (`gear`). A negative value represents stowing and a positive value represents drawing the replacement. Zero represents rest or the start of a phase. The client uses this state and the weapon frame to evaluate the same skeleton pose as the server.
 
+The `motion.left_hand` value selects a `relaxed`, `raised`, `support` or `occupied` pose. A free hand supports a sword or mace when both arms can attack. It follows the handle 0.115 m toward the pommel within reach and returns toward a raised pose as the weapon moves beyond reach. Equipment transitions and bow poses take precedence. An unarmed dialogue NPC at rest can have a null weapon frame.
+
 Each entity's `parts` array lists the skeleton parts in definition order. Each part gives its `name`, independent `hp`, `max_hp` and configured `on_zero` response. Single-body actors have an empty array. A zero-HP part with `remove` disappears until revival. `movement_scale` is the server's injury multiplier for walking and evasion. It is 0 for a stopped actor, 0.5 for one or more injured legs with `halve_speed` and 1 otherwise. `can_attack` indicates whether life and part health allow attacks before equipment, resources and cooldown checks.
 
-Each hit lists the distinct part names in `parts`. Each part takes its own resolved damage once. The actor takes the highest resolved amount once. The hit's `amount` is the actor HP lost, or the reported damage on a practice target. Single-body hits list no parts.
+Each hit links to its combat event through `event_id`, even after the event expires. The hit lists the distinct part names in `parts`. Each part takes its own resolved damage once. The actor takes the highest resolved amount once. The hit's `amount` is the actor HP lost, or the reported damage on a practice target. Single-body hits list no parts.
 
 The physics `outgoing` list names the actors whose outward sweeps ran this tick, including actors defeated later in the tick. The `contacts` object gives per-tick counts of `sweeps`, possible actor `candidates`, evaluated skeleton poses (`evaluations`), early reversals and newly blocked returns (`revisions`) and opposing blade pairs (`clashes`). An actor can have a null weapon frame when a zero-HP response prevents attacks.
 
 The snapshot's `combat_events` list covers the current tick and the previous two ticks. Each entry has an instance-local `id`, a `tick`, the attack `kind`, `source_id`, `source_type`, `origin`, `position`, nullable `weapon` and arrow `strength`. Accepted melee attacks and lunges produce a `swing` event at animation start. Their contacts produce separate results when resolved. Rejected attacks produce no swing or launch events.
 
 The `result` is `swing`, `launched`, `healed`, `hit`, `protected`, `blocked` or `miss`. A launch and its impact share a `projectile_id`, even when they happen in the same tick. The nullable `surface` distinguishes `entity`, `ground`, `obstacle`, `edge` and `expired`. Contact and healing events capture `target_id`, `target_type`, `armored`, `amount`, `critical` and `killed` at resolution. A projectile that kills its target still produces a combat event. The `from_behind` flag records whether a hit travelled into the target’s rear half at impact. It is false for other events. Only a spell hitting from behind can score a critical hit.
+
+For a hit, `parts` matches the linked hit record. `armored` is true when the strike touches a covered torso, including a mixed hit on the torso and an exposed limb. Other events have an empty part list and no armor flag set.
+
+The nullable `defense` identifies the outcome of an interception. A held block reports `guard`, a timed block reports `parry`, and a blade pair reports one `clash` with the other wielder as `target_id`. An unpaid interception emits a separate `blocked` event with `defense` set to `break`. The attack continues and can produce a later hit with its own event ID. A teammate stopping a strike has no defense outcome.
+
+The nullable `direction` is the normalized world-space direction of travel at contact. Melee effects use a sampled blade direction and a visual anchor in `position`. For body, guard and blade contacts the anchor projects the contacted box center onto the blade segment. Terrain uses the blade center with the ground height fixed for floor contacts. Lunges use the moving body center. These estimates serve presentation only.
 
 Use the first snapshot after joining as a baseline for sound. Play each subsequent event once. For a manual advance while paused, use only events from the final tick. The longer-lived projectile impact records support rendering.
 

@@ -815,6 +815,7 @@ impl Instance {
                 .map(|(&id, entity)| {
                     let mut state = entity.snapshot(id, &self.map, self.tick);
                     state.in_combat = self.in_combat(id);
+                    state.motion.left_hand = entity.body().left_hand(state.in_combat);
                     if let Some(character) = &mut state.character {
                         character.party = self.parties.members(id);
                     }

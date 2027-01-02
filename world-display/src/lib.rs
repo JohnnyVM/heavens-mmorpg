@@ -1,7 +1,7 @@
 //! Presentation of authoritative entity transforms and shared skeleton poses.
 //! The server remains the sole owner of gameplay state.
 
-use heavens_physics::skeleton::{self, Input, Kind};
+use heavens_physics::skeleton::{self, Input, Kind, LeftHand};
 use std::cell::RefCell;
 
 thread_local! {
@@ -9,7 +9,7 @@ thread_local! {
 }
 
 /// Scratch storage owned by this WebAssembly instance. The caller writes
-/// root XYZ, yaw, shoulder, elbow, grip and blade WXYZ before each call.
+/// root XYZ, yaw, shoulder, elbow, grip, blade WXYZ and the left-hand pose before each call.
 #[no_mangle]
 pub extern "C" fn pose_buffer() -> *mut f64 {
     BUFFER.with(|buffer| buffer.borrow_mut().as_mut_ptr())
@@ -38,6 +38,12 @@ pub extern "C" fn pose(
             gear,
             draw: [strength, offset, pitch],
             bow: bow != 0,
+            left_hand: match values[17] as u32 {
+                1 => LeftHand::Raised,
+                2 => LeftHand::Support,
+                3 => LeftHand::Occupied,
+                _ => LeftHand::Relaxed,
+            },
             weapon: (armed != 0).then(|| {
                 (
                     point(4),

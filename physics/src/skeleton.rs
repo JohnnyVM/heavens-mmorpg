@@ -28,6 +28,16 @@ impl Kind {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LeftHand {
+    #[default]
+    Relaxed,
+    Raised,
+    Support,
+    Occupied,
+}
+
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Input {
     pub root: Point,
@@ -37,6 +47,7 @@ pub struct Input {
     pub gear: f64,
     pub draw: [f64; 3],
     pub bow: bool,
+    pub left_hand: LeftHand,
     /// World shoulder, elbow, grip, and blade quaternion in WXYZ order.
     pub weapon: Option<(Point, Point, Point, Rotation)>,
 }
@@ -305,6 +316,56 @@ fn bow_arm(shoulder: Point, side: f64, draw: Point) -> [Joint; 3] {
     limb(shoulder, pose.elbow, grip, rotation)
 }
 
+fn raised_arm(
+    shoulder: Point,
+    torso: Joint,
+    weapon: Option<(Point, Point, Point, Rotation)>,
+    scale: f64,
+) -> [Joint; 3] {
+    let mut grip = [-0.14, 0.51, -0.36].map(|v| v * scale);
+    let mut hand = axis(0, -0.95);
+    if let Some((_, _, primary, [w, x, y, z])) = weapon {
+        let blade = multiply(inverse(torso.rotation), [x, y, z, w]);
+        let offset = rotate(blade, [0., 0., 0.115]);
+        let primary = torso.local(primary);
+        let support = std::array::from_fn(|i| primary[i] + offset[i]);
+        let reach = 2. * ARM_LENGTH * scale;
+        // Stay on the handle while reachable. As the swing moves beyond
+        // reach, ease the free hand back toward its raised position.
+        let excess = ((length(sub(support, shoulder)) - reach) / (0.22 * scale)).clamp(0., 1.);
+        let release = excess * excess * (3. - 2. * excess);
+        grip = std::array::from_fn(|i| support[i] + release * (grip[i] - support[i]));
+        let delta = sub(grip, shoulder);
+        let scale = (reach / length(delta)).min(1.);
+        grip = std::array::from_fn(|i| shoulder[i] + delta[i] * scale);
+        let wrist = multiply(blade, axis(0, -FRAC_PI_2));
+        let sign = if hand.iter().zip(wrist).map(|(a, b)| a * b).sum::<f64>() < 0. {
+            -1.
+        } else {
+            1.
+        };
+        hand = std::array::from_fn(|i| wrist[i] * sign * (1. - release) + hand[i] * release);
+        let norm = hand.iter().map(|v| v * v).sum::<f64>().sqrt();
+        hand = hand.map(|v| v / norm);
+    }
+    let arm = Arm {
+        upper_length: ARM_LENGTH * scale,
+        forearm_length: ARM_LENGTH * scale,
+        bend_direction: [-0.55, -1., 0.],
+    };
+    let elbow = arm
+        .solve(
+            shoulder,
+            &WeaponPose {
+                grip,
+                rotation: [1., 0., 0., 0.],
+            },
+        )
+        .expect("raised hand within reach")
+        .elbow;
+    limb(shoulder, elbow, grip, hand)
+}
+
 pub fn pose(kind: Kind, input: Input) -> [Joint; JOINTS] {
     let mut joints = [Joint::IDENTITY; JOINTS];
     let swing = (input.distance * 2.5).sin() * (input.speed / 3.).clamp(0., 1.);
@@ -345,16 +406,31 @@ pub fn pose(kind: Kind, input: Input) -> [Joint; JOINTS] {
         rotation: axis(1, turn),
     };
     let torso = root.child(joints[0]);
+    // Plant the lead foot ahead of the rear foot and flex both knees.
+    // Walking progressively replaces the planted stance with the stride.
+    let planted = if matches!(input.left_hand, LeftHand::Support | LeftHand::Raised) {
+        (1. - input.speed / 3.).clamp(0., 1.)
+    } else {
+        0.
+    };
     for (i, side) in [-1., 1.].into_iter().enumerate() {
         let step = side * swing;
         let hip = 7 + i * 2;
         joints[hip] = Joint {
-            position: [side * 0.1 * scale, 0.86 * scale, 0.],
-            rotation: axis(0, step * 0.45),
+            position: [
+                side * (0.1 + 0.018 * planted) * scale,
+                (0.86 - 0.021 * planted) * scale,
+                // Keep the leading boot inside the movement collider.
+                if i == 0 { 0. } else { 0.066 * planted * scale },
+            ],
+            rotation: multiply(
+                axis(2, side * 0.105 * planted),
+                axis(0, step * 0.45 + (0.15 - side * 0.05) * planted),
+            ),
         };
         joints[hip + 1] = Joint {
             position: [0., -0.4 * scale, 0.],
-            rotation: axis(0, -step.max(0.) * 0.58),
+            rotation: axis(0, -step.max(0.) * 0.58 - 0.31 * planted),
         };
         let shoulder = [side * 0.2 * scale, 0.44 * scale, 0.];
         let arm = 1 + i * 3;
@@ -382,6 +458,11 @@ pub fn pose(kind: Kind, input: Input) -> [Joint; JOINTS] {
             bones[1].rotation = axis(0, 0.52 + 0.9 * stow);
         } else if bow {
             bones = bow_arm(shoulder, side, input.draw);
+        } else if i == 0 && matches!(input.left_hand, LeftHand::Support | LeftHand::Raised) {
+            let support = (input.left_hand == LeftHand::Support)
+                .then_some(weapon)
+                .flatten();
+            bones = raised_arm(shoulder, torso, support, scale);
         } else if let Some((pivot, elbow, grip, [w, x, y, z])) = weapon.filter(|_| i == 1) {
             let hand = multiply(
                 multiply(inverse(torso.rotation), [x, y, z, w]),
@@ -393,6 +474,10 @@ pub fn pose(kind: Kind, input: Input) -> [Joint; JOINTS] {
                 torso.local(grip),
                 hand,
             );
+        } else if i != 0 || input.left_hand == LeftHand::Relaxed {
+            bones[0].rotation = multiply(axis(0, -0.34 * step), axis(2, side * 0.07));
+            bones[1].rotation = axis(0, 0.16 + 0.05 * step.abs());
+            bones[2].rotation = axis(0, -FRAC_PI_2);
         }
         joints[arm..arm + 3].copy_from_slice(&bones);
     }

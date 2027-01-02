@@ -10,6 +10,8 @@ export interface WorldDisplay {
     display_yaw(current: number, target: number, blend: number): number;
 }
 
+const leftHand = { relaxed: 0, raised: 1, support: 2, occupied: 3 };
+
 // Joint transforms use local XYZ and XYZW. The weapon frame uses world XYZ and WXYZ.
 const skeletonKind = { adventurer: 0, cockroach: 1, goblin: 2 };
 
@@ -25,6 +27,7 @@ export function jointTransforms(display: WorldDisplay, kind: keyof typeof skelet
         values.set(frame.grip, 10);
         values.set(frame.blade.rotation, 13);
     }
+    values[17] = leftHand[motion.left_hand];
     const draw = motion.draw;
     display.pose(skeletonKind[kind], motion.distance, motion.speed, motion.gear, draw?.strength ?? 0,
         draw?.offset ?? 0, draw?.pitch ?? 0, Number(bow), Number(!!frame));

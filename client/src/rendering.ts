@@ -3,6 +3,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import type { MapDefinition, PhysicsFrame, Rect, Snapshot } from './protocol';
 import { Actor, type Landmarks, type Prediction } from './actor';
 import { PhysicsOverlay } from './physics';
+import type { CombatFrame } from './combat-presentation';
 import { decorate } from './terrain';
 import { loadWorldDisplay, type WorldDisplay } from './world-display';
 
@@ -35,7 +36,7 @@ export class WorldRenderer {
     private readonly entities = new Map<number, Actor>();
     private readonly projectiles = new Map<number, THREE.Group>();
     private readonly impacts = new Map<number, { visual: THREE.Group; age: number; arrow: boolean }>();
-    private readonly damage = new Map<string, { label: HTMLElement; target: Actor; age: number }>();
+    private readonly damage = new Map<number, { label: HTMLElement; target: Actor; age: number }>();
     private readonly sparkGeometry = new THREE.OctahedronGeometry(.025);
     private readonly markGeometry = new THREE.SphereGeometry(.09, 12, 8);
     private readonly arrowhead = new THREE.ConeGeometry(.032, .09, 6);
@@ -191,15 +192,17 @@ export class WorldRenderer {
             }
         }
         this.applyImpacts(snapshot);
-        for (const hit of snapshot.hits) {
-            const key = [hit.tick, hit.source_id, hit.target_id].join('/');
+    }
+
+    private showDamage(frame: CombatFrame) {
+        for (const { hit, age } of frame.labels) {
             const target = this.entities.get(hit.target_id);
-            if (!target || this.damage.has(key) || snapshot.tick - hit.tick >= 8) continue;
+            if (!target) continue;
             const label = document.createElement('span');
             label.className = hit.critical ? 'combat-damage critical' : 'combat-damage';
             label.textContent = String(hit.amount) + (hit.critical ? '!' : '');
             document.body.append(label);
-            this.damage.set(key, { label, target, age: (snapshot.tick - hit.tick) / 10 });
+            this.damage.set(hit.event_id, { label, target, age });
         }
     }
 
@@ -271,7 +274,6 @@ export class WorldRenderer {
 
     renderDamage(camera: THREE.PerspectiveCamera) {
         camera.updateMatrixWorld();
-        for (const [id, actor] of this.entities) actor.renderImpact(camera, id === this.previous?.actor);
         const pending = this.pendingCorrection;
         this.pendingCorrection = undefined;
         if (pending) {
@@ -304,7 +306,7 @@ export class WorldRenderer {
         }
     }
 
-    update(dt: number, playerId: number | null, viewPitch: number | undefined, drawing: boolean, prediction: Prediction): void {
+    update(dt: number, playerId: number | null, viewPitch: number | undefined, drawing: boolean, prediction: Prediction, feedback?: CombatFrame): void {
         this.updateWater?.(dt);
         for (const [key, damage] of this.damage) {
             damage.age += dt;
@@ -313,6 +315,7 @@ export class WorldRenderer {
                 this.damage.delete(key);
             }
         }
+        if (feedback) this.showDamage(feedback);
         for (const { visual, arrow, age } of this.impacts.values()) {
             const opacity = arrow ? Math.min(1, 31 - age) : 1 - age / 5;
             for (const [i, mesh] of visual.children.entries()) {
@@ -328,7 +331,7 @@ export class WorldRenderer {
         for (const [id, visual] of this.entities) {
             const controlled = visual.alive && !this.previous?.paused && id === this.previous?.actor;
             visual.animate(dt, id === playerId ? viewPitch : undefined, id === playerId && drawing,
-                controlled ? prediction : undefined);
+                controlled ? prediction : undefined, feedback?.actors.get(id));
             this.markers.get(id)!.visible = this.showMarkers && visual.alive;
         }
     }

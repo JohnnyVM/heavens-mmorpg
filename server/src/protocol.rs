@@ -4,7 +4,7 @@ use crate::world::{
 };
 use serde::{Deserialize, Serialize};
 
-pub const VERSION: u32 = 13;
+pub const VERSION: u32 = 14;
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -169,6 +169,7 @@ pub struct MotionState {
     pub speed: f64,
     pub draw: Option<BowDraw>,
     pub gear: f64,
+    pub left_hand: heavens_physics::skeleton::LeftHand,
 }
 
 #[derive(Clone, Copy, Debug, Serialize)]
@@ -201,6 +202,7 @@ pub struct CombatState {
 pub struct EntityState {
     pub id: u32,
     pub alias: String,
+    pub dialogue_role: Option<crate::command::DialogueKind>,
     pub level: std::num::NonZeroU32,
     pub stats: Stats,
     pub resistances: Resistances,
@@ -260,6 +262,15 @@ pub enum ImpactSurface {
     Expired,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Defense {
+    Guard,
+    Parry,
+    Clash,
+    Break,
+}
+
 #[derive(Clone, Debug, Serialize)]
 pub struct CombatEvent {
     pub id: u64,
@@ -274,6 +285,9 @@ pub struct CombatEvent {
     pub position: [f32; 3],
     pub target_id: Option<u32>,
     pub target_type: Option<EntityKind>,
+    pub defense: Option<Defense>,
+    pub direction: Option<[f32; 3]>,
+    pub parts: Vec<&'static str>,
     pub armored: bool,
     pub result: &'static str,
     pub surface: Option<ImpactSurface>,
@@ -293,6 +307,7 @@ pub struct AttackAnimation {
 
 #[derive(Clone, Debug, Serialize)]
 pub struct CombatHit {
+    pub event_id: u64,
     pub tick: u64,
     pub source_id: u32,
     pub target_id: u32,

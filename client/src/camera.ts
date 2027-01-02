@@ -1,6 +1,6 @@
 import { Box3, PerspectiveCamera, Raycaster, Vector3, type Object3D } from 'three/webgpu';
 import type { Input } from './input';
-import type { EntityState, PhysicsDebug } from './protocol';
+import type { CombatEvent, EntityState, PhysicsDebug } from './protocol';
 
 export type CameraMode = 'first_person' | 'third_person' | 'free';
 export function eyeHeight(actor?: EntityState) {
@@ -11,7 +11,9 @@ export class CameraManager {
     readonly camera = new PerspectiveCamera(70, 1, 0.05, 180);
     mode: CameraMode = 'first_person';
     private readonly ray = new Raycaster();
-    private shakeStarted = -Infinity;
+    private impulseAge = Infinity;
+    private roll = 0;
+    private pitch = 0;
 
     constructor(private readonly input: Input, public map: Object3D) {
         this.camera.rotation.order = 'YXZ';
@@ -37,9 +39,28 @@ export class CameraManager {
     toggle(): void {
         this.mode = this.mode === 'first_person' ? 'third_person' : 'first_person';
     }
-    shake(active: boolean): void {
-        this.shakeStarted = active && !window.matchMedia('(prefers-reduced-motion: reduce)').matches
-            ? performance.now() : -Infinity;
+    clearImpulse(): void {
+        this.impulseAge = Infinity;
+    }
+
+    impact(events: readonly CombatEvent[], player: number): void {
+        let strongest = 0;
+        for (const event of events) {
+            const incoming = event.target_id === player;
+            if (!incoming && (event.source_id !== player || event.kind !== 'melee')) continue;
+            if (!(event.result === 'hit' && event.amount > 0) && !event.defense &&
+                event.surface !== 'obstacle' && event.surface !== 'ground') continue;
+            const force = incoming ? (event.defense ? .009 : .016) :
+                event.weapon === 'mace' ? .012 : event.weapon === 'sword' ? .008 : .004;
+            if (force <= strongest) continue;
+            strongest = force;
+            const direction = event.direction ?? new Vector3(...event.position)
+                .sub(new Vector3(...event.origin)).normalize().toArray();
+            const lateral = direction[0] * Math.cos(this.input.yaw) - direction[2] * Math.sin(this.input.yaw);
+            this.roll = force * lateral * (incoming ? -1 : 1);
+            this.pitch = force * (.55 - direction[1] * .45) * (incoming ? 1 : -1);
+            this.impulseAge = 0;
+        }
     }
     update(dt: number, position?: Vector3, height = eyeHeight()): void {
         const camera = this.camera;
@@ -65,11 +86,11 @@ export class CameraManager {
             camera.position.copy(eye).addScaledVector(backward, hit ? Math.max(0.1, hit.distance - 0.15) : 4.5);
         }
         // Apply the tremor after framing so it never changes aim or the camera collision ray.
-        const age = (performance.now() - this.shakeStarted) / 1000;
-        if (age < .22) {
-            const strength = .009 * (1 - age / .22);
-            camera.rotation.x += strength * Math.cos(age * 75);
-            camera.rotation.z = strength * Math.sin(age * 90);
+        if (this.impulseAge < .18) {
+            const wave = Math.cos(this.impulseAge * 42) * (1 - this.impulseAge / .18) ** 2;
+            camera.rotation.x += this.pitch * wave;
+            camera.rotation.z = this.roll * wave;
+            this.impulseAge += dt;
         }
     }
 }

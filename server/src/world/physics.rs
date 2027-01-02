@@ -629,6 +629,7 @@ pub(super) struct LungeHit {
     pub body_contact: bool,
     pub target: u32,
     pub parts: Vec<usize>,
+    pub position: [f32; 3],
 }
 
 // The collision hull limits displacement. Only a hit on an attached part
@@ -676,6 +677,9 @@ pub(super) fn lunge(
                 Some(LungeHit {
                     target,
                     guard: true,
+                    position: moving
+                        .center(&time.exact_value())
+                        .map(|v| v.sample() as f32),
                     body_contact: parts.is_some(),
                     parts: parts.unwrap_or_default(),
                 }),
@@ -726,10 +730,14 @@ fn attack_contact(
             continue;
         };
         if first.as_ref().is_none_or(|(earliest, _)| time < *earliest) {
+            let position = moving
+                .center(&time.exact_value())
+                .map(|v| v.sample() as f32);
             first = Some((
                 time,
                 Some(LungeHit {
                     target,
+                    position,
                     parts,
                     guard: false,
                     body_contact: true,

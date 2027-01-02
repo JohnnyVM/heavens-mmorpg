@@ -240,8 +240,13 @@ impl Body {
         safe_zone_access: bool,
     ) -> Self {
         let level = placement.level.unwrap_or(NonZeroU32::MIN);
-        let character =
+        let mut character =
             matches!(placement.item, Item::Adventurer).then(|| Character::new(level.get()));
+        if placement.dialogue.is_some() {
+            if let Some(character) = &mut character {
+                character.equipment = Default::default();
+            }
+        }
         let mut combat = Combat::new(hp);
         if let Some(character) = &character {
             let derived = Derived::new(placement.stats, character);
@@ -629,6 +634,7 @@ impl Body {
             speed: self.travel_speed,
             draw: self.draw.map(|(_, draw)| draw),
             gear,
+            left_hand: self.left_hand(self.in_combat),
         }
     }
 
@@ -637,6 +643,7 @@ impl Body {
         EntityState {
             id,
             alias: self.alias.clone(),
+            dialogue_role: self.dialogue,
             level: self.level,
             stats: self.stats,
             kind,

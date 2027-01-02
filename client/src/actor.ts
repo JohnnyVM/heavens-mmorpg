@@ -1,5 +1,7 @@
 import * as THREE from 'three/webgpu';
-import { equipmentOf, type EntityState, type Motion, type PhysicsFrame } from './protocol';
+import { equipmentOf, type CombatEvent, type EntityState, type Motion, type PhysicsFrame } from './protocol';
+import type { ActorFeedback } from './combat-presentation';
+import { ContactEffects } from './contact-effects';
 import { bowLengths, createHumanoid, cockroachModel, slimeModel, dummyModel, bullseyeModel } from './models';
 import { jointTransforms, type WorldDisplay } from './world-display';
 import { eyeHeight } from './camera';
@@ -14,16 +16,6 @@ const down = new THREE.Vector3(0, -1, 0);
 const right = new THREE.Vector3(1, 0, 0);
 const up = new THREE.Vector3(0, 1, 0);
 const tickSeconds = .1;
-const sparks = new THREE.BufferGeometry();
-const streaks: number[] = [];
-for (let i = 0; i < 8; i++) {
-    const angle = i * Math.PI / 4 + .19;
-    for (const radius of [.11, i % 2 ? .18 : .23]) {
-        streaks.push(radius * Math.cos(angle), radius * Math.sin(angle), 0);
-    }
-}
-sparks.setAttribute('position', new THREE.Float32BufferAttribute(streaks, 3));
-const sparkLight = new THREE.LineBasicMaterial({ color: 0xffdf8b });
 const cockroachLegs = ['left_front', 'left_middle', 'left_back', 'right_front', 'right_middle', 'right_back'];
 
 export interface Prediction {
@@ -46,11 +38,12 @@ function fitWeapon(hand: THREE.Object3D, frame: PhysicsFrame) {
     const surface = weapon?.getObjectByName('striking') ?? fingers;
     const [x, y, z] = surface.userData.size;
     // The model's long axis is +Y. The server's blade points along -Z.
-    surface.scale.set(2 * width / x, 2 * length / y, 2 * thickness / z);
+    const guard = weapon?.userData.guard ?? 0;
+    surface.scale.set(2 * width / x, (2 * length - guard) / y, 2 * thickness / z);
     const center = new THREE.Vector3().fromArray(surface.userData.center).multiply(surface.scale);
     // Keep the guard at the grip and fit only the striking surface to the box.
     surface.position.copy(center).negate();
-    surface.position.y += length;
+    surface.position.y += length + guard / 2;
     if (weapon) {
         fingers.position.set(0, 0, 0);
         fingers.scale.setScalar(1);
@@ -66,7 +59,12 @@ export class Actor {
     private readonly skeleton?: THREE.Skeleton;
     private readonly torso?: THREE.Object3D;
     private readonly eyes: THREE.Object3D[] = [];
-    private readonly impact = new THREE.LineSegments(sparks, sparkLight);
+    private readonly effects = new ContactEffects(this.root);
+    private readonly hitDirection = new THREE.Vector3(0, 0, 1);
+    private hitParts: readonly string[] = [];
+    private hitWeight = 0;
+    private readonly head?: THREE.Object3D;
+    private readonly practicePost?: THREE.Group;
     private readonly bodySurface?: THREE.Object3D;
     private readonly armor?: THREE.Object3D;
     private readonly joints: THREE.Object3D[] = [];
@@ -85,7 +83,6 @@ export class Actor {
     private sinceSnapshot = 0;
     private prediction?: Prediction;
     private actionTick = -1;
-    private hitTick = -1;
     private hitTime = 1;
     private stride = 0;
     private pace = 0;
@@ -95,7 +92,6 @@ export class Actor {
     private lungeTime = 1;
     private previousArm?: Float64Array;
     private impactArm?: Float64Array;
-    private armElapsed = 0;
     private poseTick = -1;
     private corpseAge = 0;
     private readonly surfaces = new Map<THREE.Mesh, THREE.Material | THREE.Material[]>();
@@ -114,8 +110,8 @@ export class Actor {
         if (model) {
             this.body = model.clone();
         } else {
-            const variant = state.type === 'goblin' ? 'goblin' : state.alias === 'weapon-smith' ? 'smith' : 'adventurer';
-            const humanoid = createHumanoid(variant);
+            const variant = state.type === 'goblin' ? 'goblin' : state.dialogue_role;
+            const humanoid = createHumanoid(variant, state.id);
             this.body = humanoid.model;
             this.skeleton = humanoid.skeleton;
         }
@@ -130,9 +126,16 @@ export class Actor {
         const shadeScale = state.type === 'goblin' ? .68 : 1;
         this.shade.scale.set(state.mob ? 0.35 : 0.41, state.mob ? 0.35 : 0.32, 1).multiplyScalar(shadeScale);
         this.root.add(this.shade, this.body);
-        this.impact.visible = false;
-        this.impact.position.y = this.height * .65;
-        this.root.add(this.impact);
+        if (state.type === 'dummy' || state.type === 'bullseye') {
+            // Leave the base fixed while the post bends at the mounting point.
+            this.practicePost = new THREE.Group();
+            this.practicePost.position.y = .16;
+            for (const part of this.body.children.slice(1)) {
+                part.position.y -= .16;
+                this.practicePost.add(part);
+            }
+            this.body.add(this.practicePost);
+        }
         if (state.type === 'cockroach') {
             for (const side of sides) {
                 for (const i of [-1, 0, 1]) {
@@ -146,6 +149,7 @@ export class Actor {
             this.stride = state.id * 2.4;
         } else if (this.skeleton) {
             this.torso = this.body.getObjectByName('torso')!;
+            this.head = this.torso.getObjectByName('head')!;
             for (const side of sides) this.eyes.push(this.torso.getObjectByName('eye' + side)!);
             this.elapsed = state.id % 5;
             this.bodySurface = this.body.getObjectByName('body')!;
@@ -167,22 +171,16 @@ export class Actor {
 
     get alive() { return this.state.hp > 0; }
 
-    renderImpact(camera: THREE.Camera, local: boolean) {
-        this.impact.visible = !local && this.hitTime < .22;
-        if (this.impact.visible) {
-            this.impact.quaternion.copy(this.root.quaternion).invert().multiply(camera.quaternion);
-            this.impact.scale.setScalar(.55 + this.hitTime * 4);
-        }
-    }
-
     apply(state: EntityState, tick: number, frame: PhysicsFrame | null) {
         const newLife = !this.alive && (state.hp > 0 || state.last_hit_tick !== this.state.last_hit_tick);
         if (newLife) {
             this.restoreMaterials();
             this.body.rotation.set(0, 0, 0);
-            this.body.position.y = 0;
+            this.body.position.set(0, 0, 0);
             this.body.scale.setScalar(1);
             this.corpseAge = 0;
+            this.hitDirection.set(0, 0, 1);
+            this.effects.dispose();
         }
         // Keep the confirmed pose available immediately for prediction checks.
         // Only blend consecutive samples of the same weapon.
@@ -190,10 +188,10 @@ export class Actor {
         const changingGuard = this.state.in_combat !== state.in_combat;
         const swinging = this.frame?.phase !== 'Ready' || frame?.phase !== 'Ready' || !!frame?.impact;
         const continuous = !newLife && tick === this.poseTick + 1 && sameWeapon;
-        if (!continuous || swinging || changingGuard) {
+        const sameTick = !newLife && tick === this.poseTick && sameWeapon && !changingGuard;
+        if (!sameTick && (!continuous || swinging || changingGuard)) {
             this.previousArm = continuous ? this.confirmed : undefined;
             this.impactArm = undefined;
-            this.armElapsed = 0;
         }
         this.poseTick = tick;
         this.state = state;
@@ -217,8 +215,9 @@ export class Actor {
                 const disabled = state.type === 'goblin' && !frame && state.parts.some(p => p.name === 'right_arm' && p.hp === 0);
                 for (const [i, hand] of this.hands.entries()) {
                     const equipped = i === 0 ? equipment.left : disabled ? null : equipment.right;
+                    const relaxed = state.dialogue_role && !equipped && !state.motion.gear && !frame;
                     for (const part of hand.children) {
-                        part.visible = part.name === 'fingers' || part.name === equipped;
+                        part.visible = part.name === (relaxed ? 'relaxed' : 'fingers') || part.name === equipped;
                     }
                 }
                 if (equipment.left === 'bow' || equipment.left === 'longbow') {
@@ -262,10 +261,6 @@ export class Actor {
         }
         this.chasing = !!state.mob?.target_id;
         this.attacking = !!state.mob && !!state.attack && tick - state.attack.tick < 4;
-        if (state.last_hit_tick !== null && this.hitTick !== state.last_hit_tick) {
-            this.hitTick = state.last_hit_tick;
-            if (tick - this.hitTick < 3) this.hitTime = 0;
-        }
         const action = state.attack;
         const cast = state.adventurer?.spell_draw;
         if (cast && cast.cast_tick !== this.castTick) {
@@ -280,28 +275,45 @@ export class Actor {
             this.actionTick = action.tick;
             if (state.mob && action.kind === 'lunge') this.lungeTime = (tick - action.tick) / 10;
         }
-        if (state.mob?.interrupted_at != null) this.lungeTime = 1;
+        if (state.mob?.interrupted_at != null && state.mob.interrupted_at < tick) this.lungeTime = 1;
         if (state.last_hit_tick === null && this.root.position.distanceTo(this.target) > 8) {
             this.root.position.copy(this.target);
             this.hitTime = this.lungeTime = 1;
         }
     }
 
-    private animateCorpse(dt: number, firstPerson: boolean) {
+    private react(event: CombatEvent) {
+        if (event.result !== 'hit' || !event.amount || event.target_id !== this.state.id) return;
+        const direction = this.hitDirection;
+        if (event.direction) direction.set(...event.direction);
+        else direction.copy(this.target).sub(new THREE.Vector3(...event.origin));
+        direction.y = 0;
+        if (direction.lengthSq() < .001) direction.set(0, 0, 1);
+        direction.normalize().applyAxisAngle(up, -this.root.rotation.y);
+        this.hitTime = 0;
+        this.hitParts = event.parts;
+        this.hitWeight = event.weapon === 'mace' ? 1.3 : event.weapon === 'dagger' ? .7 : 1;
+        if (event.killed) this.hitWeight = 1.45;
+        if (this.state.mob) this.lungeTime = 1;
+    }
+
+    private animateCorpse(dt: number, firstPerson: boolean, reduced: boolean) {
         this.corpseAge += dt;
         this.root.visible = !firstPerson && this.corpseAge < 3;
         if (this.corpseAge >= 3) {
             this.restoreMaterials();
             return;
         }
-        const collapse = Math.min(1, this.corpseAge / .32) ** 2;
+        const collapse = reduced ? 1 : Math.min(1, this.corpseAge / .32) ** 2;
+        const fall = this.hitDirection;
         if (this.torso) {
-            this.body.rotation.x = collapse * Math.PI / 2;
+            this.body.quaternion.setFromAxisAngle(new THREE.Vector3(fall.z, 0, -fall.x), collapse * Math.PI / 2);
             this.body.position.y = collapse * (this.state.type === 'goblin' ? .12 : .18);
         } else if (this.gel) {
-            this.body.position.y = 0;
+            this.body.position.set(fall.x * collapse * .09, 0, fall.z * collapse * .09);
             this.body.scale.set(1 + collapse * .3, 1 - collapse * .65, 1 + collapse * .3);
         } else {
+            this.body.rotation.set(fall.z * collapse * .16, 0, -fall.x * collapse * .16);
             this.body.scale.y = 1 - collapse * .55;
         }
         if (this.corpseAge < 2 || firstPerson) return;
@@ -354,20 +366,20 @@ export class Actor {
         }
     }
 
-    private blendArm(dt: number) {
+    private blendArm(armMs: number, reduced: boolean) {
         if (!this.previousArm || !this.frame || !this.confirmed) return;
-        this.armElapsed += dt;
         // Ease the last part of recovery into guard over two ticks. The next
         // attack or an equipment change interrupts this presentation blend.
         const settling = this.frame.phase === 'Ready' && !this.impactArm;
         const duration = settling ? 2 * tickSeconds : tickSeconds;
-        if (this.armElapsed >= duration) {
+        const elapsed = armMs / 1000;
+        if (elapsed > duration || (elapsed === duration && this.frame.impact?.fraction !== 1)) {
             this.previousArm = undefined;
             return;
         }
         let start = this.previousArm;
         let end = this.confirmed;
-        let t = this.armElapsed / duration;
+        let t = elapsed / duration;
         if (this.impactArm && this.frame.impact) {
             const contact = this.frame.impact.fraction;
             if (t < contact) {
@@ -375,10 +387,15 @@ export class Actor {
                 t /= contact;
             } else {
                 start = this.impactArm;
-                t = (t - contact) / (1 - contact);
+                t = contact === 1 ? 1 : (t - contact) / (1 - contact);
             }
+            if (!reduced) t *= end === this.impactArm ? .8 + .2 * t : 1.2 - .2 * t;
         } else if (this.frame.phase === 'Ready' || this.frame.phase === 'Preparing') {
             t = THREE.MathUtils.smoothstep(t, 0, 1);
+        } else if (!reduced && this.frame.phase === 'Swing') {
+            t *= .84 + .16 * t;
+        } else if (!reduced && this.frame.phase === 'Return') {
+            t *= 1.16 - .16 * t;
         }
         const position = new THREE.Vector3();
         const from = new THREE.Quaternion();
@@ -387,7 +404,12 @@ export class Actor {
         const rotation = new THREE.Quaternion();
         // Interpolate each segment in torso space. Blending local wrist rotations
         // alone can send the weapon off course as the elbow changes direction.
-        for (let i = 4; i <= 6; i++) {
+        for (let i = 1; i <= 6; i++) {
+            if (i === 4) {
+                from.identity();
+                to.identity();
+                parent.identity();
+            }
             const joint = this.joints[i];
             joint.position.fromArray(start, i * 7).lerp(position.fromArray(end, i * 7), t);
             from.multiply(rotation.fromArray(start, i * 7 + 3));
@@ -425,7 +447,16 @@ export class Actor {
         const torso = this.torso!;
         const eye = eyeHeight(this.state);
         const scale = eye / eyeHeight();
-        for (const [i, side] of sides.entries()) {
+        const supporting = this.state.motion.left_hand === 'support' && !!this.frame;
+        const armed = !!equipmentOf(this.state)?.right;
+        const fists = !armed && this.state.motion.left_hand === 'raised';
+        const primary = new THREE.Vector3();
+        const primaryWrist = new THREE.Quaternion();
+        const pommel = new THREE.Vector3();
+        // Frame the dominant hand first. The second grip follows that same
+        // handle through pitch, recoil and the change to eye-relative space.
+        for (const i of [1, 0]) {
+            const side = sides[i];
             const shoulder = this.joints[1 + i * 3];
             const elbow = this.joints[2 + i * 3];
             const hand = this.hands[i];
@@ -438,7 +469,13 @@ export class Actor {
                 const open = this.bookOpen;
                 grip.set(side * (.14 + .11 * open), -.23 + .035 * open, -.82);
                 wrist.identity();
-            } else if (i && this.frame) {
+            } else if (fists) {
+                grip.set(side * .205 + (grip.x - side * .17) * .45,
+                    -.185 + (grip.y - .48) * .45, -.31 + grip.z * .57);
+            } else if (i && this.frame && armed) {
+                if (supporting) {
+                    pommel.copy(grip).addScaledVector(up.clone().applyQuaternion(wrist), -.115);
+                }
                 // Follow the shoulder-to-grip travel. The shoulder itself can drop
                 // for a low target, so keep its height contribution smaller.
                 const lateral = grip.x - .2 * scale;
@@ -455,6 +492,21 @@ export class Actor {
                 const elevation = Math.atan2(blade.y, Math.hypot(blade.x, blade.z));
                 wrist.multiply(new THREE.Quaternion().setFromAxisAngle(right, .24 - .38 * elevation));
                 if (thrust) wrist.premultiply(new THREE.Quaternion().setFromAxisAngle(up, .19 * thrust));
+                if (supporting) {
+                    grip.x += .215;
+                    grip.y = Math.max(grip.y + .05, -.205);
+                    primary.copy(grip);
+                    primaryWrist.copy(wrist);
+                }
+            } else if (!i && supporting) {
+                // A wide cut can take the handle beyond the supporting arm.
+                // Let the same reach limit as the shared rig release the hand.
+                const support = 1 - THREE.MathUtils.smoothstep(grip.distanceTo(pommel), .06, .23);
+                const anchor = primary.addScaledVector(up.clone().applyQuaternion(primaryWrist), -.115);
+                grip.set(-.23 + grip.x * .35, -.27 + (grip.y - .35) * .5, -.32 + grip.z * .5)
+                    .lerp(anchor, support);
+                wrist.slerp(primaryWrist, support);
+                direction.set(1, .15, -.62).normalize();
             } else {
                 grip.x += side * .23;
                 grip.y += torso.position.y - eye + .09;
@@ -540,23 +592,66 @@ export class Actor {
         if (this.bow) this.drawBow(this.bow, motion.draw?.strength ?? 0);
     }
 
-    animate(dt: number, viewPitch: number | undefined, drawing: boolean, prediction?: Prediction) {
+    private animateHands(feedback: ActorFeedback) {
+        const { recoil, fatigue, reducedMotion } = feedback;
+        if (reducedMotion) return;
+        const active = this.frame?.phase === 'Swing' || this.frame?.phase === 'Return' ||
+            this.frame?.phase === 'Preparing' || this.frame?.phase === 'Guard';
+        if (fatigue && !active && !this.bow && !this.book && !this.state.motion.gear) {
+            const breath = (.012 + .006 * Math.sin(this.elapsed * 6)) * fatigue;
+            this.joints[1].position.y -= breath;
+            this.joints[4].position.y -= breath;
+        }
+        if (!this.frame) return;
+        if (this.frame.phase === 'Preparing' && this.previousArm) {
+            const anticipation = .025 * Math.sin(Math.PI * Math.min(1, feedback.armMs / 100));
+            this.joints[4].position.z += anticipation;
+        }
+        const contact = this.frame.impact;
+        if (recoil && (!contact || feedback.armMs > contact.fraction * tickSeconds * 1000)) {
+            const direction = this.state.combat.direction;
+            const side = direction?.endsWith('_left') ? -1 : direction?.endsWith('_right') ? 1 : 0;
+            this.joints[4].position.z += recoil * .045;
+            this.hands[1].rotateX(recoil * (direction?.startsWith('lower') ? -.095 : .095));
+            this.hands[1].rotateZ(side * recoil * .11);
+        }
+    }
+
+    private flinch() {
+        const force = this.hitWeight * Math.max(0, 1 - this.hitTime / .24);
+        if (!force) return;
+        const { x, z } = this.hitDirection;
+        const joint = this.hitParts.includes('head') ? this.head!
+            : this.hitParts.includes('left_arm') ? this.joints[1]
+            : this.hitParts.includes('right_arm') ? this.joints[4]
+            : this.hitParts.includes('left_leg') ? this.joints[7]
+            : this.hitParts.includes('right_leg') ? this.joints[9]
+            : this.torso!;
+        joint.rotateX(z * force * .16);
+        joint.rotateZ(-x * force * .16);
+    }
+
+    animate(dt: number, viewPitch: number | undefined, drawing: boolean, prediction?: Prediction, feedback?: ActorFeedback) {
         const firstPerson = viewPitch !== undefined;
+        const reduced = feedback?.reducedMotion ?? false;
+        this.hitTime += dt;
+        this.effects.update(dt, feedback?.impacts ?? [], reduced);
+        for (const event of feedback?.impacts ?? []) this.react(event);
         this.body.visible = !firstPerson || !!this.torso;
         this.shade.visible = !firstPerson;
         if (this.bodySurface && this.armor) {
             this.bodySurface.visible = !firstPerson;
             this.armor.visible = !firstPerson && !!this.state.character?.equipment.armor;
         }
-        if (!this.alive) {
+        if (!this.alive && !feedback?.dying) {
             this.casting?.update(undefined, false, dt);
-            this.animateCorpse(dt, firstPerson);
+            this.animateCorpse(dt, firstPerson, reduced);
             return;
         }
+        this.root.visible = true;
         this.elapsed += dt;
         this.sinceSnapshot = Math.min(tickSeconds, this.sinceSnapshot + dt);
         this.lungeTime += dt;
-        this.hitTime += dt;
         if (!this.joints.length) {
             const blend = this.display.display_blend(dt);
             const position = this.root.position;
@@ -575,12 +670,18 @@ export class Actor {
             this.body.rotation.set(0, 0, 0);
             this.body.position.y = 0;
         }
+        const hurt = this.hitWeight * Math.max(0, 1 - this.hitTime / .28);
+        const force = reduced ? 0 : hurt;
+        const { x, z } = this.hitDirection;
         if (this.gel) {
             const phase = (this.stride / (2 * Math.PI)) % 1;
             const lift = 4 * phase * (1 - phase);
-            const hurt = Math.max(0, 1 - this.hitTime / 0.28);
-            const squash = 0.78 + 0.3 * lift - 0.18 * hurt;
+            const rebound = force * Math.cos(this.hitTime * 19);
+            const squash = 0.78 + 0.3 * lift - 0.18 * rebound;
             this.body.scale.set(1 / Math.sqrt(squash), squash, 1 / Math.sqrt(squash));
+            this.body.rotation.set(z * rebound * .24, 0, -x * rebound * .24);
+            this.body.position.x = x * rebound * .07;
+            this.body.position.z = z * rebound * .07;
             const jump = this.lungeTime < .2 ? Math.max(0, 1 - this.lungeTime / .2) * .17
                 : Math.max(0, Math.sin(Math.PI * Math.min(1, (this.lungeTime - .2) / .2))) * .15;
             this.body.position.y = this.lungeTime < .4 ? jump : lift * (0.08 + 0.22 * this.pace);
@@ -591,8 +692,20 @@ export class Actor {
             return;
         }
 
+        if (this.practicePost) {
+            const bend = force * .13 * Math.cos(this.hitTime * 23);
+            this.practicePost.rotation.set(z * bend, 0, -x * bend);
+            return;
+        }
         if (!this.torso) {
-            this.body.rotation.x = Math.max(0, 1 - this.hitTime / 0.3) * -0.07;
+            this.body.rotation.set(z * force * .24, x * force * .18, -x * force * .24);
+            if (this.joints.length) {
+                this.setTransforms(this.confirmed!);
+                for (const [i, joint] of this.joints.entries()) {
+                    const buckle = this.hitParts.includes(cockroachLegs[i]) ? .5 : .22;
+                    joint.rotateZ((i < 3 ? 1 : -1) * force * buckle);
+                }
+            }
             if (this.joints.length && this.lungeTime < .4) {
                 this.body.rotation.x -= .12 * Math.sin(this.lungeTime * Math.PI * 5);
             }
@@ -612,14 +725,23 @@ export class Actor {
         }
         const blink = Math.max(0, 1 - Math.abs(this.elapsed % 4.3 - .08) / .08);
         for (const eye of this.eyes) eye.scale.y = 1 - .92 * blink;
-        this.blendArm(dt);
+        this.blendArm(feedback?.armMs ?? tickSeconds * 1000, reduced);
         if (this.book && !this.state.motion.gear) this.animateBook(dt, drawing, firstPerson);
         if (drawing && this.focus) this.casting ??= new CastingEffect();
         this.casting?.update(this.focus, drawing, dt);
+        if (feedback) this.animateHands(feedback);
         if (firstPerson && !this.bow && !this.state.motion.gear) this.frameHands(viewPitch);
+        this.head?.quaternion.identity();
+        if (!firstPerson && !reduced) this.flinch();
+        if (this.frame) {
+            const swinging = this.frame.phase === 'Swing' || (!!this.frame.impact &&
+                (feedback?.armMs ?? 0) <= this.frame.impact.fraction * tickSeconds * 1000);
+            this.effects.blade(this.hands[1], 2 * this.frame.blade.half[2], swinging, reduced);
+        }
     }
 
     dispose() {
+        this.effects.dispose();
         this.casting?.dispose();
         this.restoreMaterials();
         this.skeleton?.dispose();
