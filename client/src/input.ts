@@ -1,8 +1,11 @@
 import { equipmentOf, type CombatInput, type Direction, type EntityState, type Gear } from './protocol';
 import { recognizeSpell } from './gestures';
+import { keymap } from './keymap';
 
 const keys = new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ShiftLeft', 'KeyQ', 'KeyE', 'KeyC', 'KeyR', 'Tab', 'Space']);
 const TOUCH_LOOK_SPEED = 2.5; // Radians per second at full deflection.
+const DOUBLE_TAP_MS = 250;
+const HOLD_MS = 300;
 
 interface TouchControls {
     stick: HTMLElement;
@@ -10,9 +13,7 @@ interface TouchControls {
     look: HTMLElement;
     lookThumb: HTMLElement;
     drawZone: HTMLElement;
-    guard: HTMLElement;
     evade: HTMLElement;
-    thrust: HTMLElement;
     spell: HTMLElement;
 }
 
@@ -29,8 +30,10 @@ export class Input {
     private stickPointer: number | null = null;
     private lookPointer: number | null = null;
     private actionPointer: number | null = null;
-    private guardPointer: number | null = null;
-    private held: 'bow' | 'melee' | 'spell' | null = null;
+    private held: 'bow' | 'melee' | 'spell' | 'guard' | null = null;
+    private holdTimer: number | undefined;
+    private pendingTap: { timer: number; direction: Direction | null; yaw: number; height: number } | null = null;
+    private touchStrike: 'tap' | 'swipe' | 'disabled' | null = null;
     private lastRefresh = 0;
     private selection: [number, number] = [0, 0];
     private focusTimer: number | undefined;
@@ -74,7 +77,7 @@ export class Input {
         canvas.addEventListener('contextmenu', event => event.preventDefault());
         window.addEventListener('pointerup', event => {
             if (event.pointerType === 'touch') return;
-            if (event.button === 2 && this.held !== 'melee') this.release();
+            if (event.button === 2 && (this.drawing || this.drawingBow)) this.release();
             if (event.button === 0 && this.held === 'melee' && !this.keys.has('Space')) this.release();
         });
         window.addEventListener('pointercancel', event => {
@@ -153,7 +156,6 @@ export class Input {
         const canCast = enabled && (equipment?.left === 'book' || equipment?.left === 'wand');
         if (!enabled || weapon !== this.weapon || (!canStrike && !this.drawing) || (!canCast && this.drawing)) {
             this.cancelAction();
-            this.stopGuard();
         }
         if (weapon !== this.weapon) {
             this.direction = weapon === 'dagger' ? 'thrust' : weapon === 'sword' || weapon === 'mace' ? 'overhead' : 'punch';
@@ -167,13 +169,11 @@ export class Input {
         this.lunges = !!player?.mob && player.type !== 'goblin';
         this.bow = equipment?.left === 'bow' || equipment?.left === 'longbow';
         if (!canStrike || this.bow) this.target('clear');
-        this.touch.guard.hidden = !this.canGuard;
         this.touch.evade.hidden = !this.canEvade;
-        this.touch.thrust.hidden = !canStrike || !this.canThrust;
         this.touch.spell.hidden = !canCast || !canStrike;
         if (this.touch.spell.hidden) this.selectSpell(false);
         this.touch.drawZone.hidden = !canStrike && !canCast;
-        const label = this.bow ? 'Hold to draw bow' : this.spellSelected || !canStrike ? 'Draw a spell' : 'Tap or swipe to strike';
+        const label = this.bow ? 'Hold to draw bow' : this.spellSelected || !canStrike ? 'Draw a spell' : 'Melee gestures';
         if (this.touch.drawZone.getAttribute('aria-label') !== label) this.touch.drawZone.setAttribute('aria-label', label);
     }
 
@@ -181,7 +181,7 @@ export class Input {
     private get canGuard(): boolean { return this.canStrike && (this.canThrust || this.weapon === 'mace'); }
     get drawing(): boolean { return this.held === 'spell'; }
     get meleeDirection(): Direction | null { return this.canGuard && !this.lunges ? this.direction : null; }
-    get preparing(): boolean { return this.held === 'melee'; }
+    get preparing(): boolean { return this.held === 'melee' && this.touchStrike !== 'disabled'; }
     get drawingBow(): boolean { return this.held === 'bow'; }
 
     update(dt: number): void {
@@ -191,12 +191,15 @@ export class Input {
     refresh(): void {
         if (performance.now() - this.lastRefresh < 90) return;
         if (this.held === 'bow') this.sendBow('aim');
-        if (this.held === 'melee' && !this.lunges) this.sendMelee('prepare');
-        if (this.guarding) this.sendGuard(true);
+        if (this.preparing && !this.lunges) this.sendMelee('prepare');
+        if (this.held === 'guard') this.sendGuard(true);
     }
 
     interact(): void {
-        if (this.combatEnabled && !this.held) this.act({ type: this.canEnter ? 'enter' : 'talk', yaw: this.yaw });
+        if (this.combatEnabled && (!this.held || this.held === 'guard')) {
+            this.clearTap();
+            this.act({ type: this.canEnter ? 'enter' : 'talk', yaw: this.yaw });
+        }
     }
 
     get practiceHint(): string {
@@ -214,7 +217,11 @@ export class Input {
         }
         if (this.touchEnabled) {
             if (!this.canGuard) return 'Tap the attack zone to punch.';
-            return 'Tap the attack zone to strike. Swipe to choose a cut.' + (this.canThrust ? ' Tap Thrust to stab.' : '');
+            const hints = ['Swipe in the attack zone.'];
+            if (keymap.tap === 'strike') hints.push('Tap to strike.');
+            if (this.canThrust && keymap.doubleTap === 'thrust') hints.push('Double-tap to thrust.');
+            if (keymap.hold === 'guard') hints.push('Hold still to guard.');
+            return hints.join(' ');
         }
         const button = this.locked ? 'left click' : 'Space';
         if (!this.canGuard) return this.locked ? 'Left click to punch.' : 'Press Space to punch.';
@@ -243,10 +250,23 @@ export class Input {
         // between adjacent markers at their angular midpoints.
         const angle = Math.atan2(Math.abs(x), -y) * 180 / Math.PI;
         const left = x < 0 || (x === 0 && this.direction === 'lower_left');
-        const direction = angle < 30 ? 'overhead'
+        const sector = angle < 30 ? 'overhead'
             : angle < 97.5 ? (left ? 'upper_left' : 'upper_right')
             : left ? 'lower_left' : 'lower_right';
-        if (direction === this.direction) return;
+        const preparing = this.preparing;
+        let direction: Direction | null = sector;
+        if (this.actionPointer !== null) {
+            window.clearTimeout(this.holdTimer);
+            this.flushTap();
+            direction = this.boundDirection(keymap[sector]);
+            if (!direction) {
+                if (preparing) this.act({ type: 'melee', action: 'cancel' });
+                this.touchStrike = 'disabled';
+                return;
+            }
+            this.touchStrike = 'swipe';
+        }
+        if (preparing && direction === this.direction) return;
         this.direction = direction;
         this.sendMelee('prepare');
     }
@@ -258,30 +278,23 @@ export class Input {
         }
         if (!this.canStrike || !this.canThrust) return;
         this.cancelAction();
-        this.stopGuard();
         this.direction = 'thrust';
         this.sendMelee('release');
     }
 
-    private guarding = false;
     private sendGuard(active: boolean): void {
         this.lastRefresh = performance.now();
-        this.guarding = active;
+        this.held = active ? 'guard' : null;
         this.act({ type: 'guard', active });
     }
 
     private guard(active: boolean): void {
-        if (!active) {
-            this.stopGuard();
-        } else if (this.canGuard && !this.guarding) {
+        if (active && this.canGuard && this.held !== 'guard') {
             this.cancelAction();
             this.sendGuard(true);
+        } else if (!active && this.held === 'guard') {
+            this.cancelAction();
         }
-    }
-
-    private stopGuard(): void {
-        if (this.guarding) this.sendGuard(false);
-        this.guardPointer = null;
     }
 
     private evade(): void {
@@ -290,13 +303,15 @@ export class Input {
             : this.strafe < 0 ? 'left' : this.strafe > 0 ? 'right' : null;
         if (!direction) return;
         this.cancelAction();
-        this.stopGuard();
         this.act({ type: 'evade', direction });
     }
 
     private begin(kind: 'melee' | 'bow' | 'spell', event?: PointerEvent): void {
-        if (this.held || (kind === 'spell' ? !this.canCast : !this.canStrike || (kind === 'bow') !== this.bow)) return;
-        this.stopGuard();
+        if ((this.held && this.held !== 'guard') ||
+            (kind === 'spell' ? !this.canCast : !this.canStrike || (kind === 'bow') !== this.bow)) return;
+        if (this.held === 'guard') this.cancelAction();
+        if (kind === 'melee' && event?.pointerType === 'touch' && this.canGuard) this.startTouchMelee();
+        else this.clearTap();
         this.held = kind;
         this.selection = [0, 0];
         if (kind === 'spell' && event) this.startDrawing(event);
@@ -318,13 +333,17 @@ export class Input {
     }
 
     private cancelAction(): void {
+        this.clearTap();
+        if (this.held === 'guard') this.sendGuard(false);
         if (this.held === 'bow') this.act({ type: 'bow', action: 'cancel' });
-        if (this.held === 'melee' && !this.lunges) this.act({ type: 'melee', action: 'cancel' });
+        if (this.preparing && !this.lunges) this.act({ type: 'melee', action: 'cancel' });
         this.clearAction();
     }
 
     private clearAction(): void {
         this.held = null;
+        window.clearTimeout(this.holdTimer);
+        this.touchStrike = null;
         const id = this.actionPointer;
         this.actionPointer = null;
         if (id !== null && this.touch.drawZone.hasPointerCapture(id)) this.touch.drawZone.releasePointerCapture(id);
@@ -346,9 +365,69 @@ export class Input {
         // Only interrupt the held action that the server actually stopped.
         const last = player.adventurer?.last_action;
         if (last?.action === 'ranged' && this.drawingBow && !player.motion.draw) this.clearAction();
-        if (last?.action === 'guard' && player.combat.guard_since === null) {
-            this.guarding = false;
-            this.guardPointer = null;
+        if (last?.action === 'guard' && player.combat.guard_since === null && this.held === 'guard') this.clearAction();
+    }
+
+    private boundDirection(action: typeof keymap.tap): Direction | null {
+        if (action === 'none' || (action === 'thrust' && !this.canThrust)) return null;
+        return action === 'strike' ? this.direction : action;
+    }
+
+    private clearTap(): void {
+        window.clearTimeout(this.pendingTap?.timer);
+        this.pendingTap = null;
+    }
+
+    private flushTap(): void {
+        const tap = this.pendingTap;
+        this.clearTap();
+        if (!tap?.direction) return;
+        const { direction, yaw, height } = tap;
+        this.direction = direction;
+        this.act({ type: 'melee', action: 'release', direction, yaw, height });
+    }
+
+    private startTouchMelee(): void {
+        // Wait for the second contact to become a tap, swipe or hold.
+        window.clearTimeout(this.pendingTap?.timer);
+        this.touchStrike = 'tap';
+        this.holdTimer = window.setTimeout(() => {
+            this.flushTap();
+            this.touchStrike = null;
+            if (keymap.hold === 'none') this.cancelAction();
+            if (keymap.hold === 'guard') {
+                // Keep capture until lift, even if the finger moves after guarding.
+                this.act({ type: 'melee', action: 'cancel' });
+                this.sendGuard(true);
+            }
+        }, HOLD_MS);
+    }
+
+    private finishTouchMelee(): void {
+        if (this.held === 'guard' || this.touchStrike === 'disabled') {
+            this.cancelAction();
+            return;
+        }
+        if (this.touchStrike !== 'tap') {
+            this.release();
+            return;
+        }
+        const direction = this.boundDirection(this.pendingTap ? keymap.doubleTap : keymap.tap);
+        if (!this.pendingTap && this.boundDirection(keymap.doubleTap)) {
+            // End preparation now, but keep the aim at lift until the double-tap window closes.
+            this.cancelAction();
+            this.pendingTap = {
+                timer: window.setTimeout(() => this.flushTap(), DOUBLE_TAP_MS),
+                direction, yaw: this.yaw, height: this.strikeHeight(),
+            };
+        } else if (!direction) {
+            this.cancelAction();
+        } else if (this.pendingTap && keymap.doubleTap === 'thrust') {
+            this.thrust();
+        } else {
+            this.clearTap();
+            this.direction = direction;
+            this.release();
         }
     }
 
@@ -386,6 +465,9 @@ export class Input {
         look.addEventListener('pointercancel', endLook);
         look.addEventListener('lostpointercapture', endLook);
 
+        // The zone owns these touches. Native gestures can swallow the next menu tap,
+        // and a synthetic mouse press after lift blurs the canvas and clears pending taps.
+        drawZone.addEventListener('touchstart', event => event.preventDefault(), { passive: false });
         drawZone.addEventListener('pointerdown', event => {
             if (!this.touchEnabled || event.pointerType !== 'touch' || this.held) return;
             this.begin(this.bow ? 'bow' : this.spellSelected || !this.canStrike ? 'spell' : 'melee', event);
@@ -402,13 +484,14 @@ export class Input {
             if (this.drawing) {
                 const scale = this.gesture.width / drawZone.getBoundingClientRect().width;
                 this.draw(dx * scale, dy * scale);
-            } else if (this.preparing) this.selectDirection(dx, dy);
+            } else if (this.held === 'melee') this.selectDirection(dx, dy);
         });
         drawZone.addEventListener('pointerup', event => {
             if (event.pointerId !== this.actionPointer) return;
-            if (this.preparing) this.selectDirection(event.clientX - this.pointer[0], event.clientY - this.pointer[1]);
+            if (this.held === 'melee') this.selectDirection(event.clientX - this.pointer[0], event.clientY - this.pointer[1]);
             const rect = drawZone.getBoundingClientRect();
-            if (this.drawingBow && (event.clientX < rect.left || event.clientX > rect.right ||
+            if (this.held === 'melee' || this.held === 'guard') this.finishTouchMelee();
+            else if (this.drawingBow && (event.clientX < rect.left || event.clientX > rect.right ||
                 event.clientY < rect.top || event.clientY > rect.bottom)) this.cancelAction();
             else this.release();
         });
@@ -418,23 +501,10 @@ export class Input {
         drawZone.addEventListener('pointercancel', cancel);
         drawZone.addEventListener('lostpointercapture', cancel);
 
-        const { guard, evade, thrust, spell } = this.touch;
-        guard.addEventListener('pointerdown', event => {
-            if (!this.touchEnabled || this.guardPointer !== null || !this.canGuard) return;
-            event.preventDefault();
-            this.guardPointer = event.pointerId;
-            guard.setPointerCapture(event.pointerId);
-            this.guard(true);
-        });
-        const endGuard = (event: PointerEvent) => {
-            if (event.pointerId === this.guardPointer) this.stopGuard();
-        };
-        guard.addEventListener('pointerup', endGuard);
-        guard.addEventListener('pointercancel', endGuard);
-        guard.addEventListener('lostpointercapture', endGuard);
+        const { evade, spell } = this.touch;
         for (const [button, action] of [
-            [evade, () => this.evade()], [thrust, () => this.thrust()],
-            [spell, () => this.selectSpell(!this.spellSelected)],
+            [evade, () => this.evade()],
+            [spell, () => { this.clearTap(); this.selectSpell(!this.spellSelected); }],
         ] as const) {
             button.addEventListener('pointerdown', event => {
                 event.preventDefault();
@@ -562,7 +632,6 @@ export class Input {
         this.clearStick();
         this.clearLook();
         this.cancelAction();
-        this.stopGuard();
         window.clearTimeout(this.focusTimer);
         this.focusTimer = undefined;
         this.target('clear');

@@ -57,7 +57,8 @@ p { font-size: 14px; line-height: 1.45; }
 .eyebrow { color: var(--gold); font-size: 11px; letter-spacing: .12em; font-weight: 600; margin: 0; }
 .panel-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 #sound-toggle { width: auto; margin: 0; padding: 5px 10px; font-size: 14px; white-space: nowrap; }
-button, input { font: inherit; }
+#resume { width: auto; margin: 0 0 0 auto; padding: 6px 12px; }
+button, input, select { font: inherit; }
 button { display: block; width: 100%; padding: 9px 12px; margin: 8px 0; border: 1px solid var(--brass); border-radius: 3px; color: inherit; background: linear-gradient(#58412b, #39281d); cursor: pointer; }
 #player, #resume, #ask, #confirm-action { background: linear-gradient(#3c5265, #243749); }
 button:enabled:hover, button:focus-visible { border-color: var(--gold); filter: brightness(1.22); }
@@ -308,6 +309,31 @@ meter::-moz-meter-bar { background: var(--fill); }
 #rpg summary { cursor: pointer; color: var(--gold); }
 #rpg h3 { font-size: 15px; color: #ffda91; margin: 12px 0 6px; }
 #rpg .tabs button[aria-pressed=true] { background: #31485c; border-color: var(--gold); }
+#rpg .tabs button { padding-inline: 5px; font-size: 14px; }
+#hud:has(#rpg:not([hidden]) #options:not([hidden])) {
+    display: flex;
+    flex-direction: column;
+    width: min(460px, 90vw);
+    overflow: hidden;
+}
+#hud:has(#rpg:not([hidden]) #options:not([hidden])) > :not(.panel-heading, #rpg) { display: none; }
+#rpg:has(#options:not([hidden])) { display: flex; flex-direction: column; min-height: 0; border-top: 0; }
+#options { overflow-y: auto; padding-right: 6px; }
+#options h3 { margin-top: 0; font-size: 20px; }
+#keymap label { display: grid; grid-template-columns: 35% minmax(0, 1fr); align-items: center; gap: 8px; }
+#keymap select {
+    width: 100%;
+    min-height: 40px;
+    padding: 6px;
+    border: 1px solid var(--brass);
+    border-radius: 3px;
+    background: #171412;
+    color: inherit;
+}
+#keymap select:focus-visible { outline: 2px solid var(--gold); }
+.touch-player #keymap select { min-height: 44px; }
+#keymap-status { color: var(--gold); }
+#keymap-status:empty { display: none; }
 #invitation { top: 16px; left: 50%; transform: translateX(-50%); }
 #confirm { max-width: min(380px, 90vw); color: inherit; }
 #confirm::backdrop { background: #0007; }

@@ -55,6 +55,7 @@
     <section id="hud" class="panel" hidden>
         <div class="panel-heading">
             <p class="eyebrow" id="instance"></p>
+            <button id="resume">Resume</button>
         </div>
         <h2 id="mode">Player</h2>
         <p id="metrics"></p>
@@ -69,14 +70,22 @@
         </div>
         <div id="rpg" hidden>
             <div class="tabs">
-                <button id="character-tab">Character</button>
-                <button id="inventory-tab">Inventory<span class="keyboard-hint"> (I)</span></button>
+                <button id="character-tab" aria-controls="character">Character</button>
+                <button id="inventory-tab" aria-controls="inventory">Inventory<span class="keyboard-hint"> (I)</span></button>
+                <button id="options-tab" aria-controls="options">Options</button>
             </div>
             <div id="character"></div>
             <div id="inventory" hidden></div>
+            <section id="options" aria-labelledby="keymap-title" hidden>
+                <h3 id="keymap-title">Mobile keymap</h3>
+                <p>Choose what each gesture does in the melee attack zone.</p>
+                <div id="keymap"></div>
+                <button id="reset-keymap" type="button">Restore defaults</button>
+                <p id="keymap-status" role="status"></p>
+                <p>Hold to draw a bow and release to shoot. Trace spells with the crystal book or tap Spell with a wand.</p>
+            </section>
             <div id="party"></div>
         </div>
-        <button id="resume">Resume</button>
         <button id="disconnect">Disconnect</button>
     </section>
     <aside id="body-status" class="panel" aria-label="Character status" hidden>
@@ -167,9 +176,7 @@
         <div id="touch-stick" aria-label="Move"><div id="touch-thumb"></div></div>
         <div id="touch-look" aria-label="Look"><div id="touch-look-thumb"></div></div>
         <div id="touch-actions">
-            <button type="button" id="touch-guard">Guard</button>
             <button type="button" id="touch-evade">Evade</button>
-            <button type="button" id="touch-thrust">Thrust</button>
             <button type="button" id="touch-spell" aria-pressed="false">Spell</button>
         </div>
         <div id="touch-draw-zone" aria-label="Attack"></div>

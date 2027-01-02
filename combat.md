@@ -53,7 +53,9 @@ Evade left, right or backward for 12 stamina. Evading cancels preparation, guard
 
 Equipping a dagger selects thrust. Equipping a sword or mace selects overhead. A tap uses the current selection. The dagger and sword support all five cuts and thrust. The mace supports the five cuts. Empty hands use punch.
 
-Hold left mouse with pointer lock or Space without it. On touch, hold the attack zone. Move toward a point of the star to select a cut. In first person, the star appears during preparation and when a melee weapon is ready in the training yard or outside a safe zone. The red point marks the side the stroke starts from. A red center marks thrust. R or the touch Thrust button releases a thrust directly.
+Hold left mouse with pointer lock or Space without it. On touch, swipe in the attack zone. Move toward a point of the star to select a cut. In first person, the star appears during preparation and when a melee weapon is ready in the training yard or outside a safe zone. The red point marks the side the stroke starts from. A red center marks thrust. Press R or double-tap the zone to thrust with a dagger or sword.
+
+These are the defaults in **Menu → Options → Mobile keymap**. When double-tap is available, a single tap waits 250 ms for the next press and keeps the aim from the first lift. A second tap replaces the first strike. A swipe selects a cut immediately and allows direction changes until release. A stationary hold guards after 300 ms. Lift to end guard without striking. Bow draws and spell tracing use the same zone independently of the melee keymap.
 
 Mouse and touch accumulate movement until it reaches 10 pixels, then select the nearest point and reset the accumulated movement. Measure the angle from screen up, positive clockwise. The boundaries are halfway between adjacent points.
 
@@ -93,7 +95,7 @@ Terrain and blade clashes take priority over simultaneous body contact. The retu
 
 ## Defense
 
-Hold Q or the touch Guard button with a dagger, sword or mace. The weapon must intercept the incoming stroke or lunge. Facing a nearby lunging monster lowers the guard. Arrows and spells pass through it.
+Hold Q or keep a finger still in the attack zone with a dagger, sword or mace. The weapon must intercept the incoming stroke or lunge. Facing a nearby lunging monster lowers the guard. Arrows and spells pass through it.
 
 The first two guard ticks allow a free parry. Refreshing guard preserves the original window. A parry opens three ticks for a manually released riposte. After the parry window, each interception costs 10 stamina. Test simultaneous interceptions as a group. With 15 stamina and two simultaneous strikes, the defender cannot pay 20. The guard breaks and both attacks continue along their paths.
 
