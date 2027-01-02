@@ -392,7 +392,7 @@ pub(super) fn move_body(body: &Body, map: &Map, entities: &Entities, delta: Poin
         }
         return start;
     }
-    let candidate = contact_position(start, &result.end);
+    let candidate = contact_position(body, map, entities, &result.end);
     if map.bounds.contains(candidate, super::RADIUS) && body.in_pasture(map, candidate) {
         candidate
     } else {
@@ -415,18 +415,49 @@ fn toward_start(value: f32, start: f32) -> f32 {
     }
 }
 
-// A rounded position must stay on the approach side of the contact plane.
-fn contact_position(start: Point, pivot: &Vector) -> Point {
-    std::array::from_fn(|i| {
-        let exact = &pivot[2 * i];
-        let value = exact.sample() as f32;
-        let rounded = Scalar::from_sample(value.into()).unwrap();
-        if (value > start[i] && rounded > *exact) || (value < start[i] && rounded < *exact) {
-            toward_start(value, start[i])
-        } else {
-            value
+// Prefer the coordinate on the approach side, then the other f32 bracketing
+// the exact contact. At a rotated face, the two preferred coordinates can
+// together place the body inside the obstacle after a slide.
+fn contact_coordinates(start: f32, exact: &Scalar) -> [f32; 2] {
+    let value = exact.sample() as f32;
+    let rounded = Scalar::from_sample(value.into()).unwrap();
+    let [lower, upper] = match rounded.cmp(exact) {
+        std::cmp::Ordering::Less => [value, toward_start(value, f32::INFINITY)],
+        std::cmp::Ordering::Greater => [toward_start(value, f32::NEG_INFINITY), value],
+        std::cmp::Ordering::Equal => return [value; 2],
+    };
+    if start <= lower {
+        [lower, upper]
+    } else {
+        [upper, lower]
+    }
+}
+
+fn contact_position(body: &Body, map: &Map, entities: &Entities, pivot: &Vector) -> Point {
+    let [x, other_x] = contact_coordinates(body.position[0], &pivot[0]);
+    let [z, other_z] = contact_coordinates(body.position[1], &pivot[2]);
+    let obstacles = nearby_objects(
+        map,
+        entities,
+        body.owner,
+        [x, z],
+        [other_x, other_z],
+        body.shape.turn_radius() + 0.001,
+    )
+    .collect::<Vec<_>>();
+    for candidate in [[x, z], [other_x, z], [x, other_z], [other_x, other_z]] {
+        if !map.bounds.contains(candidate, body.shape.radius)
+            || (!body.safe_zone_access && map.safe(candidate))
+            || !body.in_pasture(map, candidate)
+        {
+            continue;
         }
-    })
+        let pose = motion(body.shape, candidate, body.yaw, candidate, body.yaw);
+        if obstacles.iter().all(|(_, other)| clear_path(&pose, other)) {
+            return candidate;
+        }
+    }
+    body.position
 }
 
 pub(super) fn blocking_actors(body: &Body, entities: &Entities, delta: Point) -> Vec<u32> {
@@ -539,7 +570,7 @@ pub(super) fn sweep_body(
     let moving = motion(body.shape, body.position, body.yaw, destination, body.yaw);
     let (time, id) = body_limit(body, map, entities, destination, &moving);
     let pivot = moving.pose(&time.exact_value()).pivot;
-    (contact_position(body.position, &pivot), id)
+    (contact_position(body, map, entities, &pivot), id)
 }
 
 fn body_limit(
@@ -607,7 +638,12 @@ pub(super) fn lunge(
     let destination = forced_destination(body, map, super::shape::add(body.position, delta));
     let moving = motion(body.shape, body.position, body.yaw, destination, body.yaw);
     let (limit, blocker) = body_limit(body, map, entities, destination, &moving);
-    let position = contact_position(body.position, &moving.pose(&limit.exact_value()).pivot);
+    let position = contact_position(
+        body,
+        map,
+        entities,
+        &moving.pose(&limit.exact_value()).pivot,
+    );
     let contact = attack_contact(map, entities, body.owner, &moving);
     let guard = nearby(
         entities,
@@ -631,7 +667,7 @@ pub(super) fn lunge(
                 .and_then(|(_, hit)| hit)
                 .map(|hit| hit.parts);
             return (
-                contact_position(body.position, &moving.pose(&time.exact_value()).pivot),
+                contact_position(body, map, entities, &moving.pose(&time.exact_value()).pivot),
                 Some(LungeHit {
                     target,
                     guard: true,
@@ -646,7 +682,7 @@ pub(super) fn lunge(
     };
     if time <= limit {
         return (
-            contact_position(body.position, &moving.pose(&time.exact_value()).pivot),
+            contact_position(body, map, entities, &moving.pose(&time.exact_value()).pivot),
             Some(hit),
         );
     }
